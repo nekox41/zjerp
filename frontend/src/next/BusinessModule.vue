@@ -310,7 +310,7 @@ onMounted(async ()=>{
   <ModalDialog v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" wide :busy="busy" @close="selectedCustomer=null">
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
-          <div class="section-heading"><h4>{{selectedCustomer.name}} · 甲方客户档案</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
+          <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
           <FormDialog v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveCustomer())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">

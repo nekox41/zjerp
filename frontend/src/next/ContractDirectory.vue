@@ -107,16 +107,16 @@ async function createPartner(){
   newPartner.value={name:'',contact:'',region:''}
  }catch(e){relatedError.value=e.message}finally{creatingRelated.value=false}
 }
-function validateServiceDates(data,type){
+function validateServiceDates(data,type,required=false){
  if(type!=='maintenance')return
- if(!data.startsOn||!data.endsOn)throw new Error('维保合同必须填写服务开始日期和结束日期')
- if(data.endsOn<data.startsOn)throw new Error('服务结束日期不能早于开始日期')
+ if(required&&(!data.startsOn||!data.endsOn))throw new Error('维保合同必须填写服务开始日期和结束日期')
+ if(data.startsOn&&data.endsOn&&data.endsOn<data.startsOn)throw new Error('服务结束日期不能早于开始日期')
 }
 async function save(){
  if(busy.value)return
  busy.value=true;error.value=''
  try{
-  validateServiceDates(form.value,activeType.value)
+  validateServiceDates(form.value,activeType.value,true)
   const fileIds=[]
   if(uploadedFileIds.value.length===files.value.length)fileIds.push(...uploadedFileIds.value)
   else{
@@ -278,8 +278,8 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label>合同签订日期<input v-model="editForm.signedOn" type="date" lang="zh-CN" aria-label="合同签订日期"></label>
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>
    <template v-if="selected?.service_type==='maintenance'">
-    <label>服务开始日期<input v-model="editForm.startsOn" type="date" lang="zh-CN" aria-label="服务开始日期" :required="selected?.service_type==='maintenance'"></label>
-    <label>服务结束日期<input v-model="editForm.endsOn" type="date" lang="zh-CN" aria-label="服务结束日期" :required="selected?.service_type==='maintenance'"></label>
+    <label>服务开始日期<input v-model="editForm.startsOn" type="date" lang="zh-CN" aria-label="服务开始日期"></label>
+    <label>服务结束日期<input v-model="editForm.endsOn" type="date" lang="zh-CN" aria-label="服务结束日期"></label>
    </template>
    <label>合同状态<select v-model="editForm.status"><option value="draft">草稿</option><option value="pending">待生效</option><option value="active">履行中</option><option value="completed">已完成</option><option value="terminated">已终止</option></select></label>
    <button type="submit" class="primary-button" :disabled="busy">保存合同资料</button>
