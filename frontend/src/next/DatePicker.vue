@@ -14,7 +14,7 @@ const props=defineProps({
 })
 const emit=defineEmits(['update:modelValue','change'])
 const root=ref(null),input=ref(null),popup=ref(null)
-const opened=ref(false),viewMode=ref('days'),viewDate=ref(new Date()),inputText=ref('')
+const opened=ref(false),viewMode=ref('days'),viewDate=ref(new Date()),inputText=ref(''),suppressFocusOpen=ref(false)
 const teleportTarget=ref(null),popupStyle=ref({})
 const weekdays=['一','二','三','四','五','六','日']
 const months=['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月']
@@ -77,6 +77,12 @@ function movePeriod(delta){
 }
 function chooseMonth(m){setViewDate(year.value,m);viewMode.value='days'}
 function chooseYear(y){setViewDate(y,month.value);viewMode.value='months'}
+function restoreInputFocus(){
+ suppressFocusOpen.value=true
+ input.value?.focus({preventScroll:true})
+ queueMicrotask(()=>{suppressFocusOpen.value=false})
+}
+function onInputFocus(){if(!suppressFocusOpen.value)openCalendar()}
 function selectDate(iso){
  const d=parseIso(iso)
  if(!d)return
@@ -85,12 +91,12 @@ function selectDate(iso){
  inputText.value=displayDate(iso)
  input.value?.setCustomValidity('')
  opened.value=false
- input.value?.focus({preventScroll:true})
+ restoreInputFocus()
 }
 function clearDate(){
  emit('update:modelValue','');emit('change','')
  inputText.value='';input.value?.setCustomValidity('')
- opened.value=false;input.value?.focus({preventScroll:true})
+ opened.value=false;restoreInputFocus()
 }
 function selectToday(){if(canChooseToday.value)selectDate(todayIso.value)}
 function onInput(event){
@@ -117,7 +123,7 @@ function positionPopup(){
  if(!opened.value||!root.value||!popup.value)return
  const anchor=root.value.getBoundingClientRect()
  const width=Math.min(312,window.innerWidth-24)
- popupStyle.value={width:width+'px',left:'0px',top:'0px'}
+ popupStyle.value={width:width+'px',left:'0px',top:'0px',visibility:popupStyle.value.visibility==='visible'?'visible':'hidden'}
  nextTick(()=>{
   if(!opened.value||!popup.value)return
   const height=popup.value.getBoundingClientRect().height
@@ -125,7 +131,7 @@ function positionPopup(){
   const below=window.innerHeight-anchor.bottom-10
   const above=anchor.top-10
   let top=below>=height?anchor.bottom+8:above>=height?anchor.top-height-8:Math.max(12,Math.min(anchor.bottom+8,window.innerHeight-height-12))
-  popupStyle.value={width:width+'px',left:left+'px',top:top+'px'}
+  popupStyle.value={width:width+'px',left:left+'px',top:top+'px',visibility:'visible'}
  })
 }
 async function openCalendar(){
@@ -145,7 +151,7 @@ function onOutsidePointer(event){
  opened.value=false
 }
 function onDocumentKeydown(event){
- if(event.key==='Escape'&&opened.value){opened.value=false;input.value?.focus({preventScroll:true})}
+ if(event.key==='Escape'&&opened.value){opened.value=false;restoreInputFocus()}
 }
 function onPositionChange(){if(opened.value)positionPopup()}
 onMounted(()=>{
@@ -167,7 +173,7 @@ onBeforeUnmount(()=>{
  <div ref="root" class="erp-date-picker" :class="{opened,disabled}" @keydown.down.prevent="openCalendar">
   <input ref="input" :id="id||undefined" :name="name||undefined" type="text" inputmode="numeric" autocomplete="off"
    :value="inputText" :placeholder="placeholder" :required="required" :disabled="disabled"
-   :aria-label="ariaLabel" :aria-haspopup="'dialog'" :aria-expanded="opened" @input="onInput" @blur="onBlur" @focus="openCalendar">
+   :aria-label="ariaLabel" :aria-haspopup="'dialog'" :aria-expanded="opened" @input="onInput" @blur="onBlur" @focus="onInputFocus">
   <button class="erp-date-trigger" type="button" :disabled="disabled" :aria-label="'打开'+ariaLabel" :aria-expanded="opened" @mousedown.prevent @click="toggleCalendar">
    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M6.5 3.5v3M13.5 3.5v3M3 8.5h14"/></svg>
   </button>
