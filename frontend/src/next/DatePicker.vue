@@ -206,7 +206,7 @@ onBeforeUnmount(()=>{
     <button v-for="y in yearOptions" :key="y" type="button" :class="{selected:y===year}" @click="chooseYear(y)">{{y}}</button>
    </div>
    <footer class="erp-calendar-footer">
-    <button type="button" class="clear" :disabled="!modelValue" @click="clearDate">清空</button>
+    <button type="button" class="clear" :disabled="!modelValue&&!inputText" @click="clearDate">清空</button>
     <button type="button" class="today" :disabled="!canChooseToday" @click="selectToday">今天</button>
    </footer>
   </section>
