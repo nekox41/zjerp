@@ -3,6 +3,7 @@ import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
+import DatePicker from './DatePicker.vue'
 import {api,downloadFile} from './api'
 
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
@@ -209,11 +210,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <p class="wide muted">不选择中间人时，合同记录为公司自主签订。</p>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <label>合同签订日期<input v-model="form.signedOn" type="date" lang="zh-CN" aria-label="合同签订日期"></label>
+   <label>合同签订日期<DatePicker v-model="form.signedOn" aria-label="合同签订日期"/></label>
    <label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label>
    <template v-if="activeType==='maintenance'">
-    <label>服务开始日期<input v-model="form.startsOn" type="date" lang="zh-CN" aria-label="服务开始日期" required></label>
-    <label>服务结束日期<input v-model="form.endsOn" type="date" lang="zh-CN" aria-label="服务结束日期" required></label>
+    <label>服务开始日期<DatePicker v-model="form.startsOn" aria-label="服务开始日期" required/></label>
+    <label>服务结束日期<DatePicker v-model="form.endsOn" aria-label="服务结束日期" :min="form.startsOn" required/></label>
    </template>
    <p v-else class="wide muted">检测、评定、评估及其他合同不填写维保服务期限。</p>
   </div>
@@ -275,11 +276,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label class="wide">合同名称<input v-model.trim="editForm.title" required maxlength="240"></label>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <label>合同签订日期<input v-model="editForm.signedOn" type="date" lang="zh-CN" aria-label="合同签订日期"></label>
+   <label>合同签订日期<DatePicker v-model="editForm.signedOn" aria-label="合同签订日期"/></label>
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>
    <template v-if="selected?.service_type==='maintenance'">
-    <label>服务开始日期<input v-model="editForm.startsOn" type="date" lang="zh-CN" aria-label="服务开始日期"></label>
-    <label>服务结束日期<input v-model="editForm.endsOn" type="date" lang="zh-CN" aria-label="服务结束日期"></label>
+    <label>服务开始日期<DatePicker v-model="editForm.startsOn" aria-label="服务开始日期"/></label>
+    <label>服务结束日期<DatePicker v-model="editForm.endsOn" aria-label="服务结束日期" :min="editForm.startsOn"/></label>
    </template>
    <label>合同状态<select v-model="editForm.status"><option value="draft">草稿</option><option value="pending">待生效</option><option value="active">履行中</option><option value="completed">已完成</option><option value="terminated">已终止</option></select></label>
    <button type="submit" class="primary-button" :disabled="busy">保存合同资料</button>
