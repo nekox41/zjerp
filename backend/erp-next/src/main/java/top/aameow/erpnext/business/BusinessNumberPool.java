@@ -19,7 +19,8 @@ final class BusinessNumberPool {
         "fire_inspection", "ZJJC",
         "fire_assessment", "ZJPD",
         "fire_evaluation", "ZJPG",
-        "other", "ZJFW"
+        "other", "ZJFW",
+        "comprehensive", "ZJZH"
     );
 
     private BusinessNumberPool() {}
@@ -158,6 +159,8 @@ final class BusinessNumberPool {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "编号预留用途无效");
         if ("maintenance_renewal".equals(purpose) && !"maintenance".equals(serviceType))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只有维保业务可以预留续签编号");
+        if ("comprehensive".equals(serviceType) && !"contract".equals(purpose))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "综合编号仅用于多服务合同");
     }
 
     private static UUID parseId(String rawId) {

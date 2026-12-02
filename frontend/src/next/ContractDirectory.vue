@@ -3,21 +3,16 @@ import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
-import DatePicker from './DatePicker.vue'
 import {api,downloadFile} from './api'
 
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const emit=defineEmits(['navigate'])
 const can=p=>props.permissions.includes(p)
-const categories=[
- {id:'maintenance',name:'维保',prefix:'ZJWB'},
- {id:'fire_inspection',name:'检测',prefix:'ZJJC'},
- {id:'fire_assessment',name:'评定',prefix:'ZJPD'},
- {id:'fire_evaluation',name:'评估',prefix:'ZJPG'},
- {id:'other',name:'其他',prefix:'ZJFW'}
-]
-const initialType=categories.some(x=>x.id===props.destination?.serviceType)?props.destination.serviceType:'maintenance'
+const serviceCategories=[{id:'maintenance',name:'维护保养',prefix:'ZJWB'},{id:'fire_inspection',name:'消防检测',prefix:'ZJJC'},{id:'fire_assessment',name:'消防评定',prefix:'ZJPD'},{id:'fire_evaluation',name:'消防评估',prefix:'ZJPG'},{id:'other',name:'其他服务',prefix:'ZJFW'}]
+const categories=[{id:'all',name:'全部合同'},...serviceCategories]
+const initialType=serviceCategories.some(x=>x.id===props.destination?.serviceType)?props.destination.serviceType:'all'
 const activeType=ref(initialType),q=ref(''),rows=ref([]),customers=ref([]),partners=ref([]),projects=ref([])
+const selectedServiceTypes=ref(['maintenance']),changingServiceSelection=ref(false)
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const selected=ref(null),origin=ref(null),createOpen=ref(false),editOpen=ref(false)
 const files=ref([]),uploadedFileIds=ref([])
@@ -27,14 +22,17 @@ const relatedError=ref('')
 const newCustomer=ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:''})
 const newPartner=ref({name:'',contact:'',region:''})
 let disposed=false
-const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',existingProjectId:''})
+const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',existingProjectId:''})
 const form=ref(blank())
-const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',status:'draft'})
+const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0',status:'draft'})
 const category=computed(()=>categories.find(x=>x.id===activeType.value)||categories[0])
 const generatedHint=computed(()=>numberReservation.value?.number||'')
-const availableProjects=computed(()=>projects.value.filter(p=>String(p.customer_id)===String(form.value.customerId)&&p.service_type===activeType.value))
+const contractNumberType=computed(()=>selectedServiceTypes.value.length>1?'comprehensive':selectedServiceTypes.value[0]||'maintenance')
+const availableProjects=computed(()=>projects.value.filter(p=>String(p.customer_id)===String(form.value.customerId)&&p.service_type===selectedServiceTypes.value[0]))
 const statusNames={draft:'草稿',pending:'待生效',active:'履行中',completed:'已完成',terminated:'已终止'}
-const serviceNames={maintenance:'维保',fire_inspection:'检测',fire_assessment:'评定',fire_evaluation:'评估',other:'其他'}
+const serviceNames={maintenance:'维护保养',fire_inspection:'消防检测',fire_assessment:'消防评定',fire_evaluation:'消防评估',other:'其他服务'}
+const serviceLabels=row=>String(row.service_types||row.service_type||'').split(',').filter(Boolean).map(x=>serviceNames[x]||x)
+const reserveNumber=serviceType=>api('/business/number-reservations',{method:'POST',body:JSON.stringify({serviceType,purpose:'contract'})})
 const money=v=>'¥'+Number(v||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
 const date=v=>v?String(v).slice(0,10):'—'
 async function loadAux(){
@@ -49,7 +47,7 @@ async function load(){
  loading.value=true;error.value=''
  try{
   await loadAux()
-  rows.value=await api('/business/contracts?q='+encodeURIComponent(q.value)+'&serviceType='+encodeURIComponent(activeType.value))
+  rows.value=await api('/business/contracts?q='+encodeURIComponent(q.value)+'&serviceType='+encodeURIComponent(activeType.value==='all'?'':activeType.value))
  }catch(e){error.value=e.message}finally{loading.value=false}
 }
 async function show(id,event){
@@ -58,7 +56,7 @@ async function show(id,event){
   error.value=''
   const record=await api('/business/contracts/'+id)
   selected.value=record
-  if(record.service_type&&record.service_type!==activeType.value)activeType.value=record.service_type
+  if(activeType.value!=='all'&&!record.serviceTypes?.includes(activeType.value))activeType.value='all'
  }catch(e){error.value=e.message}
 }
 async function releaseNumberReservation(reservation=numberReservation.value){
@@ -68,17 +66,26 @@ async function releaseNumberReservation(reservation=numberReservation.value){
 async function beginCreate(){
  if(reservingNumber.value||busy.value||createOpen.value)return
  error.value='';notice.value='';form.value=blank();files.value=[];uploadedFileIds.value=[]
+ selectedServiceTypes.value=[serviceCategories.some(x=>x.id===activeType.value)?activeType.value:'maintenance']
  reservingNumber.value=true
- try{
-  const reservation=await api('/business/number-reservations',{method:'POST',body:JSON.stringify({serviceType:activeType.value,purpose:'contract'})})
-  if(disposed){await releaseNumberReservation(reservation);return}
-  numberReservation.value=reservation
-  createOpen.value=true
- }catch(e){if(!disposed)error.value=e.message}
+ try{const reservation=await reserveNumber(contractNumberType.value);if(disposed){await releaseNumberReservation(reservation);return}numberReservation.value=reservation;createOpen.value=true}
+ catch(e){if(!disposed)error.value=e.message}
  finally{reservingNumber.value=false}
 }
+async function toggleServiceType(type){
+ if(changingServiceSelection.value||busy.value||reservingNumber.value)return
+ const previous=[...selectedServiceTypes.value],next=previous.includes(type)?previous.filter(x=>x!==type):[...previous,type]
+ if(!next.length)return
+ const nextNumberType=next.length>1?'comprehensive':next[0]
+ if(nextNumberType===numberReservation.value?.serviceType){selectedServiceTypes.value=next;if(next.length>1)form.value.existingProjectId='';return}
+ selectedServiceTypes.value=next;if(next.length>1)form.value.existingProjectId=''
+ changingServiceSelection.value=true
+ try{const replacement=await reserveNumber(nextNumberType);if(disposed){await releaseNumberReservation(replacement);return}const old=numberReservation.value;numberReservation.value=replacement;await releaseNumberReservation(old)}
+ catch(e){selectedServiceTypes.value=previous;error.value=e.message}
+ finally{changingServiceSelection.value=false}
+}
 async function closeCreate(){
- if(busy.value)return
+ if(busy.value||changingServiceSelection.value||reservingNumber.value)return
  createOpen.value=false
  const reservation=numberReservation.value
  numberReservation.value=null
@@ -108,16 +115,10 @@ async function createPartner(){
   newPartner.value={name:'',contact:'',region:''}
  }catch(e){relatedError.value=e.message}finally{creatingRelated.value=false}
 }
-function validateServiceDates(data,type,required=false){
- if(type!=='maintenance')return
- if(required&&(!data.startsOn||!data.endsOn))throw new Error('维保合同必须填写服务开始日期和结束日期')
- if(data.startsOn&&data.endsOn&&data.endsOn<data.startsOn)throw new Error('服务结束日期不能早于开始日期')
-}
 async function save(){
  if(busy.value)return
  busy.value=true;error.value=''
  try{
-  validateServiceDates(form.value,activeType.value,true)
   const fileIds=[]
   if(uploadedFileIds.value.length===files.value.length)fileIds.push(...uploadedFileIds.value)
   else{
@@ -128,23 +129,21 @@ async function save(){
    uploadedFileIds.value=[...fileIds]
   }
   if(!numberReservation.value?.id)throw new Error('编号预留已失效，请关闭窗口后重新新建合同')
-  const body={...form.value,serviceType:activeType.value,fileIds,createProject:!form.value.existingProjectId,numberReservationId:numberReservation.value.id}
+  const body={...form.value,serviceTypes:selectedServiceTypes.value,serviceType:contractNumberType.value,fileIds,createProject:!form.value.existingProjectId,numberReservationId:numberReservation.value.id}
   for(const key of Object.keys(body))if(body[key]==='')body[key]=null
   const awaitingCustomer=!form.value.customerId
   const created=await api('/business/contracts',{method:'POST',body:JSON.stringify(body)})
   numberReservation.value=null
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
-  notice.value=awaitingCustomer?'合同已创建，甲方待确认；确认后可关联项目':created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目'
+  notice.value=awaitingCustomer?'合同已创建，甲方待确认；确认后将按服务类型分别创建项目':(created.projectIds?.length>1?'综合合同已创建，已分别建立'+created.projectIds.length+'个服务项目':created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目')
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function beginEdit(){
  if(!selected.value)return
  error.value='';editForm.value={
   title:selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',customerId:selected.value.customer_id==null?'':String(selected.value.customer_id),
-  amount:String(selected.value.amount??'0'),signedOn:selected.value.signed_on||'',
-  startsOn:selected.value.starts_on||'',endsOn:selected.value.ends_on||'',
-  status:selected.value.status||'draft'
+  amount:String(selected.value.amount??'0'),status:selected.value.status||'draft'
  }
  editOpen.value=true
 }
@@ -153,9 +152,8 @@ async function saveEdit(){
  if(!selected.value||busy.value)return
  busy.value=true;error.value=''
  try{
-  validateServiceDates(editForm.value,selected.value.service_type)
   const body={...editForm.value,customerId:editForm.value.customerId||null}
-  for(const key of ['externalContractNo','signedOn','startsOn','endsOn'])if(body[key]==='')body[key]=null
+  if(body.externalContractNo==='')body.externalContractNo=null
   await api('/business/contracts/'+selected.value.id,{method:'PUT',body:JSON.stringify(body)})
   editOpen.value=false
   await load();await show(selected.value.id)
@@ -166,7 +164,7 @@ async function download(file){
  try{await downloadFile(file.file_id,file.original_name)}catch(e){error.value=e.message}
 }
 function openProject(project){emit('navigate','business','projects',project.id,project.service_type)}
-watch(activeType,()=>{q.value='';if(selected.value?.service_type!==activeType.value)selected.value=null;load()})
+watch(activeType,()=>{q.value='';if(selected.value&&activeType.value!=='all'&&!selected.value.serviceTypes?.includes(activeType.value))selected.value=null;load()})
 watch(()=>form.value.customerId,()=>{if(form.value.existingProjectId&&!availableProjects.value.some(p=>String(p.id)===String(form.value.existingProjectId)))form.value.existingProjectId=''})
 onBeforeUnmount(()=>{disposed=true;if(numberReservation.value?.id)void releaseNumberReservation(numberReservation.value)})
 onMounted(async()=>{await load();if(props.destination?.id)await show(props.destination.id)})
@@ -188,11 +186,10 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  <section class="panel contract-table-panel">
   <div class="contract-table-heading"><h3>{{category.name}}合同</h3><button type="button" class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
   <div class="table-wrap"><table class="contract-table">
-   <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>签订日期</th><th>服务日期</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
+   <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
    <tbody><tr v-for="r in rows" :key="r.id">
-    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}}</td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td><td>{{date(r.signed_on)}}</td>
-    <td>{{activeType==='maintenance'?(date(r.starts_on)+' 至 '+date(r.ends_on)):'—'}}</td>
-    <td class="contract-money">{{money(r.amount)}}</td><td>{{r.intermediary_names||'公司自主签订'}}</td><td>{{r.file_count||0}} 个</td>
+    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}}</td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
+    <td><div class="contract-service-tags"><span v-for="name in serviceLabels(r)" :key="name" class="contract-service-tag">{{name}}</span></div></td><td class="contract-money">{{money(r.amount)}}</td><td>{{r.intermediary_names||'公司自主签订'}}</td><td>{{r.file_count||0}} 个</td>
     <td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
    </tr></tbody>
   </table>
@@ -200,29 +197,20 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </div>
  </section>
 </section>
-<FormDialog v-if="createOpen" :title="'新建'+category.name+'合同'" :steps="['合同基本信息','签订日期与金额','合同附件与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
+<FormDialog v-if="createOpen" title="新建合同" :steps="['合同基本信息与服务类型','合同金额与附件']" :busy="busy||changingServiceSelection||reservingNumber" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="generatedHint" disabled></label>
    <label>其他编号（选填）<input v-model.trim="form.externalContractNo" maxlength="160" placeholder="甲方指定的合同编号"></label>
    <label class="wide">合同名称<input v-model.trim="form.title" required maxlength="240" autocomplete="off"></label>
+    <div class="wide"><label>消防服务类型（可多选）</label><div class="contract-service-picker"><button v-for="t in serviceCategories" :key="t.id" type="button" class="contract-service-option" :class="{selected:selectedServiceTypes.includes(t.id)}" :disabled="changingServiceSelection||reservingNumber" @click="toggleServiceType(t.id)">{{t.name}}<span>{{selectedServiceTypes.includes(t.id)?'✓':'＋'}}</span></button></div><p class="muted">选择一种服务使用对应业务编号；选择多种服务时自动使用综合合同编号 ZJZH。</p></div>
    <div class="wide"><label>甲方</label><div class="contract-select-with-action"><select v-model="form.customerId" class="contract-related-select"><option value="">待确认（暂不指定甲方）</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
    <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><select v-model="form.partnerId" class="contract-related-select"><option value="">无（公司自主签订）</option><option v-for="x in partners" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
    <p class="wide muted">甲方可以暂不指定，合同将标记为「待确认」；确认甲方前不会创建关联合同项目。中间人不选择时，合同记录为公司自主签订。</p>
   </div>
-  <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <label>合同签订日期<DatePicker v-model="form.signedOn" aria-label="合同签订日期"/></label>
-   <label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label>
-   <template v-if="activeType==='maintenance'">
-    <label>服务开始日期<DatePicker v-model="form.startsOn" aria-label="服务开始日期" required/></label>
-    <label>服务结束日期<DatePicker v-model="form.endsOn" aria-label="服务结束日期" :min="form.startsOn" required/></label>
-   </template>
-   <p v-else class="wide muted">检测、评定、评估及其他合同不填写维保服务期限。</p>
-  </div>
-  <div v-show="step===2" class="wizard-fields" data-wizard-step="2">
+  <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p></div><div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <FileDropzone v-if="can('file:upload')" class="wide" label="合同附件" :model-value="files" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="updateFiles"/>
-   <label v-if="can('project:read')" class="wide">关联已有项目（选填）<select v-model="form.existingProjectId" :disabled="!form.customerId"><option value="">不选择，自动建立同编号项目</option><option v-for="p in availableProjects" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}}</option></select></label>
-   <p class="wide muted">{{form.customerId?'新合同默认自动创建对应项目，项目编号与合同编号一致。维保年度续签可以选择原项目，沿用原项目编号并保留历史合同。':'甲方待确认期间不会创建项目；确认甲方后保存合同资料时自动建立对应项目。'}}</p>
+   <label v-if="can('project:read')&&selectedServiceTypes.length===1" class="wide">关联已有项目（选填）<select v-model="form.existingProjectId" :disabled="!form.customerId"><option value="">不选择，自动创建对应项目</option><option v-for="p in availableProjects" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}}</option></select></label><p class="wide muted">{{!form.customerId?'甲方待确认期间不会创建项目；确认甲方后将按所选服务类型分别创建项目。':selectedServiceTypes.length>1?'综合服务合同将为每一种服务分别创建独立项目，各项目使用自己的业务编号。':'将自动创建对应服务项目；维保续签可以选择原有维保项目。'}}</p>
    <button type="submit" class="primary-button" :disabled="busy">保存合同</button>
   </div>
  </form></template>
@@ -247,13 +235,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 <ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
  <div class="contract-detail">
-  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{serviceNames[selected.service_type]||selected.service_type}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
+  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
   <dl class="contract-fields">
    <div><dt>系统合同编号</dt><dd>{{selected.contract_no}}</dd></div><div><dt>其他编号</dt><dd>{{selected.external_contract_no||'—'}}</dd></div>
    <div><dt>甲方</dt><dd><span v-if="selected.customer_name">{{selected.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
-   <div><dt>合同签订日期</dt><dd>{{date(selected.signed_on)}}</dd></div><div><dt>合同金额</dt><dd>{{money(selected.amount)}}</dd></div>
-   <div v-if="selected.service_type==='maintenance'"><dt>服务开始日期</dt><dd>{{date(selected.starts_on)}}</dd></div>
-   <div v-if="selected.service_type==='maintenance'"><dt>服务结束日期</dt><dd>{{date(selected.ends_on)}}</dd></div>
+   <div><dt>消防服务类型</dt><dd><div class="contract-service-tags"><span v-for="type in selected.serviceTypes||[]" :key="type" class="contract-service-tag">{{serviceNames[type]||type}}</span></div></dd></div><div><dt>合同金额</dt><dd>{{money(selected.amount)}}</dd></div>
    <div><dt>合同状态</dt><dd>{{statusNames[selected.status]||selected.status}}</dd></div>
   </dl>
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>合同附件</h4><span>{{selected.files?.length||0}} 个</span></div>
@@ -269,7 +255,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div class="contract-detail-actions"><button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button></div>
  </div>
 </ModalDialog>
-<FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','签订日期与金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
+<FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','金额与状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
  <template #default="{step,finish}"><form @submit.prevent="finish(saveEdit)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>
@@ -278,12 +264,8 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <div class="wide"><label>甲方（可暂不指定）</label><select v-model="editForm.customerId" class="contract-related-select"><option value="">待确认（暂不指定甲方）</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select></div>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <label>合同签订日期<DatePicker v-model="editForm.signedOn" aria-label="合同签订日期"/></label>
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>
-   <template v-if="selected?.service_type==='maintenance'">
-    <label>服务开始日期<DatePicker v-model="editForm.startsOn" aria-label="服务开始日期"/></label>
-    <label>服务结束日期<DatePicker v-model="editForm.endsOn" aria-label="服务结束日期" :min="editForm.startsOn"/></label>
-   </template>
+   <label>消防服务类型<input :value="(selected?.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')" disabled></label>
    <label>合同状态<select v-model="editForm.status"><option value="draft">草稿</option><option value="pending">待生效</option><option value="active">履行中</option><option value="completed">已完成</option><option value="terminated">已终止</option></select></label>
    <button type="submit" class="primary-button" :disabled="busy">保存合同资料</button>
   </div>
@@ -294,6 +276,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .contract-directory{display:grid;gap:18px;min-width:0}
 .contract-select-with-action{display:flex;align-items:center;gap:9px}.contract-related-select{flex:1;min-width:0;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:11px 12px;font:inherit}
 .contract-pending-tag{display:inline-flex;align-items:center;border-radius:7px;padding:3px 8px;background:#fff4df;color:#9b6b13;font-size:11px;font-weight:650}
+.contract-service-picker,.contract-service-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.contract-service-option{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:9px 13px;font:inherit;font-size:12px;cursor:pointer}
+.contract-service-option.selected{background:var(--erp-accent-soft);border-color:var(--erp-accent);color:var(--erp-accent);font-weight:700}
+.contract-service-option:disabled{opacity:.55;cursor:wait}
+.contract-service-tag{display:inline-flex;align-items:center;border-radius:7px;padding:4px 8px;background:var(--erp-accent-soft);color:var(--erp-accent);font-size:11px;font-weight:650}
 .contract-top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .contract-category-tabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .contract-category-tabs button{border:1px solid transparent;border-radius:11px;background:transparent;color:var(--erp-muted);font-size:13px;font-weight:650;padding:10px 17px;cursor:pointer;transition:background .18s,color .18s,border-color .18s}
