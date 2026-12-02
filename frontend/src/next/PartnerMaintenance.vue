@@ -22,7 +22,7 @@ const projectLink=ref({projectId:'',contractId:'',relationType:'service'})
 const leadership=ref({projectId:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
 const maintenanceForm=ref({projectId:'',currentContractId:'',honeybeeContractUploaded:false,honeybeeProjectCreated:false,projectMaterialsCompleted:false,publicCardStatus:'not_started',notes:''})
 const visitForm=ref({visitDate:new Date().toISOString().slice(0,10),contractId:'',employeeIds:[],notes:''})
-const renewalForm=ref({externalContractNo:'',title:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',notes:''})
+const renewalForm=ref({externalContractNo:'',title:'',amount:'0',notes:''})
 const renewalFiles=ref([])
 const renewalReservation=ref(null),renewalOpen=ref(false),renewalReserving=ref(false)
 let disposed=false
@@ -38,7 +38,7 @@ async function releaseRenewalReservation(reservation=renewalReservation.value){
 async function beginRenewal(){
   if(!maintenanceForm.value.projectId||renewalReserving.value||busy.value||renewalOpen.value)return
   error.value=''
-  renewalForm.value={externalContractNo:'',title:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',notes:''}
+  renewalForm.value={externalContractNo:'',title:'',amount:'0',notes:''}
   renewalFiles.value=[]
   renewalReserving.value=true
   try{
@@ -55,7 +55,7 @@ async function closeRenewal(){
   const reservation=renewalReservation.value
   renewalReservation.value=null
   await releaseRenewalReservation(reservation)
-  renewalForm.value={externalContractNo:'',title:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',notes:''}
+  renewalForm.value={externalContractNo:'',title:'',amount:'0',notes:''}
   renewalFiles.value=[]
 }
 async function createRenewal(){
@@ -72,11 +72,11 @@ async function createRenewal(){
       method:'POST',body:JSON.stringify({...renewalForm.value,fileIds,numberReservationId:renewalReservation.value.id})
     })
     renewalReservation.value=null
-    renewalForm.value={externalContractNo:'',title:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',notes:''}
+    renewalForm.value={externalContractNo:'',title:'',amount:'0',notes:''}
     renewalFiles.value=[]
     await load()
     await openMaintenance(Number(maintenanceForm.value.projectId))
-    notice.value='续签合同草稿已创建并关联原项目，旧合同与维保卡已保留。新合同需要确认后手动指定为当前有效合同。'
+    notice.value='续签合同已创建并关联原项目；维保服务日期由项目工作台维护。'
     await openRenewalHistory(contract.id)
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -242,7 +242,7 @@ onMounted(async ()=>{
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveMaintenance())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <fieldset :disabled="!can('maintenance:write')" class="wide" style="display:contents">
-        <label>当前有效维护合同<select v-model="maintenanceForm.currentContractId" @change="selectAnnualState"><option value="">未指定</option><option v-for="c in maintenance.contractHistory||[]" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.starts_on||'未开始'}} 至 {{c.ends_on||'未设置'}}</option></select></label>
+        <label>当前有效维护合同<select v-model="maintenanceForm.currentContractId" @change="selectAnnualState"><option value="">未指定</option><option v-for="c in maintenance.contractHistory||[]" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option></select></label>
         <label>公示卡状态<select v-model="maintenanceForm.publicCardStatus"><option value="not_started">未开始</option><option value="preparing">制作中</option><option value="sent">已寄出</option><option value="delivered">已送达</option></select></label>
         <label class="check"><input v-model="maintenanceForm.honeybeeContractUploaded" type="checkbox"> 合同已上传小蜜蜂</label>
         <label class="check"><input v-model="maintenanceForm.honeybeeProjectCreated" type="checkbox"> 小蜜蜂项目已建立</label>
@@ -251,9 +251,9 @@ onMounted(async ()=>{
 </div>
 </form></template></FormDialog>
       <div class="pm-divider"></div><h3>年度维保合同续签</h3>
-      <p class="pm-note">续签沿用原项目，新合同独立保存合同期限及维保卡附件。新建的是草稿，不会自动替换当前有效合同。</p>
+      <p class="pm-note">续签合同沿用原项目，合同不再单独维护状态和服务日期；维保服务期限统一在项目工作台维护。</p>
       <button v-if="maintenance.contractHistory?.length&&can('maintenance:write')&&can('contract:write')" type="button" class="primary" :disabled="busy||renewalReserving" @click="beginRenewal">{{renewalReserving?'正在预留编号…':'＋ 新建续签合同'}}</button>
-      <FormDialog v-if="renewalOpen" title="新建续签合同" :steps="['合同信息','合同日期与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建续签" auto-open @close="closeRenewal">
+      <FormDialog v-if="renewalOpen" title="新建续签合同" :steps="['合同信息','附件与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建续签" auto-open @close="closeRenewal">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>createRenewal())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>系统合同编号<input :value="renewalReservation?.number||''" disabled></label>
@@ -262,9 +262,6 @@ onMounted(async ()=>{
 <label>金额<input v-model="renewalForm.amount" type="number" min="0" step="0.01" required></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>签约日期<el-date-picker v-model="renewalForm.signedOn" type="date" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" placeholder="选择签约日期" clearable /></label>
-<label>新合同开始日期<el-date-picker v-model="renewalForm.startsOn" type="date" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" placeholder="选择开始日期" :clearable="false" required /></label>
-<label>新合同结束日期<el-date-picker v-model="renewalForm.endsOn" type="date" value-format="YYYY-MM-DD" format="YYYY年MM月DD日" placeholder="选择结束日期" :clearable="false" required /></label>
 <label class="wide">备注<input v-model="renewalForm.notes"></label>
 <FileDropzone v-if="can('file:upload')" class="wide" label="续签合同附件" :model-value="renewalFiles" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="renewalFiles=$event"/>
 <button class="primary" :disabled="busy||!can('contract:write')">创建续签合同</button>
@@ -274,7 +271,7 @@ onMounted(async ()=>{
       <div class="pm-detail"><h4>历年维保合同与对应资料</h4>
         <div v-for="c in maintenance.contractHistory||[]" :key="c.id" class="pm-contract">
           <b>{{c.contract_no}} · {{c.title}}</b>
-          <small>{{c.starts_on||'未开始'}} 至 {{c.ends_on||'未设置'}} · {{c.status}}</small><small v-if="c.state_updated_at">小蜜蜂合同：{{c.honeybee_contract_uploaded?'已上传':'未上传'}} · 项目：{{c.honeybee_project_created?'已建立':'未建立'}} · 资料：{{c.project_materials_completed?'已完成':'未完成'}} · 公示卡：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[c.public_card_status]}}</small><small v-else>暂无该年度状态记录</small>
+          <small>关联维保项目 · {{c.relation_type||'服务'}}</small><small v-if="c.state_updated_at">小蜜蜂合同：{{c.honeybee_contract_uploaded?'已上传':'未上传'}} · 项目：{{c.honeybee_project_created?'已建立':'未建立'}} · 资料：{{c.project_materials_completed?'已完成':'未完成'}} · 公示卡：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[c.public_card_status]}}</small><small v-else>暂无该年度状态记录</small>
           <button type="button" class="secondary-button" @click="documentContractId=documentContractId===c.id?null:c.id">{{documentContractId===c.id?'收起年度资料':'维保卡 / 附带资料'}}</button>
           <button v-if="can('contract:read')" type="button" class="secondary-button" @click="openRenewalHistory(c.id)">查看该合同附件</button>
         </div>
