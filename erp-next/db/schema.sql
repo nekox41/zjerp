@@ -172,7 +172,7 @@ CREATE TABLE erp_contract (
   contract_no VARCHAR(80) NOT NULL,
   external_contract_no VARCHAR(160) NULL,
   title VARCHAR(240) NOT NULL,
-  customer_id BIGINT NOT NULL,
+  customer_id BIGINT NULL,
   contract_type VARCHAR(60) NULL,
   amount DECIMAL(18,2) NOT NULL DEFAULT 0,
   currency CHAR(3) NOT NULL DEFAULT 'CNY',

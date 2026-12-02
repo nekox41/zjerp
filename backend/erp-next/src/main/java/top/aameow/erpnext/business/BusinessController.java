@@ -151,11 +151,11 @@ public class BusinessController {
                  (SELECT COUNT(*) FROM erp_contract_file cf WHERE cf.contract_id=ct.id) file_count,
                  CASE WHEN ct.status='active' AND ct.ends_on IS NOT NULL THEN (ct.ends_on - CURRENT_DATE) ELSE NULL END days_until_expiry
           FROM erp_contract ct
-          JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id
+          LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id
           WHERE (CAST(? AS TEXT)='' OR ct.title ILIKE CONCAT('%',CAST(? AS TEXT),'%')
                  OR ct.contract_no ILIKE CONCAT('%',CAST(? AS TEXT),'%')
                  OR COALESCE(ct.external_contract_no,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%')
-                 OR c.name ILIKE CONCAT('%',CAST(? AS TEXT),'%'))
+                 OR COALESCE(c.name,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%'))
             AND (CAST(? AS TEXT)='' OR ct.status=CAST(? AS TEXT))
             AND (CAST(? AS TEXT)='' OR ct.service_type=CAST(? AS TEXT))
           ORDER BY ct.id DESC LIMIT 500
@@ -201,8 +201,8 @@ public class BusinessController {
         ContractProjectCreation.requireType(serviceType);
         String reservationId=required(b,"numberReservationId");
         String no=BusinessNumberPool.lock(jdbc,reservationId,serviceType,"contract",actor(a)).number(), title=required(b,"title");
-        Long customer=Long.valueOf(required(b,"customerId")), owner=optionalLong(b,"ownerEmployeeId");
-        one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
+        Long customer=optionalLong(b,"customerId"), owner=optionalLong(b,"ownerEmployeeId");
+        if(customer!=null) one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
         if(owner!=null) one("SELECT id FROM erp_employee WHERE id=?",owner);
         BigDecimal amount=new BigDecimal(val(b,"amount","0"));
         if(amount.signum()<0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额不能为负数");
@@ -238,6 +238,8 @@ public class BusinessController {
             }
         }
         Long projectId=null, existing=optionalLong(b,"existingProjectId");
+        if(existing!=null&&customer==null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认时不能关联项目");
         if(existing!=null){
             Map<String,Object> p=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",existing);
             if(((Number)p.get("customer_id")).longValue()!=customer||!Objects.equals(p.get("service_type"),serviceType))
@@ -246,11 +248,11 @@ public class BusinessController {
             jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,?)",id,existing,relation);
             jdbc.update("UPDATE erp_project SET contract_id=? WHERE id=? AND contract_id IS NULL",id,existing);
             projectId=existing;
-        }else{
+        }else if(customer!=null){
             projectId=ContractProjectCreation.createIfUnlinked(jdbc,id,actor(a));
         }
         BusinessNumberPool.consume(jdbc,reservationId,actor(a),id,projectId);
-        Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name FROM erp_contract ct JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id));
+        Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id));
         if(projectId!=null)result.put("projectId",projectId);
         return result;
     }
@@ -273,23 +275,38 @@ public class BusinessController {
         if(b.containsKey("ownerEmployeeId")&&owner!=null) one("SELECT id FROM erp_employee WHERE id=?",owner);
         if(b.containsKey("serviceType")&&!Objects.equals(b.get("serviceType"),current.get("service_type")))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同类别决定合同编号前缀，创建后不能修改");
+        Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):
+            (current.get("customer_id") instanceof Number n?n.longValue():null);
+        if(b.containsKey("customerId")&&customer!=null)
+            one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
+        if(b.containsKey("customerId")&&!Objects.equals(customer,current.get("customer_id"))){
+            Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_contract_project WHERE contract_id=?",Integer.class,id);
+            if(linked!=null&&linked>0)
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"合同已关联项目，不能更换或清空甲方");
+        }
+        String nextStatus=Objects.toString(b.get("status"),Objects.toString(current.get("status"),"draft"));
+        if(("active".equals(nextStatus)||"completed".equals(nextStatus))&&customer==null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认的合同不能生效，请先确认甲方");
         if("active".equals(b.get("status"))||"completed".equals(b.get("status"))) {
             Integer projects=jdbc.queryForObject("SELECT COUNT(*) FROM erp_contract_project WHERE contract_id=?",Integer.class,id);
-            if(projects==null||projects==0)
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同生效前至少应关联一个项目");
+            if((projects==null||projects==0)&&customer==null)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同生效前请先确认甲方并关联项目");
         }
         jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),status=COALESCE(?,status),signed_on=?,starts_on=?,ends_on=?,notes=COALESCE(?,notes) WHERE id=?",
             b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("status"),contractDate(b,current,"signedOn","signed_on"),contractDate(b,current,"startsOn","starts_on"),contractDate(b,current,"endsOn","ends_on"),b.get("notes"),id);
+        if(b.containsKey("customerId")) jdbc.update("UPDATE erp_contract SET customer_id=? WHERE id=?",customer,id);
         if(b.containsKey("ownerEmployeeId")) jdbc.update("UPDATE erp_contract SET owner_employee_id=? WHERE id=?",owner,id);
         if(b.containsKey("externalContractNo")) jdbc.update("UPDATE erp_contract SET external_contract_no=? WHERE id=?",optionalText(b,"externalContractNo"),id);
         String service=current.get("service_type").toString();
+        if(customer!=null&&current.get("customer_id")==null)
+            ContractProjectCreation.createIfUnlinked(jdbc,id,actor(a));
         // Synchronize automatically created projects and the selected current annual maintenance contract.
         jdbc.update("""
             UPDATE erp_project p SET planned_start=?,planned_end=?
             WHERE EXISTS (SELECT 1 FROM erp_maintenance_project m WHERE m.project_id=p.id AND m.current_contract_id=?)
                OR (p.auto_from_contract=TRUE AND p.contract_id=? AND NOT EXISTS (SELECT 1 FROM erp_maintenance_project m WHERE m.project_id=p.id AND m.current_contract_id IS NOT NULL))
             """,contractDate(b,current,"startsOn","starts_on"),contractDate(b,current,"endsOn","ends_on"),id,id);
-         return one("SELECT * FROM erp_contract WHERE id=?",id);
+         return one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id);
     }
 
     @GetMapping("/projects") @PreAuthorize("hasAuthority('project:read')")
@@ -357,7 +374,7 @@ public class BusinessController {
     }
     @GetMapping("/contracts/{id}") @PreAuthorize("hasAuthority('contract:read')")
     public Map<String,Object> contract(@PathVariable long id) {
-        Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name,e.full_name owner_name FROM erp_contract ct JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id WHERE ct.id=?",id));
+        Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name,e.full_name owner_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id WHERE ct.id=?",id));
         result.put("partners",jdbc.queryForList("SELECT p.id,p.name,cp.share_percent,cp.notes FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id WHERE cp.contract_id=? ORDER BY p.name",id));
         result.put("projects",jdbc.queryForList("SELECT p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id WHERE cp.contract_id=? ORDER BY p.id DESC",id));
         result.put("files",jdbc.queryForList("SELECT cf.id,cf.file_id,cf.file_type,cf.title,f.original_name,f.byte_size,f.sha256 FROM erp_contract_file cf JOIN erp_file_object f ON f.id=cf.file_id WHERE cf.contract_id=? ORDER BY cf.id DESC",id));

@@ -29,7 +29,7 @@ const newPartner=ref({name:'',contact:'',region:''})
 let disposed=false
 const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',existingProjectId:''})
 const form=ref(blank())
-const editForm=ref({title:'',externalContractNo:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',status:'draft'})
+const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0',signedOn:'',startsOn:'',endsOn:'',status:'draft'})
 const category=computed(()=>categories.find(x=>x.id===activeType.value)||categories[0])
 const generatedHint=computed(()=>numberReservation.value?.number||'')
 const availableProjects=computed(()=>projects.value.filter(p=>String(p.customer_id)===String(form.value.customerId)&&p.service_type===activeType.value))
@@ -130,17 +130,18 @@ async function save(){
   if(!numberReservation.value?.id)throw new Error('编号预留已失效，请关闭窗口后重新新建合同')
   const body={...form.value,serviceType:activeType.value,fileIds,createProject:!form.value.existingProjectId,numberReservationId:numberReservation.value.id}
   for(const key of Object.keys(body))if(body[key]==='')body[key]=null
+  const awaitingCustomer=!form.value.customerId
   const created=await api('/business/contracts',{method:'POST',body:JSON.stringify(body)})
   numberReservation.value=null
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
-  notice.value=created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目'
+  notice.value=awaitingCustomer?'合同已创建，甲方待确认；确认后可关联项目':created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function beginEdit(){
  if(!selected.value)return
  error.value='';editForm.value={
-  title:selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',
+  title:selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',customerId:selected.value.customer_id==null?'':String(selected.value.customer_id),
   amount:String(selected.value.amount??'0'),signedOn:selected.value.signed_on||'',
   startsOn:selected.value.starts_on||'',endsOn:selected.value.ends_on||'',
   status:selected.value.status||'draft'
@@ -153,7 +154,7 @@ async function saveEdit(){
  busy.value=true;error.value=''
  try{
   validateServiceDates(editForm.value,selected.value.service_type)
-  const body={...editForm.value}
+  const body={...editForm.value,customerId:editForm.value.customerId||null}
   for(const key of ['externalContractNo','signedOn','startsOn','endsOn'])if(body[key]==='')body[key]=null
   await api('/business/contracts/'+selected.value.id,{method:'PUT',body:JSON.stringify(body)})
   editOpen.value=false
@@ -189,7 +190,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div class="table-wrap"><table class="contract-table">
    <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>签订日期</th><th>服务日期</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
    <tbody><tr v-for="r in rows" :key="r.id">
-    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}}</td><td>{{r.customer_name}}</td><td>{{date(r.signed_on)}}</td>
+    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}}</td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td><td>{{date(r.signed_on)}}</td>
     <td>{{activeType==='maintenance'?(date(r.starts_on)+' 至 '+date(r.ends_on)):'—'}}</td>
     <td class="contract-money">{{money(r.amount)}}</td><td>{{r.intermediary_names||'公司自主签订'}}</td><td>{{r.file_count||0}} 个</td>
     <td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
@@ -205,9 +206,9 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label>系统合同编号<input :value="generatedHint" disabled></label>
    <label>其他编号（选填）<input v-model.trim="form.externalContractNo" maxlength="160" placeholder="甲方指定的合同编号"></label>
    <label class="wide">合同名称<input v-model.trim="form.title" required maxlength="240" autocomplete="off"></label>
-   <div class="wide"><label>甲方</label><div class="contract-select-with-action"><select v-model="form.customerId" required class="contract-related-select"><option value="">请选择甲方</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
+   <div class="wide"><label>甲方</label><div class="contract-select-with-action"><select v-model="form.customerId" class="contract-related-select"><option value="">待确认（暂不指定甲方）</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
    <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><select v-model="form.partnerId" class="contract-related-select"><option value="">无（公司自主签订）</option><option v-for="x in partners" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
-   <p class="wide muted">不选择中间人时，合同记录为公司自主签订。</p>
+   <p class="wide muted">甲方可以暂不指定，合同将标记为「待确认」；确认甲方前不会创建关联合同项目。中间人不选择时，合同记录为公司自主签订。</p>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>合同签订日期<DatePicker v-model="form.signedOn" aria-label="合同签订日期"/></label>
@@ -221,7 +222,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div v-show="step===2" class="wizard-fields" data-wizard-step="2">
    <FileDropzone v-if="can('file:upload')" class="wide" label="合同附件" :model-value="files" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="updateFiles"/>
    <label v-if="can('project:read')" class="wide">关联已有项目（选填）<select v-model="form.existingProjectId" :disabled="!form.customerId"><option value="">不选择，自动建立同编号项目</option><option v-for="p in availableProjects" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}}</option></select></label>
-   <p class="wide muted">新合同默认自动创建对应项目，项目编号与合同编号一致。维保年度续签可以选择原项目，沿用原项目编号并保留历史合同。</p>
+   <p class="wide muted">{{form.customerId?'新合同默认自动创建对应项目，项目编号与合同编号一致。维保年度续签可以选择原项目，沿用原项目编号并保留历史合同。':'甲方待确认期间不会创建项目；确认甲方后保存合同资料时自动建立对应项目。'}}</p>
    <button type="submit" class="primary-button" :disabled="busy">保存合同</button>
   </div>
  </form></template>
@@ -246,10 +247,10 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 <ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
  <div class="contract-detail">
-  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{serviceNames[selected.service_type]||selected.service_type}} · {{selected.customer_name}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
+  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{serviceNames[selected.service_type]||selected.service_type}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
   <dl class="contract-fields">
    <div><dt>系统合同编号</dt><dd>{{selected.contract_no}}</dd></div><div><dt>其他编号</dt><dd>{{selected.external_contract_no||'—'}}</dd></div>
-   <div><dt>甲方</dt><dd>{{selected.customer_name}}</dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
+   <div><dt>甲方</dt><dd><span v-if="selected.customer_name">{{selected.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
    <div><dt>合同签订日期</dt><dd>{{date(selected.signed_on)}}</dd></div><div><dt>合同金额</dt><dd>{{money(selected.amount)}}</dd></div>
    <div v-if="selected.service_type==='maintenance'"><dt>服务开始日期</dt><dd>{{date(selected.starts_on)}}</dd></div>
    <div v-if="selected.service_type==='maintenance'"><dt>服务结束日期</dt><dd>{{date(selected.ends_on)}}</dd></div>
@@ -274,6 +275,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>
    <label>其他编号（选填）<input v-model.trim="editForm.externalContractNo" maxlength="160"></label>
    <label class="wide">合同名称<input v-model.trim="editForm.title" required maxlength="240"></label>
+   <div class="wide"><label>甲方（可暂不指定）</label><select v-model="editForm.customerId" class="contract-related-select"><option value="">待确认（暂不指定甲方）</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select></div>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>合同签订日期<DatePicker v-model="editForm.signedOn" aria-label="合同签订日期"/></label>
@@ -291,6 +293,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 <style scoped>
 .contract-directory{display:grid;gap:18px;min-width:0}
 .contract-select-with-action{display:flex;align-items:center;gap:9px}.contract-related-select{flex:1;min-width:0;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:11px 12px;font:inherit}
+.contract-pending-tag{display:inline-flex;align-items:center;border-radius:7px;padding:3px 8px;background:#fff4df;color:#9b6b13;font-size:11px;font-weight:650}
 .contract-top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .contract-category-tabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .contract-category-tabs button{border:1px solid transparent;border-radius:11px;background:transparent;color:var(--erp-muted);font-size:13px;font-weight:650;padding:10px 17px;cursor:pointer;transition:background .18s,color .18s,border-color .18s}

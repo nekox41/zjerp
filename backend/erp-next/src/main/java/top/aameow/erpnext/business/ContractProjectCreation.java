@@ -19,6 +19,8 @@ final class ContractProjectCreation {
         if(existing!=null)return existing;
         String type=c.get("service_type").toString();
         requireType(type);
+        if(c.get("customer_id")==null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认，暂不能创建关联合同项目");
         if("maintenance".equals(type)&&(c.get("starts_on")==null||c.get("ends_on")==null))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"维保合同必须填写起止日期");
         jdbc.update("""
