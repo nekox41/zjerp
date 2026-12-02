@@ -62,7 +62,7 @@ async function deleteContact(contact){
 const forms = {
   customer: ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:'',ownerEmployeeId:'',notes:''}),
   contact: ref({name:'',positionName:'',phone:'',email:'',isPrimary:false}),
-  contract: ref({contractNo:'',title:'',customerId:'',existingProjectId:'',contractType:'',serviceType:'other',amount:'0',currency:'CNY',signedOn:'',startsOn:'',endsOn:'',ownerEmployeeId:'',notes:''}),
+  contract: ref({contractNo:'',title:'',customerId:'',existingProjectId:'',contractType:'',serviceType:'other',amount:'0',currency:'CNY',ownerEmployeeId:'',notes:''}),
   project: ref({name:'',customerId:'',contractId:'',managerEmployeeId:'',plannedStart:'',plannedEnd:'',description:''}),
   amendment: ref({amendmentNo:'',title:'',changeSummary:'',revisedAmount:'',effectiveOn:''})
 }
@@ -394,9 +394,6 @@ onMounted(async ()=>{
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>金额<input v-model="forms.contract.value.amount" type="number" min="0" step=".01"></label>
 <label>币种<input v-model="forms.contract.value.currency" maxlength="3"></label>
-<label>签订日期<input v-model="forms.contract.value.signedOn" type="date"></label>
-<label>开始日期<input v-model="forms.contract.value.startsOn" type="date" :required="forms.contract.value.serviceType==='maintenance'"></label>
-<label>{{forms.contract.value.serviceType==='maintenance'?'结束日期（必填）':'结束日期（可选）'}}<input v-model="forms.contract.value.endsOn" type="date" :required="forms.contract.value.serviceType==='maintenance'"></label>
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
 <label>负责人<select v-model="forms.contract.value.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
@@ -417,9 +414,6 @@ onMounted(async ()=>{
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>合同金额<input v-model="contractEditForm.amount" type="number" min="0" step=".01"></label>
 <label>币种<input v-model="contractEditForm.currency" maxlength="3"></label>
-<label>签订日期<input v-model="contractEditForm.signedOn" type="date"></label>
-<label>开始日期<input v-model="contractEditForm.startsOn" type="date" :required="contractEditForm.serviceType==='maintenance'"></label>
-<label>{{contractEditForm.serviceType==='maintenance'?'结束日期（必填）':'结束日期（可选）'}}<input v-model="contractEditForm.endsOn" type="date" :required="contractEditForm.serviceType==='maintenance'"></label>
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
 <label>负责人<select v-model="contractEditForm.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
