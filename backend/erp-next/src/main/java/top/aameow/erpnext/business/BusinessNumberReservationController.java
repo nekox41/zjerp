@@ -25,7 +25,7 @@ public class BusinessNumberReservationController {
     public Map<String,Object> reserve(@RequestBody Map<String,Object> body, Authentication authentication) {
         String serviceType = required(body, "serviceType");
         String purpose = required(body, "purpose");
-        authorize(purpose, authentication);
+        authorize(purpose, serviceType, authentication);
         BusinessNumberPool.Reservation reservation = BusinessNumberPool.reserve(
             jdbc, serviceType, purpose, actor(authentication));
         return Map.of(
@@ -44,12 +44,14 @@ public class BusinessNumberReservationController {
         return Map.of("released", BusinessNumberPool.release(jdbc, id, actor(authentication)));
     }
 
-    private void authorize(String purpose, Authentication authentication) {
+    private void authorize(String purpose, String serviceType, Authentication authentication) {
         Set<String> authorities = authentication.getAuthorities().stream()
             .map(a -> a.getAuthority()).collect(Collectors.toSet());
         boolean allowed = switch (purpose) {
             case "contract" -> authorities.contains("contract:write");
-            case "project" -> authorities.contains("project:write");
+            case "project" -> "maintenance".equals(serviceType)
+                ? authorities.contains("project:write") || authorities.contains("maintenance:write")
+                : authorities.contains("project:write");
             case "maintenance_renewal" -> authorities.contains("contract:write") && authorities.contains("maintenance:write");
             default -> false;
         };

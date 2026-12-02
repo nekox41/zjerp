@@ -105,9 +105,7 @@ public class PartnerMaintenanceController {
     }
     @DeleteMapping("/contracts/{id}/projects/{projectId}") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> unlinkProject(@PathVariable long id,@PathVariable long projectId,Authentication a){
-        Map<String,Object> contract=one("SELECT id,status FROM erp_contract WHERE id=? FOR UPDATE",id);
-        if(!Set.of("draft","pending").contains(contract.get("status")))
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"已履行、已完成或已终止的合同需保留项目历史，不能解除关联");
+        one("SELECT id FROM erp_contract WHERE id=? FOR UPDATE",id);
         one("SELECT id FROM erp_project WHERE id=? FOR UPDATE",projectId);
         Integer references=jdbc.queryForObject("""
             SELECT (SELECT COUNT(*) FROM erp_maintenance_project WHERE project_id=? AND current_contract_id=?)
@@ -160,34 +158,20 @@ public class PartnerMaintenanceController {
         if(previous==null||previous==0)
             throw new ResponseStatusException(HttpStatus.CONFLICT,"此项目尚无维保合同，首次签约请使用普通合同流程");
 
-        String title=req(b,"title"),startsOn=req(b,"startsOn"),endsOn=req(b,"endsOn");
+        String title=req(b,"title");
         String reservationId=req(b,"numberReservationId");
         String contractNo=BusinessNumberPool.lock(jdbc,reservationId,"maintenance","maintenance_renewal",actor(a)).number();
         Object externalValue=b.get("externalContractNo");
         String externalNo=externalValue==null||externalValue.toString().isBlank()?null:externalValue.toString().trim();
         if(externalNo!=null&&externalNo.length()>160)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"外部合同编号不能超过160个字符");
-        java.time.LocalDate start,end;
-        try{
-            start=java.time.LocalDate.parse(startsOn);
-            end=java.time.LocalDate.parse(endsOn);
-        }catch(java.time.format.DateTimeParseException ex){
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同起止日期格式必须为 YYYY-MM-DD");
-        }
-        if(end.isBefore(start))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同结束日期不能早于开始日期");
         java.math.BigDecimal amount;
         try{amount=new java.math.BigDecimal(Objects.toString(b.get("amount"),"0"));}
         catch(NumberFormatException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额格式错误");}
         if(amount.signum()<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额不能为负数");
-        Object signedOn=b.get("signedOn");
-        if(signedOn!=null&&!signedOn.toString().isBlank()){
-            try{java.time.LocalDate.parse(signedOn.toString());}
-            catch(java.time.format.DateTimeParseException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"签订日期格式错误");}
-        }
         jdbc.update("""
-            INSERT INTO erp_contract(contract_no,external_contract_no,title,customer_id,contract_type,service_type,amount,currency,signed_on,starts_on,ends_on,status,notes,signing_source,partner_share_percent)
-            VALUES(?,?,?,?,'renewal','maintenance',?,'CNY',?,?,?,'draft',?,'direct',0)
-            """,contractNo,externalNo,title,project.get("customer_id"),amount,
-            signedOn==null||signedOn.toString().isBlank()?null:signedOn,start,end,b.get("notes"));
+            INSERT INTO erp_contract(contract_no,external_contract_no,title,customer_id,contract_type,service_type,amount,currency,status,notes,signing_source,partner_share_percent)
+            VALUES(?,?,?,?,'renewal','maintenance',?,'CNY','active',?,'direct',0)
+            """,contractNo,externalNo,title,project.get("customer_id"),amount,b.get("notes"));
         long contractId=jdbc.queryForObject("SELECT lastval()",Long.class);
         Object rawFiles=b.get("fileIds");
         LinkedHashSet<Long> fileIds=new LinkedHashSet<>();
@@ -213,11 +197,11 @@ public class PartnerMaintenanceController {
     @GetMapping("/projects/{id}/maintenance") @PreAuthorize("hasAuthority('maintenance:read')")
     public Map<String,Object> maintenance(@PathVariable long id){
         Map<String,Object> p=one("SELECT * FROM erp_project WHERE id=?",id);
-        Map<String,Object> state=jdbc.queryForList("SELECT m.*,c.contract_no current_contract_no,c.starts_on current_starts_on,c.ends_on current_ends_on FROM erp_maintenance_project m LEFT JOIN erp_contract c ON c.id=m.current_contract_id WHERE m.project_id=?",id).stream().findFirst().orElse(Map.of("project_id",id));
+        Map<String,Object> state=jdbc.queryForList("SELECT m.*,c.contract_no current_contract_no FROM erp_maintenance_project m LEFT JOIN erp_contract c ON c.id=m.current_contract_id WHERE m.project_id=?",id).stream().findFirst().orElse(Map.of("project_id",id));
         state=new LinkedHashMap<>(state);
         state.put("visits",jdbc.queryForList("SELECT v.*,c.contract_no,(SELECT string_agg(e.full_name, '、' ORDER BY e.full_name) FROM erp_maintenance_visit_staff vs JOIN erp_employee e ON e.id=vs.employee_id WHERE vs.visit_id=v.id) staff_names FROM erp_maintenance_visit v LEFT JOIN erp_contract c ON c.id=v.contract_id WHERE v.project_id=? ORDER BY v.visit_date DESC",id));
         state.put("contractHistory",jdbc.queryForList("""
-            SELECT c.id,c.contract_no,c.title,c.starts_on,c.ends_on,c.status,
+            SELECT c.id,c.contract_no,c.title,
                    s.honeybee_contract_uploaded,s.honeybee_project_created,s.project_materials_completed,s.public_card_status,s.notes,
                    s.updated_at state_updated_at
             FROM erp_contract_project cp JOIN erp_contract c ON c.id=cp.contract_id
@@ -234,12 +218,7 @@ public class PartnerMaintenanceController {
         Long oldCurrent=opt(projectState,"current_contract_id");
         Long current=b.containsKey("currentContractId")?opt(b,"currentContractId"):oldCurrent;
         if(current!=null){
-            Map<String,Object> currentContract=one("SELECT c.id,c.status,c.starts_on,c.ends_on FROM erp_contract c JOIN erp_contract_project cp ON cp.contract_id=c.id WHERE c.id=? AND cp.project_id=? AND c.service_type='maintenance'",current,id);
-            if(!"active".equals(currentContract.get("status")))
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"当前有效维保合同必须处于履行中状态");
-            if(currentContract.get("starts_on")!=null&&currentContract.get("ends_on")!=null)
-                jdbc.update("UPDATE erp_project SET planned_start=?,planned_end=? WHERE id=?",
-                    currentContract.get("starts_on"),currentContract.get("ends_on"),id);
+            one("SELECT c.id FROM erp_contract c JOIN erp_contract_project cp ON cp.contract_id=c.id WHERE c.id=? AND cp.project_id=? AND c.service_type='maintenance'",current,id);
         }
         // The state of an unselected annual contract must never be copied from the previous year.
         Map<String,Object> previous=current==null

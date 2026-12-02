@@ -162,9 +162,6 @@ public class BusinessController {
           """,keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
     }
     private void validateContractFields(Map<String,Object> b,Map<String,Object> current){
-        String status=Objects.toString(b.get("status"),Objects.toString(current.get("status"),"draft"));
-        if(!Set.of("draft","pending","active","completed","terminated").contains(status))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同状态无效");
         try{
             java.math.BigDecimal amount=new BigDecimal(Objects.toString(b.get("amount"),Objects.toString(current.get("amount"),"0")));
             if(amount.signum()<0||amount.scale()>2||amount.precision()-amount.scale()>16)
@@ -185,8 +182,6 @@ public class BusinessController {
     @PostMapping("/contracts") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> createContract(@RequestBody Map<String,Object>b,Authentication a) {
         validateContractFields(b,Map.of());
-        if(!Set.of("draft","pending").contains(val(b,"status","draft")))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请先创建草稿或待生效合同，关联项目后再生效");
         List<String> serviceTypes=readContractServiceTypes(b);
         String serviceType=serviceTypes.size()>1?"comprehensive":serviceTypes.get(0);
         String reservationId=required(b,"numberReservationId");
@@ -200,7 +195,7 @@ public class BusinessController {
         jdbc.update("""
           INSERT INTO erp_contract(contract_no,external_contract_no,title,customer_id,contract_type,service_type,amount,currency,status,owner_employee_id,notes)
           VALUES(?,?,?,?,?,?,?,?,?,?,?)
-          """,no,externalNo,title,customer,b.get("contractType"),serviceType,amount,val(b,"currency","CNY"),val(b,"status","draft"),owner,b.get("notes"));
+          """,no,externalNo,title,customer,b.get("contractType"),serviceType,amount,val(b,"currency","CNY"),"active",owner,b.get("notes"));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         for(String type:serviceTypes)jdbc.update("INSERT INTO erp_contract_service(contract_id,service_type) VALUES(?,?)",id,type);
         Long partnerId=optionalLong(b,"partnerId");
@@ -268,21 +263,20 @@ public class BusinessController {
             if(linked!=null&&linked>0)
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"合同已关联项目，不能更换或清空甲方");
         }
-        String nextStatus=Objects.toString(b.get("status"),Objects.toString(current.get("status"),"draft"));
-        if(("active".equals(nextStatus)||"completed".equals(nextStatus))&&customer==null)
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认的合同不能生效，请先确认甲方");
-        if("active".equals(nextStatus)||"completed".equals(nextStatus)) {
-            Integer projects=jdbc.queryForObject("SELECT COUNT(*) FROM erp_contract_project WHERE contract_id=?",Integer.class,id);
-            boolean assigningFirstCustomer=current.get("customer_id")==null&&customer!=null;
-            if((projects==null||projects==0)&&!assigningFirstCustomer)
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同生效前至少应关联一个项目");
-        }
-        jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),status=COALESCE(?,status),notes=COALESCE(?,notes) WHERE id=?",b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("status"),b.get("notes"),id);
+        jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),notes=COALESCE(?,notes) WHERE id=?",b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("notes"),id);
         if(b.containsKey("customerId")) jdbc.update("UPDATE erp_contract SET customer_id=? WHERE id=?",customer,id);
         if(b.containsKey("ownerEmployeeId")) jdbc.update("UPDATE erp_contract SET owner_employee_id=? WHERE id=?",owner,id);
         if(b.containsKey("externalContractNo")) jdbc.update("UPDATE erp_contract SET external_contract_no=? WHERE id=?",optionalText(b,"externalContractNo"),id);
-        if(customer!=null&&current.get("customer_id")==null)ContractProjectCreation.createForContract(jdbc,id,actor(a));
+        if(customer!=null)ContractProjectCreation.createForContract(jdbc,id,actor(a));
          return one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id);
+    }
+
+    @PostMapping("/contracts/{id}/ensure-projects") @PreAuthorize("hasAuthority('contract:write')") @Transactional
+    public Map<String,Object> ensureContractProjects(@PathVariable long id,Authentication a) {
+        Map<String,Object> contract=one("SELECT id,customer_id FROM erp_contract WHERE id=? FOR UPDATE",id);
+        if(contract.get("customer_id")==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"请先确认合同甲方，再自动创建项目");
+        List<Long> ids=ContractProjectCreation.createForContract(jdbc,id,actor(a));
+        Map<String,Object> result=new LinkedHashMap<>();result.put("projectIds",ids);result.put("projectCount",ids.size());return result;
     }
 
     @GetMapping("/projects") @PreAuthorize("hasAuthority('project:read')")
