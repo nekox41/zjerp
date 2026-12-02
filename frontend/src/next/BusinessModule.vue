@@ -4,6 +4,7 @@ import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
 import EmployeeDirectory from './EmployeeDirectory.vue'
 import ContractDirectory from './ContractDirectory.vue'
+import MaintenanceProjectModule from './MaintenanceProjectModule.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, downloadFile } from './api'
 import CustomerHistory from './CustomerHistory.vue'
@@ -75,7 +76,10 @@ const allConfig = {
   contracts:{title:'合同管理',endpoint:'/contracts',form:'contract',permission:'contract:write'},
   projects:{title:typeTitles[serviceType.value],endpoint:'/projects',form:'project',permission:'project:write'}
 }
-const config=computed(()=>Object.fromEntries(Object.entries(allConfig).filter(([k])=>can(allConfig[k].permission.replace(':write',':read')))))
+const config=computed(()=>Object.fromEntries(Object.entries(allConfig).filter(([k])=>{
+  if(k==='projects'&&serviceType.value==='maintenance')return can('project:read')||can('maintenance:read')
+  return can(allConfig[k].permission.replace(':write',':read'))
+})))
 function ensureSection(){
   if(!config.value[section.value])section.value=Object.keys(config.value)[0]||'customers'
 }
@@ -84,6 +88,7 @@ async function load() {
   try {
     ensureSection()
     if(section.value==='employees'||section.value==='contracts')return
+    if(section.value==='projects'&&serviceType.value==='maintenance'){rows.value=[];return}
     const [e,c,ct,p,ids] = await Promise.all([
       can('employee:read')?api('/business/employees'):Promise.resolve([]),
       can('customer:read')?api('/business/customers'):Promise.resolve([]),
@@ -191,7 +196,7 @@ const selectedContract=ref(null)
 const contractAmendments=ref([])
 const customerEditOpen=ref(false),contractEditOpen=ref(false)
 const customerEditForm=ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:'',ownerEmployeeId:'',status:'active',notes:''})
-const contractEditForm=ref({title:'',contractType:'',serviceType:'other',amount:'0',currency:'CNY',signedOn:'',startsOn:'',endsOn:'',ownerEmployeeId:'',status:'draft',notes:''})
+const contractEditForm=ref({title:'',contractType:'',serviceType:'other',amount:'0',currency:'CNY',ownerEmployeeId:'',notes:''})
 const projectEditOpen=ref(false)
 const projectEditForm=ref({name:'',description:'',managerEmployeeId:'',plannedStart:'',plannedEnd:'',status:'planned'})
 async function openContract(id) {
@@ -201,9 +206,7 @@ async function openContract(id) {
     contractEditForm.value={
       title:selectedContract.value.title||'',contractType:selectedContract.value.contract_type||'',
       serviceType:selectedContract.value.service_type||'other',amount:String(selectedContract.value.amount??'0'),
-      currency:selectedContract.value.currency||'CNY',signedOn:selectedContract.value.signed_on||'',
-      startsOn:selectedContract.value.starts_on||'',endsOn:selectedContract.value.ends_on||'',
-      ownerEmployeeId:selectedContract.value.owner_employee_id||'',status:selectedContract.value.status||'draft',
+      currency:selectedContract.value.currency||'CNY',ownerEmployeeId:selectedContract.value.owner_employee_id||'',
       notes:selectedContract.value.notes||''
     }
     contractEditOpen.value=false
@@ -214,7 +217,7 @@ async function saveContract(){
   busy.value=true
   try{
     const body={...contractEditForm.value}
-    for(const key of ['signedOn','startsOn','endsOn','ownerEmployeeId'])if(body[key]==='')body[key]=null
+    if(body.ownerEmployeeId==='')body.ownerEmployeeId=null
     await api('/business/contracts/'+selectedContract.value.id,{method:'PUT',body:JSON.stringify(body)})
     await load();await openContract(selectedContract.value.id)
     contractEditOpen.value=false;notice.value='合同资料已更新'
@@ -255,7 +258,7 @@ onMounted(async ()=>{
   if(target?.section&&config.value[target.section])section.value=target.section
   await load()
   if(!target?.id||section.value!==target.section)return
-  if(section.value==='projects')await openProject(target.id)
+  if(section.value==='projects'&&serviceType.value!=='maintenance')await openProject(target.id)
   else if(section.value==='customers')await openCustomer(target.id)
 })
 </script>
@@ -265,6 +268,7 @@ onMounted(async ()=>{
   <p v-if="error" class="message error">{{error}}</p><p v-if="notice" class="message success">{{notice}}</p>
   <EmployeeDirectory v-if="section==='employees'" :permissions="permissions" :destination="destination"/>
   <ContractDirectory v-else-if="section==='contracts'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
+  <MaintenanceProjectModule v-else-if="section==='projects'&&serviceType==='maintenance'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <div v-else-if="section==='customers'" class="panel customer-page">
   <div class="customer-toolbar">
     <div><h3>甲方列表 <span class="muted">· {{rows.length}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>
@@ -419,11 +423,10 @@ onMounted(async ()=>{
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
 <label>负责人<select v-model="contractEditForm.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
-<label>合同状态<select v-model="contractEditForm.status"><option value="draft">草稿</option><option value="pending">待生效</option><option value="active">履行中</option><option value="completed">已完成</option><option value="terminated">已终止</option></select></label>
 <label>备注<input v-model="contractEditForm.notes"></label>
 <button class="primary-button" :disabled="busy">保存合同资料</button>
 </div>
-</form></template></FormDialog><p>{{selectedContract.title}} · {{selectedContract.customer_name}}</p><p>金额：{{selectedContract.amount}} {{selectedContract.currency}} · 状态：{{selectedContract.status}}</p><p>签订：{{selectedContract.signed_on||'未签订'}} · 履行：{{selectedContract.starts_on||'—'}} 至 {{selectedContract.ends_on||'—'}}</p><div class="report-actions"><button v-if="can('customer:read')" class="secondary-button" @click="emit('navigate','business','customers',selectedContract.customer_id)">甲方档案</button><button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selectedContract.id)">合同关联与附件</button></div><h4 v-if="can('project:read')">关联合同项目</h4><div v-if="can('project:read')" v-for="p in selectedContract.projects||[]" :key="p.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','projects',p.id,p.service_type)">{{p.project_no}} · {{p.name}}</button></div><h4>合同变更</h4><p v-for="x in contractAmendments" :key="x.id" class="log-line">{{x.amendment_no}} · {{x.title}} · {{x.previous_amount}} → {{x.revised_amount}} · {{x.status}}</p><FormDialog v-if="can('contract:write')&&['active','completed'].includes(selectedContract.status)" title="登记合同变更" :steps="['变更信息','变更内容']" :busy="busy" :error="error" @clear-error="error=''">
+</form></template></FormDialog><p>{{selectedContract.title}} · {{selectedContract.customer_name}}</p><p>合同金额：{{selectedContract.amount}} {{selectedContract.currency}}</p><div class="report-actions"><button v-if="can('customer:read')" class="secondary-button" @click="emit('navigate','business','customers',selectedContract.customer_id)">甲方档案</button><button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selectedContract.id)">合同关联与附件</button></div><h4 v-if="can('project:read')">关联合同项目</h4><div v-if="can('project:read')" v-for="p in selectedContract.projects||[]" :key="p.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','projects',p.id,p.service_type)">{{p.project_no}} · {{p.name}}</button></div><h4>合同变更</h4><p v-for="x in contractAmendments" :key="x.id" class="log-line">{{x.amendment_no}} · {{x.title}} · {{x.previous_amount}} → {{x.revised_amount}} · {{x.status}}</p><FormDialog v-if="can('contract:write')" title="登记合同变更" :steps="['变更信息','变更内容']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>submit('amendment'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>变更编号<input v-model="forms.amendment.value.amendmentNo" required></label>
@@ -482,7 +485,7 @@ onMounted(async ()=>{
             <button v-if="can('project:write')" class="secondary-button" @click="emit('navigate','partner-maintenance','leadership',selectedProject.id)">项目人员</button>
             <button v-if="selectedProject.service_type!=='maintenance'&&can('service:read')" class="secondary-button" @click="emit('navigate','service-workflow',null,selectedProject.id)">技术服务交付</button>
           </div><h4 v-if="can('contract:read')">关联合同历史</h4>
-          <template v-if="can('contract:read')"><div v-for="contract in selectedProject.contracts||[]" :key="contract.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','contracts',contract.id)">{{contract.contract_no}} · {{contract.title}}</button> · {{contract.relation_type}} · {{contract.starts_on||'—'}} 至 {{contract.ends_on||'—'}} · {{contract.status}}</div></template>
+          <template v-if="can('contract:read')"><div v-for="contract in selectedProject.contracts||[]" :key="contract.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','contracts',contract.id)">{{contract.contract_no}} · {{contract.title}}</button> · {{contract.relation_type}}</div></template>
           <p v-if="can('contract:read')&&!selectedProject.contracts?.length" class="empty">当前尚未关联合同，可在合同管理中建立合同关系。</p>
           <LegacyProjectDocuments v-if="can('project:read')&&can('report:read')" :key="selectedProject.id" :project-id="Number(selectedProject.id)" :permissions="props.permissions" />
           <h4>项目动态</h4>

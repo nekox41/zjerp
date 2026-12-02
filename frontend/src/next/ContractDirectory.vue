@@ -24,12 +24,11 @@ const newPartner=ref({name:'',contact:'',region:''})
 let disposed=false
 const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',existingProjectId:''})
 const form=ref(blank())
-const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0',status:'draft'})
+const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0'})
 const category=computed(()=>categories.find(x=>x.id===activeType.value)||categories[0])
 const generatedHint=computed(()=>numberReservation.value?.number||'')
 const contractNumberType=computed(()=>selectedServiceTypes.value.length>1?'comprehensive':selectedServiceTypes.value[0]||'maintenance')
 const availableProjects=computed(()=>projects.value.filter(p=>String(p.customer_id)===String(form.value.customerId)&&p.service_type===selectedServiceTypes.value[0]))
-const statusNames={draft:'草稿',pending:'待生效',active:'履行中',completed:'已完成',terminated:'已终止'}
 const serviceNames={maintenance:'维护保养',fire_inspection:'消防检测',fire_assessment:'消防评定',fire_evaluation:'消防评估',other:'其他服务'}
 const serviceLabels=row=>String(row.service_types||row.service_type||'').split(',').filter(Boolean).map(x=>serviceNames[x]||x)
 const reserveNumber=serviceType=>api('/business/number-reservations',{method:'POST',body:JSON.stringify({serviceType,purpose:'contract'})})
@@ -143,11 +142,20 @@ function beginEdit(){
  if(!selected.value)return
  error.value='';editForm.value={
   title:selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',customerId:selected.value.customer_id==null?'':String(selected.value.customer_id),
-  amount:String(selected.value.amount??'0'),status:selected.value.status||'draft'
+  amount:String(selected.value.amount??'0')
  }
  editOpen.value=true
 }
 function closeEdit(){if(!busy.value)editOpen.value=false}
+async function ensureProjects(){
+ if(!selected.value||busy.value)return
+ busy.value=true;error.value=''
+ try{
+  const result=await api('/business/contracts/'+selected.value.id+'/ensure-projects',{method:'POST'})
+  await load();await show(selected.value.id)
+  notice.value='已检查合同项目关联，当前已关联 '+(result.projectCount||0)+' 个项目'
+ }catch(e){error.value=e.message}finally{busy.value=false}
+}
 async function saveEdit(){
  if(!selected.value||busy.value)return
  busy.value=true;error.value=''
@@ -236,11 +244,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 <ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
  <div class="contract-detail">
   <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
+  <p v-if="!selected.customer_id" class="muted">甲方待确认：确认甲方后，系统会按合同服务类型自动创建项目。</p>
   <dl class="contract-fields">
    <div><dt>系统合同编号</dt><dd>{{selected.contract_no}}</dd></div><div><dt>其他编号</dt><dd>{{selected.external_contract_no||'—'}}</dd></div>
    <div><dt>甲方</dt><dd><span v-if="selected.customer_name">{{selected.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
    <div><dt>消防服务类型</dt><dd><div class="contract-service-tags"><span v-for="type in selected.serviceTypes||[]" :key="type" class="contract-service-tag">{{serviceNames[type]||type}}</span></div></dd></div><div><dt>合同金额</dt><dd>{{money(selected.amount)}}</dd></div>
-   <div><dt>合同状态</dt><dd>{{statusNames[selected.status]||selected.status}}</dd></div>
   </dl>
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>合同附件</h4><span>{{selected.files?.length||0}} 个</span></div>
    <div v-if="selected.files?.length" class="contract-file-list">
@@ -252,10 +260,13 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
     <button v-for="p in selected.projects" :key="p.id" type="button" class="contract-project-row" @click="openProject(p)"><b>{{p.project_no}}</b><span>{{p.name}}</span><small>{{p.status}}</small></button>
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
-  <div class="contract-detail-actions"><button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button></div>
+  <div class="contract-detail-actions">
+   <button v-if="can('contract:write')&&selected.customer_id&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
+   <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
+  </div>
  </div>
 </ModalDialog>
-<FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','金额与状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
+<FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
  <template #default="{step,finish}"><form @submit.prevent="finish(saveEdit)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>
@@ -266,7 +277,6 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>
    <label>消防服务类型<input :value="(selected?.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')" disabled></label>
-   <label>合同状态<select v-model="editForm.status"><option value="draft">草稿</option><option value="pending">待生效</option><option value="active">履行中</option><option value="completed">已完成</option><option value="terminated">已终止</option></select></label>
    <button type="submit" class="primary-button" :disabled="busy">保存合同资料</button>
   </div>
  </form></template>

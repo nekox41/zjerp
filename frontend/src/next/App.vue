@@ -38,7 +38,7 @@ const pageTitle = computed(()=>{
 })
 async function navigate(target, section=null, id=null, serviceType=null) {
   const allowed = {
-    business: section ? can(({customers:'customer:read',contracts:'contract:read',projects:'project:read',employees:'employee:read'})[section]) : false,
+    business: section ? (section==='projects'&&serviceType==='maintenance'?(can('project:read')||can('maintenance:read')):can(({customers:'customer:read',contracts:'contract:read',projects:'project:read',employees:'employee:read'})[section])) : false,
     'partner-maintenance': section==='maintenance' ? can('maintenance:read')&&can('project:read') : section==='leadership' ? can('project:read')&&can('project:write') : section==='links' ? can('contract:read') : can('partner:read'),
     'service-workflow': can('service:read')
   }
@@ -182,10 +182,10 @@ onMounted(refresh)
       <button v-if="can('customer:read')" :class="{active:activeBusiness('customers')}" @click="navigate('business','customers')"><span>▦</span>甲方管理</button>
       <button v-if="can('report:read')||can('report:standard:write')" :class="{active:tab==='fire-standards'}" @click="sidebar('fire-standards')"><span>▤</span>消防规范资料库</button>
       <button v-if="can('report:template:write')" :class="{active:tab==='inspection-templates'}" @click="sidebar('inspection-templates')"><span>▤</span>检测报告模板</button>
-      <div v-if="can('contract:read')||can('project:read')" class="side-caption">合同与项目</div>
+      <div v-if="can('contract:read')||can('project:read')||can('maintenance:read')" class="side-caption">合同与项目</div>
       <button v-if="can('contract:read')" :class="{active:activeBusiness('contracts')||(tab==='partner-maintenance'&&destination?.section==='links')}" @click="navigate('business','contracts')"><span>▤</span>合同管理</button>
-      <template v-if="can('project:read')">
-        <button v-for="p in projectTypes" :key="p.type" :class="{active:activeBusiness('projects',p.type)||(p.type==='maintenance'&&tab==='partner-maintenance'&&destination?.section==='maintenance')}" @click="navigate('business','projects',null,p.type)"><span>◈</span>{{p.title}}</button>
+      <template v-for="p in projectTypes" :key="p.type">
+        <button v-if="p.type==='maintenance'?(can('project:read')||can('maintenance:read')):can('project:read')" :class="{active:activeBusiness('projects',p.type)||(p.type==='maintenance'&&tab==='partner-maintenance'&&destination?.section==='maintenance')}" @click="navigate('business','projects',null,p.type)"><span>◈</span>{{p.title}}</button>
       </template>
       <div class="side-caption">财务管理</div>
       <button v-if="can('expense:read')" :class="{active:tab==='finance'}" @click="tab='finance'"><span>¥</span>费用报账与审批</button>
