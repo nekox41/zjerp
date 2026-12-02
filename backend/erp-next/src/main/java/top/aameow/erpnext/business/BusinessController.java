@@ -287,10 +287,11 @@ public class BusinessController {
         String nextStatus=Objects.toString(b.get("status"),Objects.toString(current.get("status"),"draft"));
         if(("active".equals(nextStatus)||"completed".equals(nextStatus))&&customer==null)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认的合同不能生效，请先确认甲方");
-        if("active".equals(b.get("status"))||"completed".equals(b.get("status"))) {
+        if("active".equals(nextStatus)||"completed".equals(nextStatus)) {
             Integer projects=jdbc.queryForObject("SELECT COUNT(*) FROM erp_contract_project WHERE contract_id=?",Integer.class,id);
-            if((projects==null||projects==0)&&customer==null)
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同生效前请先确认甲方并关联项目");
+            boolean assigningFirstCustomer=current.get("customer_id")==null&&customer!=null;
+            if((projects==null||projects==0)&&!assigningFirstCustomer)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同生效前至少应关联一个项目");
         }
         jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),status=COALESCE(?,status),signed_on=?,starts_on=?,ends_on=?,notes=COALESCE(?,notes) WHERE id=?",
             b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("status"),contractDate(b,current,"signedOn","signed_on"),contractDate(b,current,"startsOn","starts_on"),contractDate(b,current,"endsOn","ends_on"),b.get("notes"),id);

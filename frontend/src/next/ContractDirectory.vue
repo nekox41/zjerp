@@ -200,7 +200,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </div>
  </section>
 </section>
-<FormDialog v-if="createOpen" :title="'新建'+category.name+'合同'" :steps="['合同基本信息','签订日期与金额','合同附件与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建合同并建立项目" auto-open @close="closeCreate">
+<FormDialog v-if="createOpen" :title="'新建'+category.name+'合同'" :steps="['合同基本信息','签订日期与金额','合同附件与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="generatedHint" disabled></label>
