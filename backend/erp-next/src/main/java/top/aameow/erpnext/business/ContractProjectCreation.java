@@ -20,5 +20,9 @@ final class ContractProjectCreation {
    BusinessNumberPool.consume(j,r.id().toString(),actor,cid,pid);ids.add(pid);
   }return ids;
  }
+ static Long createIfUnlinked(JdbcTemplate jdbc,long contractId,long actor){
+  List<Long> ids=createForContract(jdbc,contractId,actor);
+  return ids.isEmpty()?null:ids.get(0);
+ }
  private static String label(String t){return switch(t){case "maintenance"->"维保";case "fire_inspection"->"检测";case "fire_assessment"->"评定";case "fire_evaluation"->"评估";default->"其他";};}
 }
