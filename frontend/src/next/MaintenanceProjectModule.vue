@@ -43,8 +43,10 @@ async function loadList(){
  catch(e){error.value=e.message}finally{loading.value=false}
 }
 async function loadAux(){
- if(!canWrite.value)return
- const [c,e]=await Promise.all([api('/maintenance/projects/customers'),api('/maintenance/projects/engineers')])
+ const [c,e]=await Promise.all([
+  canRead.value?api('/maintenance/projects/customers'):Promise.resolve([]),
+  canWrite.value?api('/maintenance/projects/engineers'):Promise.resolve([])
+ ])
  customers.value=c;engineers.value=e
 }
 async function loadContracts(){
@@ -61,7 +63,7 @@ async function openWorkspace(id){
    plannedEnd:date(p.planned_end)==='—'?'':date(p.planned_end),
    managerEmployeeId:p.manager_employee_id==null?'':String(p.manager_employee_id),
    technicalLeadEmployeeId:p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id)}
-  if(canWrite.value)await loadAux()
+  await loadAux()
   await loadCardData()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
