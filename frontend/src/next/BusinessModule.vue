@@ -476,7 +476,7 @@ onMounted(async ()=>{
 <button class="primary-button" :disabled="busy">保存项目</button>
 </div>
 </form></template></FormDialog>
-          <p>编号：{{selectedProject.project_no}} · 甲方：{{selectedProject.customer_name}}</p>
+          <p>编号：{{selectedProject.project_no}} · 甲方：{{selectedProject.customer_name||'暂未指定'}}</p>
           <p>状态：{{selectedProject.status}} · 负责人：{{selectedProject.manager_name||'未分配'}} · 技术负责人：{{selectedProject.technical_lead_name||'未分配'}}</p>
           <p>{{selectedProject.description||'暂无项目说明'}}</p>
           <div class="report-actions">
