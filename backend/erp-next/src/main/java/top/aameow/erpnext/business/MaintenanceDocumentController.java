@@ -156,8 +156,16 @@ public class MaintenanceDocumentController {
                 if(pdf.isEncrypted()||pdf.getNumberOfPages()<1||pdf.getNumberOfPages()>300)
                     throw bad("仅支持未加密的 1 至 300 页 PDF");
             } catch(IOException ex) { throw bad("文件不是有效或可读取的 PDF"); }
-            LocalDate start=LocalDate.parse(Objects.toString(s.get("starts_on"),"").substring(0,10));
-            LocalDate end=LocalDate.parse(Objects.toString(s.get("ends_on"),"").substring(0,10));
+            LocalDate start,end;
+            try {
+                String rawStart=Objects.toString(s.get("starts_on"),"");
+                String rawEnd=Objects.toString(s.get("ends_on"),"");
+                if(rawStart.length()<10||rawEnd.length()<10) throw new java.time.DateTimeException("missing service dates");
+                start=LocalDate.parse(rawStart.substring(0,10));
+                end=LocalDate.parse(rawEnd.substring(0,10));
+            } catch(java.time.DateTimeException ex) {
+                throw bad("请先在项目工作台填写有效的维保服务开始日期和结束日期");
+            }
             if(end.isBefore(start)) throw bad("项目维保服务结束日期不能早于开始日期");
             String cardCompany=company==null||company.isBlank()?"河南众基消防技术有限公司":company.trim();
             String cardLeader=leader==null||leader.isBlank()?Objects.toString(s.get("leader"),""):leader.trim();
