@@ -214,7 +214,7 @@ CREATE TABLE erp_project (
   project_no VARCHAR(80) NOT NULL,
   name VARCHAR(240) NOT NULL,
   contract_id BIGINT NULL,
-  customer_id BIGINT NOT NULL,
+  customer_id BIGINT NULL,
   description TEXT NULL,
   manager_employee_id BIGINT NULL,
   planned_start DATE NULL,

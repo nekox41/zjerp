@@ -34,12 +34,9 @@ public class BusinessController {
     }
 
     private void requireEngineer(long employeeId) {
-        Map<String,Object> employee=one("SELECT id,employee_type,status FROM erp_employee WHERE id=?",employeeId);
-        if(!"active".equals(employee.get("status"))||!"engineer".equals(employee.get("employee_type")))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是有效的工程师员工");
-        Integer qualifications=jdbc.queryForObject("SELECT COUNT(*) FROM erp_employee WHERE id=? AND NULLIF(BTRIM(certificate_no),'') IS NOT NULL",Integer.class,employeeId);
-        if(qualifications==null||qualifications==0)
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"工程师员工必须登记证书编号");
+        Map<String,Object> employee=one("SELECT id,employee_type FROM erp_employee WHERE id=?",employeeId);
+        if(!"engineer".equals(employee.get("employee_type")))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是工程师员工");
     }
 
     @GetMapping("/organizations") @PreAuthorize("hasAuthority('organization:read')")
@@ -225,9 +222,11 @@ public class BusinessController {
         if(existing!=null&&customer==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认时不能关联项目");
         if(existing!=null&&serviceTypes.size()!=1)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"综合服务合同需要为每种服务分别创建项目，不能只关联一个已有项目");
         if(existing!=null){String singleType=serviceTypes.get(0);Map<String,Object> project=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",existing);
-         if(((Number)project.get("customer_id")).longValue()!=customer||!Objects.equals(project.get("service_type"),singleType))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"已有项目必须与合同的甲方及服务类型一致");
+         Long projectCustomer=optionalLong(project,"customer_id");
+         if((projectCustomer!=null&&!projectCustomer.equals(customer))||!Objects.equals(project.get("service_type"),singleType))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"已有项目必须与合同的甲方及服务类型一致");
+         if(projectCustomer==null&&customer!=null)jdbc.update("UPDATE erp_project SET customer_id=? WHERE id=?",customer,existing);
          String relation="maintenance".equals(singleType)?"renewal":"service";jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,?)",id,existing,relation);jdbc.update("UPDATE erp_project SET contract_id=? WHERE id=? AND contract_id IS NULL",id,existing);projectIds.add(existing);
-        }else if(customer!=null)projectIds.addAll(ContractProjectCreation.createForContract(jdbc,id,actor(a)));
+        }else projectIds.addAll(ContractProjectCreation.createForContract(jdbc,id,actor(a)));
         BusinessNumberPool.consume(jdbc,reservationId,actor(a),id,projectIds.isEmpty()?null:projectIds.get(0));
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id));
         if(!projectIds.isEmpty()){result.put("projectIds",projectIds);result.put("projectId",projectIds.get(0));}
@@ -252,29 +251,24 @@ public class BusinessController {
         validateContractFields(b,current);
         if(b.containsKey("title"))required(b,"title");
         Long owner=optionalLong(b,"ownerEmployeeId");
-        if(b.containsKey("ownerEmployeeId")&&owner!=null) one("SELECT id FROM erp_employee WHERE id=?",owner);
+        if(b.containsKey("ownerEmployeeId")&&owner!=null)one("SELECT id FROM erp_employee WHERE id=?",owner);
         if(b.containsKey("serviceType")||b.containsKey("serviceTypes"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同服务类型决定合同编号，创建后不能修改");
-        Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):
-            (current.get("customer_id") instanceof Number n?n.longValue():null);
-        if(b.containsKey("customerId")&&customer!=null)
+        Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):(current.get("customer_id") instanceof Number n?n.longValue():null);
+        if(b.containsKey("customerId")&&customer!=null&&!Objects.equals(customer,optionalLong(current,"customer_id")))
             one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
-        if(b.containsKey("customerId")&&!Objects.equals(customer,current.get("customer_id"))){
-            Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_contract_project WHERE contract_id=?",Integer.class,id);
-            if(linked!=null&&linked>0)
-                throw new ResponseStatusException(HttpStatus.CONFLICT,"合同已关联项目，不能更换或清空甲方");
-        }
-        jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),notes=COALESCE(?,notes) WHERE id=?",b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("notes"),id);
-        if(b.containsKey("customerId")) jdbc.update("UPDATE erp_contract SET customer_id=? WHERE id=?",customer,id);
-        if(b.containsKey("ownerEmployeeId")) jdbc.update("UPDATE erp_contract SET owner_employee_id=? WHERE id=?",owner,id);
-        if(b.containsKey("externalContractNo")) jdbc.update("UPDATE erp_contract SET external_contract_no=? WHERE id=?",optionalText(b,"externalContractNo"),id);
-        if(customer!=null)ContractProjectCreation.createForContract(jdbc,id,actor(a));
-         return one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id);
+        jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),notes=COALESCE(?,notes) WHERE id=?",
+            b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("notes"),id);
+        if(b.containsKey("customerId"))jdbc.update("UPDATE erp_contract SET customer_id=? WHERE id=?",customer,id);
+        if(b.containsKey("ownerEmployeeId"))jdbc.update("UPDATE erp_contract SET owner_employee_id=? WHERE id=?",owner,id);
+        if(b.containsKey("externalContractNo"))jdbc.update("UPDATE erp_contract SET external_contract_no=? WHERE id=?",optionalText(b,"externalContractNo"),id);
+        if(b.containsKey("customerId"))ContractProjectCreation.syncCustomerForContract(jdbc,id,customer);
+        ContractProjectCreation.createForContract(jdbc,id,actor(a));
+        return one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id);
     }
 
     @PostMapping("/contracts/{id}/ensure-projects") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> ensureContractProjects(@PathVariable long id,Authentication a) {
-        Map<String,Object> contract=one("SELECT id,customer_id FROM erp_contract WHERE id=? FOR UPDATE",id);
-        if(contract.get("customer_id")==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"请先确认合同甲方，再自动创建项目");
+        one("SELECT id FROM erp_contract WHERE id=? FOR UPDATE",id);
         List<Long> ids=ContractProjectCreation.createForContract(jdbc,id,actor(a));
         Map<String,Object> result=new LinkedHashMap<>();result.put("projectIds",ids);result.put("projectCount",ids.size());return result;
     }
@@ -285,7 +279,7 @@ public class BusinessController {
         String term="%"+q.trim()+"%";
         return jdbc.queryForList("""
           SELECT p.*,c.name customer_name,ct.contract_no,e.full_name manager_name
-          FROM erp_project p JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
+          FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
           LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
           WHERE (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR c.name ILIKE ?)
             AND (?='' OR p.status=?) AND (?='' OR p.service_type=?) ORDER BY p.id DESC LIMIT 500
@@ -293,12 +287,21 @@ public class BusinessController {
     }
     @PostMapping("/projects") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> createProject(@RequestBody Map<String,Object>b,Authentication a) {
-        String name=required(b,"name"); long customer=Long.parseLong(required(b,"customerId"));
-        one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer); Long contract=optionalLong(b,"contractId");
+        String name=required(b,"name");
+        Long customer=optionalLong(b,"customerId");
+        if(customer!=null) one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
+        Long contract=optionalLong(b,"contractId");
         String service=val(b,"serviceType","other");
         if(contract!=null) {
             Map<String,Object> ct=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? FOR UPDATE",contract);
-            if(ct.get("customer_id")==null||((Number)ct.get("customer_id")).longValue()!=customer)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同客户与项目客户不一致");
+            Long contractCustomer=optionalLong(ct,"customer_id");
+            if(customer==null) customer=contractCustomer;
+            else if(contractCustomer==null) {
+                jdbc.update("UPDATE erp_contract SET customer_id=? WHERE id=?",customer,contract);
+                ContractProjectCreation.syncCustomerForContract(jdbc,contract,customer);
+            } else if(!customer.equals(contractCustomer)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同与项目必须属于同一甲方");
+            }
             List<String> contractServices=jdbc.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,contract);
             if(contractServices.isEmpty()&&!"comprehensive".equals(ct.get("service_type")))contractServices=List.of(ct.get("service_type").toString());
             if(!b.containsKey("serviceType")){if(contractServices.size()!=1)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"综合服务合同创建项目时必须指定项目服务类型");service=contractServices.get(0);}
@@ -307,43 +310,52 @@ public class BusinessController {
         ContractProjectCreation.requireType(service);
         java.time.LocalDate start=contractDate(b,Map.of(),"plannedStart","planned_start"),end=contractDate(b,Map.of(),"plannedEnd","planned_end");
         if(start!=null&&end!=null&&end.isBefore(start))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目结束日期不能早于开始日期");
-        Long manager=optionalLong(b,"managerEmployeeId"); if(manager!=null) requireEngineer(manager);
+        Long manager=optionalLong(b,"managerEmployeeId"),technical=optionalLong(b,"technicalLeadEmployeeId");
+        if(manager!=null)requireEngineer(manager);if(technical!=null)requireEngineer(technical);
+        if(manager!=null&&manager.equals(technical))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
         String reservationId=required(b,"numberReservationId");
         String no=BusinessNumberPool.lock(jdbc,reservationId,service,"project",actor(a)).number();
-        jdbc.update("INSERT INTO erp_project(project_no,name,contract_id,customer_id,description,manager_employee_id,planned_start,planned_end,service_type,progress,status) VALUES(?,?,?,?,?,?,?,?,?,0,'planned')",
-            no,name,contract,customer,b.get("description"),manager,start,end,service);
-        long id=jdbc.queryForObject("SELECT lastval()",Long.class); if(contract!=null) jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,'service')",contract,id); 
+        jdbc.update("INSERT INTO erp_project(project_no,name,contract_id,customer_id,description,manager_employee_id,technical_lead_employee_id,planned_start,planned_end,service_type,progress,status) VALUES(?,?,?,?,?,?,?,?,?,?,0,'planned')",
+            no,name,contract,customer,b.get("description"),manager,technical,start,end,service);
+        long id=jdbc.queryForObject("SELECT lastval()",Long.class);
+        if(contract!=null) jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,'service')",contract,id);
         jdbc.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'created',?)",id,actor(a),"项目已创建");
         BusinessNumberPool.consume(jdbc,reservationId,actor(a),contract,id);
         return one("SELECT * FROM erp_project WHERE id=?",id);
     }
+
     @PutMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> updateProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
-        Map<String,Object> existingProject=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",id);
-        Long manager=optionalLong(b,"managerEmployeeId");
-        if(b.containsKey("managerEmployeeId")&&manager!=null) {
-            requireEngineer(manager);
-            if(existingProject.get("technical_lead_employee_id")!=null&&((Number)existingProject.get("technical_lead_employee_id")).longValue()==manager)
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
-        }
+        Map<String,Object> existing=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",id);
+        Long manager=b.containsKey("managerEmployeeId")?optionalLong(b,"managerEmployeeId"):optionalLong(existing,"manager_employee_id");
+        Long technical=b.containsKey("technicalLeadEmployeeId")?optionalLong(b,"technicalLeadEmployeeId"):optionalLong(existing,"technical_lead_employee_id");
+        if(manager!=null)requireEngineer(manager);if(technical!=null)requireEngineer(technical);
+        if(manager!=null&&manager.equals(technical))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
+        Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):optionalLong(existing,"customer_id");
+        if(b.containsKey("customerId")&&customer!=null&&!Objects.equals(customer,optionalLong(existing,"customer_id")))
+            one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
         BigDecimal progress=b.get("progress")==null?null:new BigDecimal(b.get("progress").toString());
-        if(progress!=null && (progress.compareTo(BigDecimal.ZERO)<0||progress.compareTo(BigDecimal.valueOf(100))>0)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"进度必须在 0 到 100 之间");
-        jdbc.update("UPDATE erp_project SET name=COALESCE(?,name),description=COALESCE(?,description),progress=COALESCE(?,progress),status=COALESCE(?,status) WHERE id=?",
-            b.get("name"),b.get("description"),progress,b.get("status"),id);
-        if(b.containsKey("managerEmployeeId")) jdbc.update("UPDATE erp_project SET manager_employee_id=? WHERE id=?",manager,id);
+        if(progress!=null&&(progress.compareTo(BigDecimal.ZERO)<0||progress.compareTo(BigDecimal.valueOf(100))>0))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"进度必须在 0 到 100 之间");
+        jdbc.update("UPDATE erp_project SET name=COALESCE(?,name),description=COALESCE(?,description),progress=COALESCE(?,progress),status=COALESCE(?,status),manager_employee_id=?,technical_lead_employee_id=? WHERE id=?",
+            b.get("name"),b.get("description"),progress,b.get("status"),manager,technical,id);
+        if(b.containsKey("customerId")){
+            jdbc.update("UPDATE erp_project SET customer_id=? WHERE id=?",customer,id);
+            ContractProjectCreation.syncCustomerForProject(jdbc,id,customer);
+        }
         if(b.containsKey("plannedStart")||b.containsKey("plannedEnd")){
-            java.time.LocalDate start=contractDate(b,existingProject,"plannedStart","planned_start"),end=contractDate(b,existingProject,"plannedEnd","planned_end");
+            java.time.LocalDate start=contractDate(b,existing,"plannedStart","planned_start"),end=contractDate(b,existing,"plannedEnd","planned_end");
             if(start!=null&&end!=null&&end.isBefore(start))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目结束日期不能早于开始日期");
-            if(Boolean.TRUE.equals(existingProject.get("auto_from_contract"))||"1".equals(Objects.toString(existingProject.get("auto_from_contract")))){
-                if(!Objects.equals(start,contractDate(Map.of(),existingProject,"plannedStart","planned_start"))||!Objects.equals(end,contractDate(Map.of(),existingProject,"plannedEnd","planned_end")))
+            if(Boolean.TRUE.equals(existing.get("auto_from_contract"))||"1".equals(Objects.toString(existing.get("auto_from_contract")))){
+                if(!Objects.equals(start,contractDate(Map.of(),existing,"plannedStart","planned_start"))||!Objects.equals(end,contractDate(Map.of(),existing,"plannedEnd","planned_end")))
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同自动建立的项目日期随合同调整，请编辑合同");
             }
             jdbc.update("UPDATE erp_project SET planned_start=?,planned_end=? WHERE id=?",start,end,id);
         }
-        
         jdbc.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'updated',?)",id,actor(a),val(b,"log","项目资料更新"));
         return one("SELECT * FROM erp_project WHERE id=?",id);
     }
+
     @GetMapping("/contracts/{id}") @PreAuthorize("hasAuthority('contract:read')")
     public Map<String,Object> contract(@PathVariable long id) {
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name,e.full_name owner_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id WHERE ct.id=?",id));
@@ -356,7 +368,7 @@ public class BusinessController {
 
     @GetMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:read')")
     public Map<String,Object> project(@PathVariable long id) {
-        Map<String,Object> result=new LinkedHashMap<>(one("SELECT p.*,c.name customer_name,ct.contract_no,ct.title contract_title,e.full_name manager_name,t.full_name technical_lead_name FROM erp_project p JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id WHERE p.id=?",id));
+        Map<String,Object> result=new LinkedHashMap<>(one("SELECT p.*,c.name customer_name,ct.contract_no,ct.title contract_title,e.full_name manager_name,t.full_name technical_lead_name FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id WHERE p.id=?",id));
         result.put("contracts",jdbc.queryForList("SELECT c.id,c.contract_no,c.title,c.service_type,c.status,cp.relation_type FROM erp_contract_project cp JOIN erp_contract c ON c.id=cp.contract_id WHERE cp.project_id=? ORDER BY c.id DESC",id));
         result.put("members",members(id)); result.put("milestones",milestones(id)); result.put("logs",logs(id)); return result;
     }

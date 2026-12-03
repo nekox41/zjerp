@@ -1,6 +1,7 @@
 <script setup>
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import FormDialog from './FormDialog.vue'
+import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
 import {api,downloadFile} from './api'
@@ -135,7 +136,7 @@ async function save(){
   numberReservation.value=null
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
-  notice.value=awaitingCustomer?'合同已创建，甲方待确认；确认后将按服务类型分别创建项目':(created.projectIds?.length>1?'综合合同已创建，已分别建立'+created.projectIds.length+'个服务项目':created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目')
+  notice.value=awaitingCustomer?'合同已创建，项目已自动建立；补充甲方后会同步到项目':(created.projectIds?.length>1?'综合合同已创建，已分别建立'+created.projectIds.length+'个服务项目':created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目')
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function beginEdit(){
@@ -212,13 +213,13 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label>其他编号（选填）<input v-model.trim="form.externalContractNo" maxlength="160" placeholder="甲方指定的合同编号"></label>
    <label class="wide">合同名称<input v-model.trim="form.title" required maxlength="240" autocomplete="off"></label>
     <div class="wide"><label>消防服务类型（可多选）</label><div class="contract-service-picker"><button v-for="t in serviceCategories" :key="t.id" type="button" class="contract-service-option" :class="{selected:selectedServiceTypes.includes(t.id)}" :disabled="changingServiceSelection||reservingNumber" @click="toggleServiceType(t.id)">{{t.name}}<span>{{selectedServiceTypes.includes(t.id)?'✓':'＋'}}</span></button></div><p class="muted">选择一种服务使用对应业务编号；选择多种服务时自动使用综合合同编号 ZJZH。</p></div>
-   <div class="wide"><label>甲方</label><div class="contract-select-with-action"><select v-model="form.customerId" class="contract-related-select"><option value="">待确认（暂不指定甲方）</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
+   <div class="wide"><label>甲方</label><div class="contract-select-with-action"><SearchSelect v-model="form.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
    <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><select v-model="form.partnerId" class="contract-related-select"><option value="">无（公司自主签订）</option><option v-for="x in partners" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
-   <p class="wide muted">甲方可以暂不指定，合同将标记为「待确认」；确认甲方前不会创建关联合同项目。中间人不选择时，合同记录为公司自主签订。</p>
+   <p class="wide muted">甲方可以暂不指定，合同及对应项目仍会立即创建；之后补充或修改甲方时，关联项目会自动同步。中间人不选择时，合同记录为公司自主签订。</p>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p></div><div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <FileDropzone v-if="can('file:upload')" class="wide" label="合同附件" :model-value="files" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="updateFiles"/>
-   <label v-if="can('project:read')&&selectedServiceTypes.length===1" class="wide">关联已有项目（选填）<select v-model="form.existingProjectId" :disabled="!form.customerId"><option value="">不选择，自动创建对应项目</option><option v-for="p in availableProjects" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}}</option></select></label><p class="wide muted">{{!form.customerId?'甲方待确认期间不会创建项目；确认甲方后将按所选服务类型分别创建项目。':selectedServiceTypes.length>1?'综合服务合同将为每一种服务分别创建独立项目，各项目使用自己的业务编号。':'将自动创建对应服务项目；维保续签可以选择原有维保项目。'}}</p>
+   <label v-if="can('project:read')&&selectedServiceTypes.length===1" class="wide">关联已有项目（选填）<select v-model="form.existingProjectId" :disabled="!form.customerId"><option value="">不选择，自动创建对应项目</option><option v-for="p in availableProjects" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}}</option></select></label><p class="wide muted">{{selectedServiceTypes.length>1?'综合服务合同将为每一种服务分别创建独立项目，各项目使用自己的业务编号。':form.customerId?'将自动创建对应服务项目；维保续签可以选择原有维保项目。':'即使暂不指定甲方，也会立即创建对应项目，之后可在合同或项目资料中补充甲方。'}}</p>
    <button type="submit" class="primary-button" :disabled="busy">保存合同</button>
   </div>
  </form></template>
@@ -244,7 +245,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 <ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
  <div class="contract-detail">
   <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
-  <p v-if="!selected.customer_id" class="muted">甲方待确认：确认甲方后，系统会按合同服务类型自动创建项目。</p>
+  <p v-if="!selected.customer_id" class="muted">甲方待确认：对应项目已经自动创建；补充甲方后，项目甲方会同步更新。</p>
   <dl class="contract-fields">
    <div><dt>系统合同编号</dt><dd>{{selected.contract_no}}</dd></div><div><dt>其他编号</dt><dd>{{selected.external_contract_no||'—'}}</dd></div>
    <div><dt>甲方</dt><dd><span v-if="selected.customer_name">{{selected.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
@@ -261,7 +262,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
   <div class="contract-detail-actions">
-   <button v-if="can('contract:write')&&selected.customer_id&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
+   <button v-if="can('contract:write')&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
   </div>
  </div>
@@ -272,7 +273,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>
    <label>其他编号（选填）<input v-model.trim="editForm.externalContractNo" maxlength="160"></label>
    <label class="wide">合同名称<input v-model.trim="editForm.title" required maxlength="240"></label>
-   <div class="wide"><label>甲方（可暂不指定）</label><select v-model="editForm.customerId" class="contract-related-select"><option value="">待确认（暂不指定甲方）</option><option v-for="x in customers" :key="x.id" :value="String(x.id)">{{x.name}}</option></select></div>
+   <div class="wide"><label>甲方（可暂不指定）</label><SearchSelect v-model="editForm.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/></div>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>

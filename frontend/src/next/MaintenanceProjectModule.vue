@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import FormDialog from './FormDialog.vue'
+import SearchSelect from './SearchSelect.vue'
 import { api,downloadFile,fetchPdf } from './api'
 import { systemOptions } from '../utils/wbcard'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
@@ -10,11 +11,11 @@ const canWrite=computed(()=>can('maintenance:write')||can('project:write'))
 const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([])
-const projectForm=ref({name:'',description:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
+const projectForm=ref({name:'',description:'',customerId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
 const projectDirty=computed(()=>{
  if(!selectedProject.value)return false
  const p=selectedProject.value,f=projectForm.value
- return f.name!==(p.name||'')||f.description!==(p.description||'')||
+ return f.name!==(p.name||'')||f.description!==(p.description||'')||f.customerId!==(p.customer_id==null?'':String(p.customer_id))||
   f.plannedStart!==(date(p.planned_start)==='—'?'':date(p.planned_start))||
   f.plannedEnd!==(date(p.planned_end)==='—'?'':date(p.planned_end))||
   f.managerEmployeeId!==(p.manager_employee_id==null?'':String(p.manager_employee_id))||
@@ -56,7 +57,7 @@ async function openWorkspace(id){
  tab.value='workspace';busy.value=true;error.value=''
  try{
   const p=await api('/maintenance/projects/'+id);selectedProject.value=p
-  projectForm.value={name:p.name||'',description:p.description||'',plannedStart:date(p.planned_start)==='—'?'':date(p.planned_start),
+  projectForm.value={name:p.name||'',description:p.description||'',customerId:p.customer_id==null?'':String(p.customer_id),plannedStart:date(p.planned_start)==='—'?'':date(p.planned_start),
    plannedEnd:date(p.planned_end)==='—'?'':date(p.planned_end),
    managerEmployeeId:p.manager_employee_id==null?'':String(p.manager_employee_id),
    technicalLeadEmployeeId:p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id)}
@@ -68,7 +69,7 @@ async function saveProject(){
  if(!selectedProject.value||busy.value)return
  busy.value=true;error.value='';notice.value=''
  try{
-  const body={...projectForm.value,managerEmployeeId:projectForm.value.managerEmployeeId||null,
+  const body={...projectForm.value,customerId:projectForm.value.customerId||null,managerEmployeeId:projectForm.value.managerEmployeeId||null,
    technicalLeadEmployeeId:projectForm.value.technicalLeadEmployeeId||null,
    plannedStart:projectForm.value.plannedStart||null,plannedEnd:projectForm.value.plannedEnd||null}
   selectedProject.value=await api('/maintenance/projects/'+selectedProject.value.id,{method:'PUT',body:JSON.stringify(body)})
@@ -179,7 +180,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
      <span class="mp-status" :class="{generated:workspaceCardGenerated,mailed:workspaceCardMailed}">{{workspaceCardLabel}}</span>
     </div>
     <form class="mp-form" @submit.prevent="saveProject">
-     <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<input :value="selectedProject.customer_name||'—'" disabled></label>
+     <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
      <label>维保服务开始日期<input v-model="projectForm.plannedStart" type="date" :disabled="!canWrite"></label><label>维保服务结束日期<input v-model="projectForm.plannedEnd" type="date" :disabled="!canWrite"></label>
      <label>项目负责人<select v-model="projectForm.managerEmployeeId" :disabled="!canWrite"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
      <label>技术负责人<select v-model="projectForm.technicalLeadEmployeeId" :disabled="!canWrite"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
@@ -205,7 +206,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createProject)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>项目编号<input :value="reservation?.number||''" disabled></label><label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
-   <label>所属甲方<select v-model="newProject.customerId" required><option value="">请选择甲方</option><option v-for="c in customers" :key="c.id" :value="String(c.id)">{{c.name}}</option></select></label>
+   <label>所属甲方<SearchSelect v-model="newProject.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
    <label>关联维保合同（选填）<select v-model="newProject.contractId"><option value="">暂不关联</option><option v-for="c in contracts" :key="c.id" :value="String(c.id)">{{c.contract_no}} · {{c.title}}</option></select></label>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">

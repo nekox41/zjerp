@@ -1,5 +1,6 @@
 <script setup>
 import FormDialog from './FormDialog.vue'
+import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
 import EmployeeDirectory from './EmployeeDirectory.vue'
@@ -63,7 +64,7 @@ const forms = {
   customer: ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:'',ownerEmployeeId:'',notes:''}),
   contact: ref({name:'',positionName:'',phone:'',email:'',isPrimary:false}),
   contract: ref({contractNo:'',title:'',customerId:'',existingProjectId:'',contractType:'',serviceType:'other',amount:'0',currency:'CNY',ownerEmployeeId:'',notes:''}),
-  project: ref({name:'',customerId:'',contractId:'',managerEmployeeId:'',plannedStart:'',plannedEnd:'',description:''}),
+  project: ref({name:'',customerId:'',contractId:'',managerEmployeeId:'',technicalLeadEmployeeId:'',plannedStart:'',plannedEnd:'',description:''}),
   amendment: ref({amendmentNo:'',title:'',changeSummary:'',revisedAmount:'',effectiveOn:''})
 }
 const rows = ref([])
@@ -198,7 +199,7 @@ const customerEditOpen=ref(false),contractEditOpen=ref(false)
 const customerEditForm=ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:'',ownerEmployeeId:'',status:'active',notes:''})
 const contractEditForm=ref({title:'',contractType:'',serviceType:'other',amount:'0',currency:'CNY',ownerEmployeeId:'',notes:''})
 const projectEditOpen=ref(false)
-const projectEditForm=ref({name:'',description:'',managerEmployeeId:'',plannedStart:'',plannedEnd:'',status:'planned'})
+const projectEditForm=ref({name:'',description:'',customerId:'',managerEmployeeId:'',technicalLeadEmployeeId:'',plannedStart:'',plannedEnd:'',status:'planned'})
 async function openContract(id) {
   try {
     selectedContract.value=await api('/business/contracts/'+id)
@@ -228,8 +229,8 @@ async function openProject(id) {
     selectedProject.value=await api('/business/projects/'+id)
     projectLogs.value=selectedProject.value.logs||[]
     projectEditForm.value={
-      name:selectedProject.value.name||'',description:selectedProject.value.description||'',
-      managerEmployeeId:selectedProject.value.manager_employee_id||'',
+      name:selectedProject.value.name||'',description:selectedProject.value.description||'',customerId:selectedProject.value.customer_id==null?'':String(selectedProject.value.customer_id),
+      managerEmployeeId:selectedProject.value.manager_employee_id==null?'':String(selectedProject.value.manager_employee_id),technicalLeadEmployeeId:selectedProject.value.technical_lead_employee_id==null?'':String(selectedProject.value.technical_lead_employee_id),
       plannedStart:selectedProject.value.planned_start||'',plannedEnd:selectedProject.value.planned_end||'',
       status:selectedProject.value.status||'planned'
     }
@@ -242,6 +243,8 @@ async function saveProject(){
   try{
     const body={...projectEditForm.value}
     if(!body.managerEmployeeId)body.managerEmployeeId=null
+    if(!body.technicalLeadEmployeeId)body.technicalLeadEmployeeId=null
+    if(!body.customerId)body.customerId=null
     if(!body.plannedStart)body.plannedStart=null
     if(!body.plannedEnd)body.plannedEnd=null
     if(selectedProject.value.auto_from_contract){delete body.plannedStart;delete body.plannedEnd}
@@ -442,11 +445,12 @@ onMounted(async ()=>{
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目编号<input :value="projectReservation?.number||''" disabled></label>
 <label>项目名称<input v-model="forms.project.value.name" required></label>
-<label>所属甲方<select v-model="forms.project.value.customerId" required><option value="">请选择客户</option><option v-for="x in customers" :value="x.id">{{x.name}}</option></select></label>
+<label>所属甲方<SearchSelect v-model="forms.project.value.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
 <label>初始关联合同（可选）<select v-model="forms.project.value.contractId"><option value="">无合同项目</option><option v-for="x in contracts.filter(c=>c.service_type===serviceType)" :value="x.id">{{x.contract_no}} · {{x.title}}</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>项目负责人<select v-model="forms.project.value.managerEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer'&&e.status==='active'&&e.has_certificate)" :value="x.id">{{x.full_name}}</option></select></label>
+<label>项目负责人<select v-model="forms.project.value.managerEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
+<label>技术负责人<select v-model="forms.project.value.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
 <label>计划开始<input v-model="forms.project.value.plannedStart" type="date"></label>
 <label>计划结束<input v-model="forms.project.value.plannedEnd" type="date"></label>
 <label>项目说明<input v-model="forms.project.value.description"></label>
@@ -459,7 +463,9 @@ onMounted(async ()=>{
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目名称<input v-model="projectEditForm.name" required></label>
-<label>项目负责人<select v-model="projectEditForm.managerEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer'&&e.status==='active'&&e.has_certificate)" :value="x.id">{{x.full_name}}</option></select></label>
+<label>项目负责人<select v-model="projectEditForm.managerEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
+<label>技术负责人<select v-model="projectEditForm.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
+<label>所属甲方<SearchSelect v-model="projectEditForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>计划开始<input v-model="projectEditForm.plannedStart" type="date" :disabled="!!selectedProject.auto_from_contract"></label>
