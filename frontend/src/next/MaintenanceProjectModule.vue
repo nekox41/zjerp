@@ -26,6 +26,7 @@ const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',planne
 const cardOpen=ref(false),cardBusy=ref(false),cardError=ref(''),cardNotice=ref('')
 const cardForm=ref({code:'',company:'河南众基消防技术有限公司',leader:'',phone:'',systems:''})
 const selectedSystems=ref([]),previewUrl=ref('')
+const uploadInput=ref(null),uploading=ref(false)
 let disposed=false
 const filters=[{value:'all',label:'全部项目'},{value:'not_generated',label:'未生成维保卡'},{value:'generated',label:'已生成维保卡'},{value:'mailed',label:'已邮寄'}]
 const date=v=>v?String(v).slice(0,10):'—'
@@ -134,6 +135,23 @@ async function createCard(){
   cardOpen.value=false;clearPreview();await loadCardData();await loadList();notice.value='维保卡已生成，编号：'+card.code
  }catch(e){cardError.value=e.message}finally{cardBusy.value=false}
 }
+async function uploadManualCard(event){
+ const file=event.target.files?.[0]
+ event.target.value=''
+ if(!file)return
+ if(!file.name.toLowerCase().endsWith('.pdf')||(file.type&&file.type!=='application/pdf')){error.value='请选择有效的 PDF 文件';return}
+ if(file.size>25*1024*1024){error.value='PDF 文件不能超过 25MB';return}
+ if(!selectedProject.value?.contracts?.length){error.value='请先为项目关联维保合同';return}
+ uploading.value=true;error.value='';notice.value=''
+ try{
+  const body=new FormData();body.append('file',file)
+  body.append('company','河南众基消防技术有限公司')
+  body.append('leader',selectedProject.value.manager_name||'')
+  body.append('phone',selectedProject.value.manager_phone||'')
+  const card=await api('/maintenance/projects/'+selectedProject.value.id+'/cards/upload',{method:'POST',body})
+  await loadCardData();await loadList();notice.value='维保卡 PDF 已上传并归档，编号：'+card.code
+ }catch(e){error.value=e.message}finally{uploading.value=false}
+}
 async function previewExisting(card){
  try{const blob=await fetchPdf('/files/'+card.file_id+'/download');clearPreview();previewUrl.value=URL.createObjectURL(blob)}
  catch(e){error.value=e.message}
@@ -192,7 +210,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <div class="mp-contracts"><b>关联合同</b><span v-for="c in selectedProject.contracts||[]" :key="c.id">{{c.contract_no}} · {{c.title}}</span><span v-if="!selectedProject.contracts?.length" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span></div>
    </section>
    <section class="panel mp-panel">
-    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>以项目工作台中的维保服务起止日期生成公示卡</p></div><button v-if="canWrite" type="button" class="primary-button" :disabled="busy||!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div>
+    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>支持系统生成或上传已制作完成的 PDF，统一归档到当前项目</p></div><div class="mp-actions"><input ref="uploadInput" type="file" accept=".pdf,application/pdf" hidden @change="uploadManualCard"><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy||uploading||!selectedProject.contracts?.length" @click="uploadInput?.click()">{{uploading ? "正在上传…" : "上传维保卡 PDF"}}</button><button v-if="canWrite" type="button" class="primary-button" :disabled="busy||uploading||!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div></div>
     <p v-if="!selectedProject.contracts?.length" class="mp-hint">当前项目尚未关联合同，暂不能生成维保卡。</p>
     <div v-if="previewUrl&&!cardOpen" class="mp-preview"><div><b>PDF 预览</b><button type="button" class="secondary-button" @click="clearPreview">关闭</button></div><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
     <div v-if="cardData?.cards?.length" class="mp-cards"><article v-for="c in cardData.cards" :key="c.id" class="mp-card">
