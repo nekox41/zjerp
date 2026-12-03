@@ -189,12 +189,12 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 </section>
 <FormDialog v-if="createOpen" title="新建维保项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createProject)">
-  <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
+  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>项目编号<input :value="reservation?.number||''" disabled></label><label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
    <label>所属甲方<select v-model="newProject.customerId" required><option value="">请选择甲方</option><option v-for="c in customers" :key="c.id" :value="String(c.id)">{{c.name}}</option></select></label>
    <label>关联维保合同（选填）<select v-model="newProject.contractId"><option value="">暂不关联</option><option v-for="c in contracts" :key="c.id" :value="String(c.id)">{{c.contract_no}} · {{c.title}}</option></select></label>
   </div>
-  <div v-show="step===2" class="wizard-fields" data-wizard-step="2">
+  <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>项目负责人<select v-model="newProject.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
    <label>技术负责人<select v-model="newProject.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
    <label>维保服务开始日期<input v-model="newProject.plannedStart" type="date"></label><label>维保服务结束日期<input v-model="newProject.plannedEnd" type="date"></label>
@@ -204,13 +204,13 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 </FormDialog>
 <FormDialog v-if="cardOpen" title="生成维保卡" :steps="['维保机构及负责人','维护保养内容']" :busy="cardBusy" :error="cardError" @clear-error="cardError=''" save-label="生成并归档" auto-open @close="closeCardDialog">
  <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createCard)">
-  <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
+  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>维保卡编号<input v-model.trim="cardForm.code" maxlength="100" :placeholder="'自动编号 '+(cardData?.nextCode||'')"></label>
    <label>维保机构<input v-model.trim="cardForm.company" required maxlength="255"></label><label>项目负责人<input v-model.trim="cardForm.leader" required maxlength="100"></label>
    <label>联系电话<input v-model.trim="cardForm.phone" required maxlength="255"></label>
    <p class="wide mp-hint">维保服务日期：{{date(selectedProject?.planned_start)}} 至 {{date(selectedProject?.planned_end)}}（来自项目工作台）</p>
   </div>
-  <div v-show="step===2" class="wizard-fields" data-wizard-step="2">
+  <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label class="wide">选择维护系统<select v-model="selectedSystems" multiple @change="syncSystems"><option v-for="s in systemOptions" :key="s" :value="s">{{s}}</option></select></label>
    <label class="wide">维护保养内容<textarea v-model.trim="cardForm.systems" rows="4" maxlength="4000" required></textarea></label>
    <div class="wide mp-actions"><button type="button" class="secondary-button" :disabled="cardBusy" @click="previewCard">预览 PDF</button><button type="submit" class="primary-button" :disabled="cardBusy">生成并归档</button></div>
