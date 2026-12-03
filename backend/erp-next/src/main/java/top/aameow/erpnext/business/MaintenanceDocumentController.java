@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import top.aameow.erpnext.auth.CurrentUser;
 import top.aameow.erpnext.files.PrivateFileStorage;
@@ -127,6 +128,59 @@ public class MaintenanceDocumentController {
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",contract,file,"maintenance_card","维保公示卡 "+no,actor(a));
         return one("SELECT * FROM erp_maintenance_card WHERE id=?",id);
+    }
+
+    @PostMapping(value="/projects/{project}/cards/upload",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional(rollbackFor=Exception.class)
+    public Map<String,Object> uploadProjectCard(@PathVariable long project,
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(required=false) String code,
+            @RequestParam(required=false,defaultValue="河南众基消防技术有限公司") String company,
+            @RequestParam(required=false) String leader,
+            @RequestParam(required=false) String phone,
+            Authentication a) throws IOException {
+        if(file==null||file.isEmpty()) throw bad("请选择维保卡 PDF 文件");
+        if(file.getSize()>25L*1024*1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"PDF 文件不能超过 25MB");
+        Map<String,Object> s=projectScope(project,true);
+        Long contract=linkedContract(project);
+        if(contract==null) throw new ResponseStatusException(HttpStatus.CONFLICT,"项目尚未关联合同，请先关联维保合同");
+        long last=lastNumber(true);
+        String no=code==null||code.isBlank()?nextCode(last):code.trim();
+        if(no.length()>100||reservedCode(no)) throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号无效或已使用");
+        String contentType=Objects.toString(file.getContentType(),"").split(";")[0].trim().toLowerCase(Locale.ROOT);
+        if(!"application/pdf".equals(contentType)) throw bad("仅支持 PDF 文件");
+        var stored=storage.store(file);
+        try {
+            try(var pdf=Loader.loadPDF(stored.path().toFile())) {
+                if(pdf.isEncrypted()||pdf.getNumberOfPages()<1||pdf.getNumberOfPages()>300)
+                    throw bad("仅支持未加密的 1 至 300 页 PDF");
+            } catch(IOException ex) { throw bad("文件不是有效或可读取的 PDF"); }
+            LocalDate start=LocalDate.parse(Objects.toString(s.get("starts_on"),"").substring(0,10));
+            LocalDate end=LocalDate.parse(Objects.toString(s.get("ends_on"),"").substring(0,10));
+            if(end.isBefore(start)) throw bad("项目维保服务结束日期不能早于开始日期");
+            String cardCompany=company==null||company.isBlank()?"河南众基消防技术有限公司":company.trim();
+            String cardLeader=leader==null||leader.isBlank()?Objects.toString(s.get("leader"),""):leader.trim();
+            String cardPhone=phone==null||phone.isBlank()?Objects.toString(s.get("phone"),""):phone.trim();
+            if(cardLeader.isBlank()||cardPhone.isBlank()) throw bad("请先在项目工作台完善项目负责人和联系电话");
+            if(cardCompany.length()>255||cardLeader.length()>100||cardPhone.length()>255) throw bad("维保卡信息超出长度限制");
+            if(no.matches("[0-9]{1,18}")) jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                @Override public void afterCompletion(int status){if(status==STATUS_ROLLED_BACK)storage.deleteQuietly(stored.key());}
+            });
+            jdbc.update("INSERT INTO erp_file_object(storage_key,original_name,media_type,byte_size,sha256,uploaded_by) VALUES(?,?,?,?,?,?)",
+                stored.key(),stored.originalName(),"application/pdf",stored.size(),stored.sha256(),actor(a));
+            long fileId=jdbc.queryForObject("SELECT lastval()",Long.class);
+            jdbc.update("INSERT INTO erp_maintenance_card(project_id,contract_id,file_id,code,project_name,company,leader,phone,systems,starts_on,ends_on,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                project,contract,fileId,no,s.get("project_name"),cardCompany,cardLeader,cardPhone,"手动上传的维保卡 PDF",start,end,actor(a));
+            long id=jdbc.queryForObject("SELECT lastval()",Long.class);
+            jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",
+                contract,fileId,"maintenance_card","维保公示卡 "+no,actor(a));
+            return one("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.id=?",id);
+        } catch(RuntimeException ex) {
+            storage.deleteQuietly(stored.key());
+            throw ex;
+        }
     }
 
     @GetMapping("/projects/{project}/contracts/{contract}")
