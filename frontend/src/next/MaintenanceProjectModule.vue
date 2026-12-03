@@ -184,8 +184,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <form class="mp-form" @submit.prevent="saveProject">
      <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
      <label>维保服务开始日期<input v-model="projectForm.plannedStart" type="date" :disabled="!canWrite"></label><label>维保服务结束日期<input v-model="projectForm.plannedEnd" type="date" :disabled="!canWrite"></label>
-     <label>项目负责人<select v-model="projectForm.managerEmployeeId" :disabled="!canWrite"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
-     <label>技术负责人<select v-model="projectForm.technicalLeadEmployeeId" :disabled="!canWrite"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
+     <label v-if="canWrite">项目负责人<select v-model="projectForm.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
+     <label v-if="canWrite">技术负责人<select v-model="projectForm.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
      <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
      <div v-if="canWrite" class="mp-actions"><button type="submit" class="primary-button" :disabled="busy">保存项目资料</button></div>
     </form>
