@@ -11,6 +11,15 @@ const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([])
 const projectForm=ref({name:'',description:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
+const projectDirty=computed(()=>{
+ if(!selectedProject.value)return false
+ const p=selectedProject.value,f=projectForm.value
+ return f.name!==(p.name||'')||f.description!==(p.description||'')||
+  f.plannedStart!==(date(p.planned_start)==='—'?'':date(p.planned_start))||
+  f.plannedEnd!==(date(p.planned_end)==='—'?'':date(p.planned_end))||
+  f.managerEmployeeId!==(p.manager_employee_id==null?'':String(p.manager_employee_id))||
+  f.technicalLeadEmployeeId!==(p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id))
+})
 const createOpen=ref(false),reserving=ref(false),reservation=ref(null)
 const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''})
 const cardOpen=ref(false),cardBusy=ref(false),cardError=ref(''),cardNotice=ref('')
@@ -92,7 +101,12 @@ async function createProject(){
   await loadList();await openWorkspace(p.id);notice.value='维保项目已创建'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
-function openCardDialog(){
+async function openCardDialog(){
+ if(busy.value)return
+ if(projectDirty.value){
+  await saveProject()
+  if(error.value||projectDirty.value)return
+ }
  cardError.value='';cardNotice.value='';clearPreview();selectedSystems.value=[]
  cardForm.value={code:'',company:'河南众基消防技术有限公司',leader:selectedProject.value?.manager_name||'',phone:selectedProject.value?.manager_phone||'',systems:''}
  cardOpen.value=true
@@ -175,7 +189,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <div class="mp-contracts"><b>关联合同</b><span v-for="c in selectedProject.contracts||[]" :key="c.id">{{c.contract_no}} · {{c.title}}</span><span v-if="!selectedProject.contracts?.length" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span></div>
    </section>
    <section class="panel mp-panel">
-    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>以项目工作台中的维保服务起止日期生成公示卡</p></div><button v-if="canWrite" type="button" class="primary-button" :disabled="!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div>
+    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>以项目工作台中的维保服务起止日期生成公示卡</p></div><button v-if="canWrite" type="button" class="primary-button" :disabled="busy||!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div>
     <p v-if="!selectedProject.contracts?.length" class="mp-hint">当前项目尚未关联合同，暂不能生成维保卡。</p>
     <div v-if="previewUrl&&!cardOpen" class="mp-preview"><div><b>PDF 预览</b><button type="button" class="secondary-button" @click="clearPreview">关闭</button></div><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
     <div v-if="cardData?.cards?.length" class="mp-cards"><article v-for="c in cardData.cards" :key="c.id" class="mp-card">
