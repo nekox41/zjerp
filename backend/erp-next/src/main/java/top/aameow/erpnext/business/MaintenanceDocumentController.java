@@ -153,8 +153,8 @@ public class MaintenanceDocumentController {
         var stored=storage.store(file);
         try {
             try(var pdf=Loader.loadPDF(stored.path().toFile())) {
-                if(pdf.isEncrypted()||pdf.getNumberOfPages()<1||pdf.getNumberOfPages()>300)
-                    throw bad("仅支持未加密的 1 至 300 页 PDF");
+                if(pdf.isEncrypted()||pdf.getNumberOfPages()!=1)
+                    throw bad("维保卡必须为未加密的单页 PDF");
             } catch(IOException ex) { throw bad("文件不是有效或可读取的 PDF"); }
             LocalDate start,end;
             try {
