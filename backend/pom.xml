@@ -25,7 +25,7 @@
         <fastjson.version>2.0.66</fastjson.version>
         <oshi.version>6.6.5</oshi.version>
         <commons.io.version>2.13.0</commons.io.version>
-        <poi.version>4.1.2</poi.version>
+        <poi.version>6.0.0</poi.version>
         <velocity.version>2.5</velocity.version>
         <jwt.version>0.9.1</jwt.version>
         <mysql.version>8.2.0</mysql.version>
