@@ -19,6 +19,14 @@ class MaintenanceCardRendererTest {
             for(String v:new String[]{c.name(),c.company(),c.leader(),c.phone(),c.no(),c.system1(),"2026年11月01日至2027年10月31日"})assertTrue(text.contains(v),v);
         }
     }
+    @Test void rendersWithoutLeaderAndPrependsFixedLandline()throws Exception{
+        var c=new MaintenanceCardRenderer.Card("郑州晟舍酒店",MaintenanceCardRenderer.FIXED_COMPANY,"","15890192520","0013291","2026-02-01 至 2027-01-31","火灾自动报警系统、火灾应急照明及疏散指示系统、消防广播系统、自动喷水灭火系统、消火栓系统、机械排烟系统");
+        try(var pdf=Loader.loadPDF(renderer.render(c))){
+            assertEquals(1,pdf.getNumberOfPages());
+            String text=new PDFTextStripper().getText(pdf).replaceAll("\\s","");
+            for(String v:new String[]{c.name(),c.company(),"0371-53392119/15890192520",c.no(),c.system1(),"2026年02月01日至2027年01月31日"})assertTrue(text.contains(v),v);
+        }
+    }
     @Test void rejectsOverflowAndUnsupportedGlyphs(){
         assertThrows(ResponseStatusException.class,()->renderer.render(card("非常长的项目名称".repeat(30))));
         assertThrows(ResponseStatusException.class,()->renderer.render(card("项目😀")));

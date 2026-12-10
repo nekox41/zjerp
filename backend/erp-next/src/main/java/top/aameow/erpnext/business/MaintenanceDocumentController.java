@@ -20,6 +20,7 @@ import top.aameow.erpnext.files.PrivateFileStorage;
 @RestController
 @RequestMapping("/api/maintenance")
 public class MaintenanceDocumentController {
+    private static final String FIXED_COMPANY=MaintenanceCardRenderer.FIXED_COMPANY;
     private final JdbcTemplate jdbc;
     private final PrivateFileStorage storage;
     private final MaintenanceCardRenderer renderer;
@@ -41,17 +42,22 @@ public class MaintenanceDocumentController {
     }
     private Map<String,Object> scope(long project,long contract,boolean lock){
         return one("""
-            SELECT p.name project_name,p.manager_employee_id,e.full_name leader,e.phone,
+            SELECT p.name project_name,p.manager_employee_id,e.full_name leader,e.phone,t.full_name technical_lead_name,
                    p.planned_start starts_on,p.planned_end ends_on,c.contract_no
             FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id
             JOIN erp_contract c ON c.id=cp.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
-            WHERE cp.project_id=? AND cp.contract_id=? AND c.service_type='maintenance'
+            LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
+            WHERE cp.project_id=? AND cp.contract_id=? AND (
+              c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance')
+            )
             """+(lock?" FOR UPDATE OF cp,p,c":""),project,contract);
     }
     private Map<String,Object> projectScope(long project,boolean lock){
         return one("""
             SELECT p.id project_id,p.name project_name,p.planned_start starts_on,p.planned_end ends_on,
-                   e.full_name leader,e.phone FROM erp_project p LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
+                   e.full_name leader,e.phone,t.full_name technical_lead_name
+            FROM erp_project p LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
+            LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
             WHERE p.id=? AND p.service_type='maintenance'
             """+(lock?" FOR UPDATE OF p":""),project);
     }
@@ -69,7 +75,6 @@ public class MaintenanceDocumentController {
         Map<String,Object> values=new HashMap<>(b);
         values.put("startsOn",Objects.toString(s.get("starts_on"),""));
         values.put("endsOn",Objects.toString(s.get("ends_on"),""));
-        if(values.get("leader")==null||values.get("leader").toString().isBlank())values.put("leader",s.get("leader"));
         if(values.get("phone")==null||values.get("phone").toString().isBlank())values.put("phone",s.get("phone"));
         return input(values,s,code);
     }
@@ -86,9 +91,11 @@ public class MaintenanceDocumentController {
             end=LocalDate.parse(rawEnd==null?field(b,"endsOn",10,true):rawEnd.toString().substring(0,10));
         }catch(java.time.DateTimeException ex){throw bad("请先在项目工作台填写有效的维保服务开始日期和结束日期");}
         if(end.isBefore(start))throw bad("结束日期不能早于开始日期");
+        String company=field(b,"company",255,false);
+        if(company.isBlank())company=FIXED_COMPANY;
         return new CardInput(new MaintenanceCardRenderer.Card(
-            Objects.toString(scope.get("project_name"),""),field(b,"company",255,true),
-            field(b,"leader",100,true),field(b,"phone",255,true),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
+            Objects.toString(scope.get("project_name"),""),company,
+            field(b,"leader",100,false),field(b,"phone",255,true),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
     }
     @GetMapping("/projects/{project}/cards")
     @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
@@ -167,10 +174,10 @@ public class MaintenanceDocumentController {
                 throw bad("请先在项目工作台填写有效的维保服务开始日期和结束日期");
             }
             if(end.isBefore(start)) throw bad("项目维保服务结束日期不能早于开始日期");
-            String cardCompany=company==null||company.isBlank()?"河南众基消防技术有限公司":company.trim();
-            String cardLeader=leader==null||leader.isBlank()?Objects.toString(s.get("leader"),""):leader.trim();
-            String cardPhone=phone==null||phone.isBlank()?Objects.toString(s.get("phone"),""):phone.trim();
-            if(cardLeader.isBlank()||cardPhone.isBlank()) throw bad("请先在项目工作台完善项目负责人和联系电话");
+            String cardCompany=company==null||company.isBlank()?FIXED_COMPANY:company.trim();
+            String cardLeader=leader==null?"":leader.trim();
+            String cardPhone=phone==null||phone.isBlank()?Objects.toString(s.get("phone"),"").trim():phone.trim();
+            if(cardPhone.isBlank()) throw bad("请填写维保卡联系电话或先为项目负责人登记手机号");
             if(cardCompany.length()>255||cardLeader.length()>100||cardPhone.length()>255) throw bad("维保卡信息超出长度限制");
             if(no.matches("[0-9]{1,18}")) jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
@@ -244,15 +251,15 @@ public class MaintenanceDocumentController {
         
         return one("SELECT * FROM erp_maintenance_card WHERE id=?",id);
     }
-    @GetMapping("/contacts") @PreAuthorize("hasAuthority('maintenance:read')")
+    @GetMapping("/contacts") @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public List<Map<String,Object>> contacts(){return jdbc.queryForList("SELECT * FROM erp_maintenance_contact ORDER BY active DESC,name,id");}
-    @PostMapping("/contacts") @PreAuthorize("hasAuthority('maintenance:write')") @Transactional
+    @PostMapping("/contacts") @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')") @Transactional
     public Map<String,Object> addContact(@RequestBody Map<String,Object>b,Authentication a){
         jdbc.update("INSERT INTO erp_maintenance_contact(name,phone) VALUES(?,?)",field(b,"name",100,true),field(b,"phone",50,true));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         return one("SELECT * FROM erp_maintenance_contact WHERE id=?",id);
     }
-    @PutMapping("/contacts/{id}") @PreAuthorize("hasAuthority('maintenance:write')") @Transactional
+    @PutMapping("/contacts/{id}") @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')") @Transactional
     public Map<String,Object> editContact(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         one("SELECT id FROM erp_maintenance_contact WHERE id=? FOR UPDATE",id);
         if(b.containsKey("active")&&!(b.get("active") instanceof Boolean))throw bad("状态无效");

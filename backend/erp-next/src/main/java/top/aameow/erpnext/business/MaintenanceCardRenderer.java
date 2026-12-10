@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 /** A4 landscape, measured Unicode text; no AcroForms or generated attachment. */
 @Component
 public class MaintenanceCardRenderer {
+    public static final String FIXED_COMPANY="河南众基消防技术有限公司";
     private static final float SCALE=841.89f/1888f, HEIGHT=595.28f;
     public record Card(String name,String company,String leader,String phone,String no,String time,String system1) {}
     private static org.springframework.web.server.ResponseStatusException invalid(String message){
@@ -22,7 +23,8 @@ public class MaintenanceCardRenderer {
     }
     public byte[] render(Card card) throws IOException {
         required(card.name(),"项目名称",255);required(card.company(),"维保机构",255);
-        required(card.leader(),"负责人",100);required(card.phone(),"联系电话",255);
+        String leader=optional(card.leader(),"负责人",100);
+        required(card.phone(),"联系电话",255);
         required(card.no(),"维保卡编号",100);required(card.time(),"维保日期",200);
         String systems=Objects.toString(card.system1(),"");
         required(systems,"维护保养内容",4000);
@@ -33,7 +35,7 @@ public class MaintenanceCardRenderer {
                 stream.drawImage(PDImageXObject.createFromByteArray(doc,imageBytes.readAllBytes(),"card.png"),0,0,841.89f,HEIGHT);
                 box(stream,font,card.name(),390,385,390,100,"项目名称");
                 box(stream,font,card.company(),1385,385,380,100,"维保机构");
-                box(stream,font,card.leader(),445,525,335,85,"负责人");
+                if(!leader.isBlank())box(stream,font,leader,445,525,335,85,"负责人");
                 flow(stream,font,phone(card.phone()),new float[][]{{1110,525,655,85,1}},"联系电话");
                 // Each printed underline has its own box; wrap across these measured widths.
                 flow(stream,font,systems,new float[][]{{505,650,1260,90},{130,775,1635,90}},"维护保养内容");
@@ -57,6 +59,13 @@ public class MaintenanceCardRenderer {
     private static void required(String s,String label,int max) {
         if(s==null||s.isBlank()||s.length()>max)throw invalid(label+"不能为空且不能超过"+max+"字");
         if(s.codePoints().anyMatch(c->Character.isISOControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))throw invalid(label+"包含无效控制字符");
+    }
+    private static String optional(String s,String label,int max) {
+        if(s==null)return "";
+        String trimmed=s.trim();
+        if(trimmed.length()>max)throw invalid(label+"不能超过"+max+"字");
+        if(trimmed.codePoints().anyMatch(c->Character.isISOControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))throw invalid(label+"包含无效控制字符");
+        return trimmed;
     }
     static List<String> wrap(PDType0Font font,String text,float size,float width) throws IOException {
         List<String> result=new ArrayList<>();StringBuilder line=new StringBuilder();

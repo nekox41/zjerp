@@ -2,15 +2,16 @@
 import { onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
+import MaintenanceSystemPicker from './MaintenanceSystemPicker.vue'
+import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
 import { api,downloadFile,fetchPdf } from './api'
-import { systemOptions } from '../utils/wbcard'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const can=p=>props.permissions.includes(p)
 const canRead=computed(()=>can('maintenance:read')||can('project:read'))
 const canWrite=computed(()=>can('maintenance:write')||can('project:write'))
 const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
-const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([])
+const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([]),contacts=ref([])
 const projectForm=ref({name:'',description:'',customerId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
 const projectDirty=computed(()=>{
  if(!selectedProject.value)return false
@@ -25,8 +26,9 @@ const createOpen=ref(false),reserving=ref(false),reservation=ref(null)
 const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''})
 const cardOpen=ref(false),cardBusy=ref(false),cardError=ref(''),cardNotice=ref('')
 const cardForm=ref({code:'',company:'河南众基消防技术有限公司',leader:'',phone:'',systems:''})
-const selectedSystems=ref([]),previewUrl=ref('')
-const uploadInput=ref(null),uploading=ref(false)
+const previewUrl=ref('')
+const uploadInput=ref(null),uploadOpen=ref(false),uploadBusy=ref(false),uploadError=ref('')
+const uploadForm=ref({file:null,code:'',company:'河南众基消防技术有限公司',phone:''})
 let disposed=false
 const filters=[{value:'all',label:'全部项目'},{value:'not_generated',label:'未生成维保卡'},{value:'generated',label:'已生成维保卡'},{value:'mailed',label:'已邮寄'}]
 const date=v=>v?String(v).slice(0,10):'—'
@@ -43,12 +45,17 @@ async function loadList(){
  try{rows.value=await api('/maintenance/projects?q='+encodeURIComponent(q.value)+'&cardStatus='+encodeURIComponent(cardStatus.value))}
  catch(e){error.value=e.message}finally{loading.value=false}
 }
+async function loadContacts(){
+ if(!canRead.value&&!canWrite.value)return
+ contacts.value=await api('/maintenance/contacts')
+}
 async function loadAux(){
- const [c,e]=await Promise.all([
+ const [c,e,ct]=await Promise.all([
   (canRead.value||canWrite.value)?api('/maintenance/projects/customers'):Promise.resolve([]),
-  canWrite.value?api('/maintenance/projects/engineers'):Promise.resolve([])
+  canWrite.value?api('/maintenance/projects/engineers'):Promise.resolve([]),
+  (canRead.value||canWrite.value)?api('/maintenance/contacts'):Promise.resolve([])
  ])
- customers.value=c;engineers.value=e
+ customers.value=c;engineers.value=e;contacts.value=ct
 }
 async function loadContracts(){
  if(!newProject.value.customerId){contracts.value=[];return}
@@ -105,20 +112,29 @@ async function createProject(){
   await loadList();await openWorkspace(p.id);notice.value='维保项目已创建'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
+function fillOneYear(target){
+ if(!target.plannedStart)return
+ const [y,m,d]=target.plannedStart.split('-').map(Number)
+ const last=new Date(y+1,m,0).getDate()
+ target.plannedEnd=`${y+1}-${String(m).padStart(2,'0')}-${String(Math.min(d,last)).padStart(2,'0')}`
+}
 async function openCardDialog(){
  if(busy.value)return
+ error.value='';notice.value=''
  if(projectDirty.value){
   await saveProject()
   if(error.value||projectDirty.value)return
  }
- cardError.value='';cardNotice.value='';clearPreview();selectedSystems.value=[]
- cardForm.value={code:'',company:'河南众基消防技术有限公司',leader:selectedProject.value?.manager_name||'',phone:selectedProject.value?.manager_phone||'',systems:''}
+ if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
+ if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
+ cardError.value='';cardNotice.value='';clearPreview()
+ try{await loadContacts()}catch{}
+ cardForm.value={code:'',company:'河南众基消防技术有限公司',leader:'',phone:selectedProject.value?.manager_phone||'',systems:''}
  cardOpen.value=true
 }
 function closeCardDialog(){cardOpen.value=false;clearPreview()}
-function syncSystems(){cardForm.value.systems=selectedSystems.value.join('、')}
 function validateCard(){
- if(!cardForm.value.company.trim()||!cardForm.value.leader.trim()||!cardForm.value.phone.trim()||!cardForm.value.systems.trim())throw new Error('请填写维保机构、项目负责人、联系电话和维护保养内容')
+ if(!cardForm.value.phone.trim()||!cardForm.value.systems.trim())throw new Error('请填写联系电话和维护保养内容')
  if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd)throw new Error('请先在项目工作台填写维保服务开始日期和结束日期')
  if(projectForm.value.plannedEnd<projectForm.value.plannedStart)throw new Error('维保服务结束日期不能早于开始日期')
 }
@@ -139,27 +155,45 @@ async function uploadManualCard(event){
  const file=event.target.files?.[0]
  event.target.value=''
  if(!file)return
+ error.value='';notice.value=''
  if(!file.name.toLowerCase().endsWith('.pdf')||(file.type&&file.type!=='application/pdf')){error.value='请选择有效的 PDF 文件';return}
  if(file.size>25*1024*1024){error.value='PDF 文件不能超过 25MB';return}
  if(!selectedProject.value?.contracts?.length){error.value='请先为项目关联维保合同';return}
- uploading.value=true;error.value='';notice.value=''
+ if(projectDirty.value){
+  await saveProject()
+  if(error.value||projectDirty.value)return
+ }
+ if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
+ if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
+ try{await loadContacts()}catch{}
+ uploadError.value=''
+ uploadForm.value={file,code:'',company:'河南众基消防技术有限公司',phone:selectedProject.value?.manager_phone||''}
+ uploadOpen.value=true
+}
+function closeUploadDialog(){if(!uploadBusy.value){uploadOpen.value=false;uploadForm.value={file:null,code:'',company:'河南众基消防技术有限公司',phone:''}}}
+async function submitUploadCard(){
+ if(uploadBusy.value||!uploadForm.value.file)return
+ if(!uploadForm.value.phone.trim()){uploadError.value='请填写或选用联系电话';return}
+ uploadBusy.value=true;uploadError.value=''
  try{
-  const body=new FormData();body.append('file',file)
-  body.append('company','河南众基消防技术有限公司')
-  body.append('leader',selectedProject.value.manager_name||'')
-  body.append('phone',selectedProject.value.manager_phone||'')
+  const body=new FormData();body.append('file',uploadForm.value.file)
+  body.append('company',uploadForm.value.company)
+  body.append('leader','')
+  body.append('phone',uploadForm.value.phone.trim())
+  if(uploadForm.value.code.trim())body.append('code',uploadForm.value.code.trim())
   const card=await api('/maintenance/projects/'+selectedProject.value.id+'/cards/upload',{method:'POST',body})
+  uploadOpen.value=false;uploadForm.value={file:null,code:'',company:'河南众基消防技术有限公司',phone:''}
   await loadCardData();await loadList();notice.value='维保卡 PDF 已上传并归档，编号：'+card.code
- }catch(e){error.value=e.message}finally{uploading.value=false}
+ }catch(e){uploadError.value=e.message}finally{uploadBusy.value=false}
 }
 async function previewExisting(card){
  try{const blob=await fetchPdf('/files/'+card.file_id+'/download');clearPreview();previewUrl.value=URL.createObjectURL(blob)}
  catch(e){error.value=e.message}
 }
 async function downloadCard(card){try{await downloadFile(card.file_id,(card.code||'维保卡')+'.pdf')}catch(e){error.value=e.message}}
-async function toggleMailed(card){
+async function toggleCardStatus(card,key,label){
  busy.value=true;error.value=''
- try{await api('/maintenance/cards/'+card.id+'/status',{method:'PUT',body:JSON.stringify({sent:!card.sent})});await loadCardData();await loadList();notice.value=card.sent?'已撤销邮寄登记':'已登记邮寄'}
+ try{await api('/maintenance/cards/'+card.id+'/status',{method:'PUT',body:JSON.stringify({[key]:!card[key]})});await loadCardData();await loadList();notice.value=card[key]?'已撤销'+label+'登记':'已登记'+label}
  catch(e){error.value=e.message}finally{busy.value=false}
 }
 function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null;clearPreview()}
@@ -201,7 +235,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     </div>
     <form class="mp-form" @submit.prevent="saveProject">
      <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
-     <label>维保服务开始日期<input v-model="projectForm.plannedStart" type="date" :disabled="!canWrite"></label><label>维保服务结束日期<input v-model="projectForm.plannedEnd" type="date" :disabled="!canWrite"></label>
+     <label>维保服务开始日期<input v-model="projectForm.plannedStart" type="date" :disabled="!canWrite"></label>
+     <label><span class="mp-date-head"><span>维保服务结束日期</span><button v-if="canWrite" type="button" class="mp-inline-link" :disabled="!projectForm.plannedStart||busy" @click="fillOneYear(projectForm)">填入开始日期一年后</button></span><input v-model="projectForm.plannedEnd" type="date" :disabled="!canWrite"></label>
      <label v-if="canWrite">项目负责人<select v-model="projectForm.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
      <label v-if="canWrite">技术负责人<select v-model="projectForm.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
      <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
@@ -210,12 +245,12 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <div class="mp-contracts"><b>关联合同</b><span v-for="c in selectedProject.contracts||[]" :key="c.id">{{c.contract_no}} · {{c.title}}</span><span v-if="!selectedProject.contracts?.length" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span></div>
    </section>
    <section class="panel mp-panel">
-    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>支持系统生成或上传单页 PDF（不超过 25MB），统一归档到当前项目</p></div><div class="mp-actions"><input ref="uploadInput" type="file" accept=".pdf,application/pdf" hidden @change="uploadManualCard"><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy||uploading||!selectedProject.contracts?.length" @click="uploadInput?.click()">{{uploading ? "正在上传…" : "上传维保卡 PDF"}}</button><button v-if="canWrite" type="button" class="primary-button" :disabled="busy||uploading||!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div></div>
+    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>支持系统生成或上传单页 PDF（不超过 25MB），统一归档到当前项目</p></div><div class="mp-actions"><input ref="uploadInput" type="file" accept=".pdf,application/pdf" hidden @change="uploadManualCard"><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy||uploadBusy||!selectedProject.contracts?.length" @click="uploadInput?.click()">{{uploadBusy ? "正在上传…" : "上传维保卡 PDF"}}</button><button v-if="canWrite" type="button" class="primary-button" :disabled="busy||uploadBusy||!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div></div>
     <p v-if="!selectedProject.contracts?.length" class="mp-hint">当前项目尚未关联合同，暂不能生成维保卡。</p>
     <div v-if="previewUrl&&!cardOpen" class="mp-preview"><div><b>PDF 预览</b><button type="button" class="secondary-button" @click="clearPreview">关闭</button></div><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
     <div v-if="cardData?.cards?.length" class="mp-cards"><article v-for="c in cardData.cards" :key="c.id" class="mp-card">
-     <div><b>{{c.code}} · {{c.project_name}}</b><small>{{date(c.starts_on)}} 至 {{date(c.ends_on)}} · {{c.sent?'已邮寄':'已生成 / 未邮寄'}}</small></div>
-     <div class="mp-actions"><button v-if="can('file:read')" type="button" class="secondary-button" @click="previewExisting(c)">预览</button><button v-if="can('file:read')" type="button" class="secondary-button" @click="downloadCard(c)">下载</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleMailed(c)">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button></div>
+     <div><b>{{c.code}} · {{c.project_name}}</b><small>{{date(c.starts_on)}} 至 {{date(c.ends_on)}} · 电话 {{c.phone}} · {{c.printed?'已打印':'未打印'}} · {{c.sent?'已邮寄':'未邮寄'}}</small></div>
+     <div class="mp-actions"><button v-if="can('file:read')" type="button" class="secondary-button" @click="previewExisting(c)">预览</button><button v-if="can('file:read')" type="button" class="secondary-button" @click="downloadCard(c)">下载</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'printed','打印')">{{c.printed?'撤销打印登记':'登记已打印'}}</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'sent','邮寄')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button></div>
     </article></div><p v-else class="mp-hint">暂无维保卡生成记录。</p>
    </section>
   </template>
@@ -232,24 +267,59 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>项目负责人<select v-model="newProject.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
    <label>技术负责人<select v-model="newProject.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
-   <label>维保服务开始日期<input v-model="newProject.plannedStart" type="date"></label><label>维保服务结束日期<input v-model="newProject.plannedEnd" type="date"></label>
+   <label>维保服务开始日期<input v-model="newProject.plannedStart" type="date"></label>
+   <label><span class="mp-date-head"><span>维保服务结束日期</span><button type="button" class="mp-inline-link" :disabled="!newProject.plannedStart||busy" @click="fillOneYear(newProject)">填入开始日期一年后</button></span><input v-model="newProject.plannedEnd" type="date"></label>
    <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label><button type="submit" class="primary-button" :disabled="busy">创建项目</button>
   </div>
  </form></template>
 </FormDialog>
-<FormDialog v-if="cardOpen" title="生成维保卡" :steps="['维保机构及负责人','维护保养内容']" :busy="cardBusy" :error="cardError" @clear-error="cardError=''" save-label="生成并归档" auto-open @close="closeCardDialog">
+<FormDialog v-if="cardOpen" title="生成维保卡" :steps="['维保机构及联系电话','维护保养内容']" :busy="cardBusy" :error="cardError" @clear-error="cardError=''" save-label="生成并归档" auto-open @close="closeCardDialog">
  <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createCard)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>维保卡编号<input v-model.trim="cardForm.code" maxlength="100" :placeholder="'自动编号 '+(cardData?.nextCode||'')"></label>
-   <label>维保机构<input v-model.trim="cardForm.company" required maxlength="255"></label><label>项目负责人<input v-model.trim="cardForm.leader" required maxlength="100"></label>
-   <label>联系电话<input v-model.trim="cardForm.phone" required maxlength="255"></label>
-   <p class="wide mp-hint">维保服务日期：{{date(selectedProject?.planned_start)}} 至 {{date(selectedProject?.planned_end)}}（来自项目工作台）</p>
+   <label>维保机构（固定）<input :value="cardForm.company" disabled></label>
+   <div class="wide mp-readonly-box">
+    <b>项目名称：{{selectedProject?.name}}</b><br>
+    <span>维保日期：{{date(selectedProject?.planned_start)}} 至 {{date(selectedProject?.planned_end)}}（复用项目工作台资料；维保卡版面不印项目负责人）</span>
+   </div>
+   <MaintenancePhonePicker
+    class="wide"
+    v-model="cardForm.phone"
+    :contacts="contacts"
+    :manager-name="selectedProject?.manager_name || ''"
+    :manager-phone="selectedProject?.manager_phone || ''"
+    :can-write="canWrite"
+    :disabled="cardBusy"
+    @contacts-changed="loadContacts"
+   />
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <label class="wide">选择维护系统<select v-model="selectedSystems" multiple @change="syncSystems"><option v-for="s in systemOptions" :key="s" :value="s">{{s}}</option></select></label>
-   <label class="wide">维护保养内容<textarea v-model.trim="cardForm.systems" rows="4" maxlength="4000" required></textarea></label>
+   <MaintenanceSystemPicker class="wide" v-model="cardForm.systems" :disabled="cardBusy" />
    <div class="wide mp-actions"><button type="button" class="secondary-button" :disabled="cardBusy" @click="previewCard">预览 PDF</button><button type="submit" class="primary-button" :disabled="cardBusy">生成并归档</button></div>
    <p v-if="cardNotice" class="wide mp-hint">{{cardNotice}}</p><div v-if="previewUrl" class="wide mp-preview"><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
+  </div>
+ </form></template>
+</FormDialog>
+<FormDialog v-if="uploadOpen" title="上传维保卡 PDF" :steps="['确认维保卡信息']" :busy="uploadBusy" :error="uploadError" @clear-error="uploadError=''" save-label="上传并归档" auto-open @close="closeUploadDialog">
+ <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(submitUploadCard)">
+  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
+   <div class="wide mp-readonly-box">
+    <b>待上传文件：{{uploadForm.file?.name}}</b><br>
+    <span>项目名称：{{selectedProject?.name}} · 维保日期：{{date(selectedProject?.planned_start)}} 至 {{date(selectedProject?.planned_end)}}</span>
+   </div>
+   <label>维保卡编号<input v-model.trim="uploadForm.code" maxlength="100" :placeholder="'自动编号 '+(cardData?.nextCode||'')"></label>
+   <label>维保机构（固定）<input :value="uploadForm.company" disabled></label>
+   <MaintenancePhonePicker
+    class="wide"
+    v-model="uploadForm.phone"
+    :contacts="contacts"
+    :manager-name="selectedProject?.manager_name || ''"
+    :manager-phone="selectedProject?.manager_phone || ''"
+    :can-write="canWrite"
+    :disabled="uploadBusy"
+    @contacts-changed="loadContacts"
+   />
+   <button type="submit" class="primary-button" :disabled="uploadBusy">上传并归档</button>
   </div>
  </form></template>
 </FormDialog>
@@ -271,5 +341,10 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-actions{display:flex;justify-content:flex-end;gap:8px}.mp-contracts{display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--erp-border);padding-top:12px;font-size:12px}.mp-contracts span,.mp-hint{color:var(--erp-muted);font-size:12px;margin:0}
 .mp-cards{display:grid;gap:9px}.mp-card{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--erp-border);border-radius:10px;padding:12px}.mp-card b{display:block;font-size:12px}.mp-card small{display:block;margin-top:5px;color:var(--erp-muted);font-size:11px}
 .mp-preview{display:grid;gap:8px}.mp-preview>div{display:flex;justify-content:space-between;align-items:center}.mp-preview iframe{width:100%;height:460px;border:1px solid var(--erp-border);border-radius:8px}
+.mp-date-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mp-inline-link{border:0;background:transparent;color:var(--erp-accent);padding:0;font:inherit;font-size:11px;cursor:pointer}
+.mp-inline-link:disabled{opacity:.45;cursor:not-allowed}
+.mp-readonly-box{padding:10px 12px;border-radius:10px;background:var(--erp-subtle);font-size:12px;color:var(--erp-text);line-height:1.6}
+.mp-readonly-box span{color:var(--erp-muted);font-size:11px}
 @media(max-width:800px){.mp-form{grid-template-columns:1fr}.mp-tools{width:100%}.mp-tools input{flex:1;min-width:140px}.mp-panel{padding:14px}}
 </style>
