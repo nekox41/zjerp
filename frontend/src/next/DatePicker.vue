@@ -117,6 +117,7 @@ function onBlur(){
   emit('update:modelValue',parsed)
  }else if(!inputText.value.trim()){
   emit('update:modelValue','')
+  input.value?.setCustomValidity('')
  }
 }
 function positionPopup(){
@@ -214,8 +215,8 @@ onBeforeUnmount(()=>{
 </template>
 
 <style scoped>
-.erp-date-picker{position:relative;display:flex;align-items:center;width:100%;min-width:0}
-.erp-date-picker>input{width:100%;height:42px;min-width:0;padding:10px 42px 10px 13px!important;border:1px solid var(--erp-border)!important;border-radius:12px!important;background:var(--erp-surface)!important;color:var(--erp-text)!important;font:inherit!important;font-size:13px!important;line-height:20px;transition:border-color .18s,box-shadow .18s}
+.erp-date-picker{position:relative;display:flex;align-items:center;width:100%;min-width:155px}
+.erp-date-picker>input{width:100%;height:42px;min-width:0;padding:10px 42px 10px 13px!important;border:1px solid var(--erp-border)!important;border-radius:10px!important;background:var(--erp-surface)!important;color:var(--erp-text)!important;font:inherit!important;font-size:12px!important;line-height:20px;transition:border-color .18s,box-shadow .18s}
 .erp-date-picker>input::placeholder{color:var(--erp-muted);opacity:.78}
 .erp-date-picker>input:hover{border-color:color-mix(in srgb,var(--erp-accent) 45%,var(--erp-border))!important}
 .erp-date-picker>input:focus{outline:0!important;border-color:var(--erp-accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--erp-accent) 13%,transparent)!important}
@@ -252,6 +253,6 @@ onBeforeUnmount(()=>{
 .erp-calendar-footer button:hover:not(:disabled){background:var(--erp-accent-soft)}
 .erp-calendar-footer button:disabled{opacity:.35;cursor:not-allowed}
 @keyframes erp-calendar-in{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
-@media(max-width:420px){.erp-calendar-popover{padding:10px}.erp-calendar-grid button{height:32px}}
+@media(max-width:420px){.erp-date-picker{min-width:0}.erp-calendar-popover{padding:10px}.erp-calendar-grid button{height:32px}}
 @media(prefers-reduced-motion:reduce){.erp-calendar-popover{animation:none}}
 </style>

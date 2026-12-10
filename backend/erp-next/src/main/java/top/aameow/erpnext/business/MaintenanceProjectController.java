@@ -81,7 +81,7 @@ public class MaintenanceProjectController {
     public Map<String,Object> get(@PathVariable long id){return project(id);}
     @GetMapping("/customers") @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read') or hasAuthority('maintenance:write') or hasAuthority('project:write')")
     public List<Map<String,Object>> customers(){return jdbc.queryForList("SELECT id,CASE WHEN status='active' THEN name ELSE name||'（已停用）' END AS name FROM erp_customer ORDER BY name");}
-    @GetMapping("/engineers") @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @GetMapping("/engineers") @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read') or hasAuthority('maintenance:write') or hasAuthority('project:write')")
     public List<Map<String,Object>> engineers(){
         return jdbc.queryForList("SELECT id,full_name,phone,certificate_no,status FROM erp_employee WHERE employee_type='engineer' ORDER BY full_name,id");
     }
