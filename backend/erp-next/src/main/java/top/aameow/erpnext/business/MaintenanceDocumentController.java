@@ -113,6 +113,36 @@ public class MaintenanceDocumentController {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION,"inline; filename=maintenance-card.pdf").body(pdf);
     }
+    private long persistCardPdf(byte[] pdf,Authentication a){
+        var stored=storage.storeBytes(pdf,"maintenance-card.pdf","application/pdf");
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+            @Override public void afterCompletion(int status){if(status==STATUS_ROLLED_BACK)storage.deleteQuietly(stored.key());}
+        });
+        jdbc.update("INSERT INTO erp_file_object(storage_key,original_name,media_type,byte_size,sha256,uploaded_by) VALUES(?,?,?,?,?,?)",
+            stored.key(),stored.originalName(),stored.mediaType(),stored.size(),stored.sha256(),actor(a));
+        return jdbc.queryForObject("SELECT lastval()",Long.class);
+    }
+    private void deleteFileIfUnused(long fileId){
+        Integer refs=jdbc.queryForObject("""
+            SELECT (SELECT COUNT(*) FROM erp_maintenance_card WHERE file_id=?)
+                 + (SELECT COUNT(*) FROM erp_contract_file WHERE file_id=?)
+                 + (SELECT COUNT(*) FROM erp_maintenance_material WHERE file_id=?)
+                 + (SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE file_id=?)
+                 + (SELECT COUNT(*) FROM erp_file_reference WHERE file_id=?)
+            """,Integer.class,fileId,fileId,fileId,fileId,fileId);
+        if(refs!=null&&refs==0){
+            List<Map<String,Object>> rows=jdbc.queryForList("SELECT storage_key FROM erp_file_object WHERE id=?",fileId);
+            if(!rows.isEmpty()){
+                String key=Objects.toString(rows.get(0).get("storage_key"),"");
+                jdbc.update("DELETE FROM erp_file_object WHERE id=?",fileId);
+                if(!key.isBlank()){
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                        @Override public void afterCommit(){storage.deleteQuietly(key);}
+                    });
+                }
+            }
+        }
+    }
     @PostMapping("/projects/{project}/cards")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     @Transactional(rollbackFor=Exception.class)
@@ -123,13 +153,7 @@ public class MaintenanceDocumentController {
         if(reservedCode(no))throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号已使用");
         CardInput v=projectInput(b,s,no);var card=v.card();byte[] pdf=renderer.render(card);
         if(no.matches("[0-9]{1,18}"))jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
-        var stored=storage.storeBytes(pdf,"maintenance-card.pdf","application/pdf");
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
-            @Override public void afterCompletion(int status){if(status==STATUS_ROLLED_BACK)storage.deleteQuietly(stored.key());}
-        });
-        jdbc.update("INSERT INTO erp_file_object(storage_key,original_name,media_type,byte_size,sha256,uploaded_by) VALUES(?,?,?,?,?,?)",
-            stored.key(),stored.originalName(),stored.mediaType(),stored.size(),stored.sha256(),actor(a));
-        long file=jdbc.queryForObject("SELECT lastval()",Long.class);
+        long file=persistCardPdf(pdf,a);
         jdbc.update("INSERT INTO erp_maintenance_card(project_id,contract_id,file_id,code,project_name,company,leader,phone,systems,starts_on,ends_on,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             project,contract,file,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),actor(a));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
@@ -227,19 +251,78 @@ public class MaintenanceDocumentController {
         CardInput v=input(b,s,no);var card=v.card();
         byte[] pdf=renderer.render(card);
         if(no.matches("[0-9]{1,18}"))jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
-        var stored=storage.storeBytes(pdf,"maintenance-card.pdf","application/pdf");
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
-            @Override public void afterCompletion(int status){if(status==STATUS_ROLLED_BACK)storage.deleteQuietly(stored.key());}
-        });
-        jdbc.update("INSERT INTO erp_file_object(storage_key,original_name,media_type,byte_size,sha256,uploaded_by) VALUES(?,?,?,?,?,?)",
-            stored.key(),stored.originalName(),stored.mediaType(),stored.size(),stored.sha256(),actor(a));
-        long file=jdbc.queryForObject("SELECT lastval()",Long.class);
+        long file=persistCardPdf(pdf,a);
         jdbc.update("INSERT INTO erp_maintenance_card(project_id,contract_id,file_id,code,project_name,company,leader,phone,systems,starts_on,ends_on,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             project,contract,file,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),actor(a));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",contract,file,"maintenance_card","维保公示卡 "+no,actor(a));
         
         return one("SELECT * FROM erp_maintenance_card WHERE id=?",id);
+    }
+    @PutMapping("/cards/{id}")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional(rollbackFor=Exception.class)
+    public Map<String,Object> updateCard(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a)throws IOException{
+        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_card WHERE id=? FOR UPDATE",id);
+        long projectId=((Number)existing.get("project_id")).longValue();
+        long contractId=((Number)existing.get("contract_id")).longValue();
+        long oldFileId=((Number)existing.get("file_id")).longValue();
+        String oldCode=Objects.toString(existing.get("code"),"");
+        String oldSystems=Objects.toString(existing.get("systems"),"");
+        Map<String,Object> s=projectScope(projectId,true);
+        String no=field(b,"code",100,false);
+        if(no.isBlank())no=oldCode;
+        if(!no.equals(oldCode)){
+            long last=lastNumber(true);
+            if(reservedCode(no))throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号已使用");
+            if(no.matches("[0-9]{1,18}"))jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
+        }
+        String requestedSystems=field(b,"systems",4000,false);
+        boolean keepManualPdf="手动上传的维保卡 PDF".equals(oldSystems)&&(requestedSystems.isBlank()||"手动上传的维保卡 PDF".equals(requestedSystems));
+        if(keepManualPdf){
+            LocalDate start,end;
+            try{
+                String rawStart=Objects.toString(s.get("starts_on"),"");
+                String rawEnd=Objects.toString(s.get("ends_on"),"");
+                if(rawStart.length()<10||rawEnd.length()<10)throw new java.time.DateTimeException("missing service dates");
+                start=LocalDate.parse(rawStart.substring(0,10));
+                end=LocalDate.parse(rawEnd.substring(0,10));
+            }catch(java.time.DateTimeException ex){throw bad("请先在项目工作台填写有效的维保服务开始日期和结束日期");}
+            if(end.isBefore(start))throw bad("结束日期不能早于开始日期");
+            String company=field(b,"company",255,false);if(company.isBlank())company=FIXED_COMPANY;
+            String leader=field(b,"leader",100,false);
+            String phone=field(b,"phone",255,true);
+            jdbc.update("UPDATE erp_maintenance_card SET code=?,project_name=?,company=?,leader=?,phone=?,starts_on=?,ends_on=? WHERE id=?",
+                no,s.get("project_name"),company,leader,phone,start,end,id);
+            jdbc.update("UPDATE erp_contract_file SET title=? WHERE contract_id=? AND file_id=? AND file_type='maintenance_card'",
+                "维保公示卡 "+no,contractId,oldFileId);
+        }else{
+            CardInput v=projectInput(b,s,no);var card=v.card();
+            byte[] pdf=renderer.render(card);
+            long newFileId=persistCardPdf(pdf,a);
+            jdbc.update("UPDATE erp_maintenance_card SET file_id=?,code=?,project_name=?,company=?,leader=?,phone=?,systems=?,starts_on=?,ends_on=? WHERE id=?",
+                newFileId,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),id);
+            int updated=jdbc.update("UPDATE erp_contract_file SET file_id=?,title=? WHERE contract_id=? AND file_id=? AND file_type='maintenance_card'",
+                newFileId,"维保公示卡 "+no,contractId,oldFileId);
+            if(updated==0){
+                jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?) ON CONFLICT (contract_id,file_id) DO NOTHING",
+                    contractId,newFileId,"maintenance_card","维保公示卡 "+no,actor(a));
+            }
+            deleteFileIfUnused(oldFileId);
+        }
+        return one("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.id=?",id);
+    }
+    @DeleteMapping("/cards/{id}")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional(rollbackFor=Exception.class)
+    public Map<String,Object> deleteCard(@PathVariable long id){
+        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_card WHERE id=? FOR UPDATE",id);
+        long contractId=((Number)existing.get("contract_id")).longValue();
+        long fileId=((Number)existing.get("file_id")).longValue();
+        jdbc.update("DELETE FROM erp_maintenance_card WHERE id=?",id);
+        jdbc.update("DELETE FROM erp_contract_file WHERE contract_id=? AND file_id=? AND file_type='maintenance_card'",contractId,fileId);
+        deleteFileIfUnused(fileId);
+        return Map.of("deleted",true,"id",id);
     }
     @PutMapping("/cards/{id}/status")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")

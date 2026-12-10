@@ -4,7 +4,8 @@ import { systemOptions } from '../utils/wbcard'
 
 const props = defineProps({
  modelValue: { type: String, default: '' },
- disabled: { type: Boolean, default: false }
+ disabled: { type: Boolean, default: false },
+ required: { type: Boolean, default: true }
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -134,7 +135,7 @@ function removeToken(index) {
     :value="modelValue"
     rows="3"
     maxlength="4000"
-    required
+    :required="required"
     placeholder="请在上方勾选系统，或直接输入维护保养内容"
     :disabled="disabled"
     @input="emit('update:modelValue', $event.target.value)"

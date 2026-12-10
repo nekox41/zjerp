@@ -2,6 +2,7 @@
 import { onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
+import DatePicker from './DatePicker.vue'
 import MaintenanceSystemPicker from './MaintenanceSystemPicker.vue'
 import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
 import { api,downloadFile,fetchPdf } from './api'
@@ -25,6 +26,7 @@ const projectDirty=computed(()=>{
 const createOpen=ref(false),reserving=ref(false),reservation=ref(null)
 const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''})
 const cardOpen=ref(false),cardBusy=ref(false),cardError=ref(''),cardNotice=ref('')
+const editingCardId=ref(null),editingManualCard=ref(false)
 const cardForm=ref({code:'',company:'河南众基消防技术有限公司',leader:'',phone:'',systems:''})
 const previewUrl=ref('')
 const uploadInput=ref(null),uploadOpen=ref(false),uploadBusy=ref(false),uploadError=ref('')
@@ -128,28 +130,62 @@ async function openCardDialog(){
  if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
  if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
  cardError.value='';cardNotice.value='';clearPreview()
+ editingCardId.value=null;editingManualCard.value=false
  try{await loadContacts()}catch{}
  cardForm.value={code:'',company:'河南众基消防技术有限公司',leader:'',phone:selectedProject.value?.manager_phone||'',systems:''}
  cardOpen.value=true
 }
-function closeCardDialog(){cardOpen.value=false;clearPreview()}
-function validateCard(){
- if(!cardForm.value.phone.trim()||!cardForm.value.systems.trim())throw new Error('请填写联系电话和维护保养内容')
+async function editCard(card){
+ if(busy.value)return
+ error.value='';notice.value=''
+ if(projectDirty.value){
+  await saveProject()
+  if(error.value||projectDirty.value)return
+ }
+ if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
+ if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
+ cardError.value='';cardNotice.value='';clearPreview()
+ editingCardId.value=card.id
+ editingManualCard.value=card.systems==='手动上传的维保卡 PDF'
+ try{await loadContacts()}catch{}
+ cardForm.value={code:card.code||'',company:'河南众基消防技术有限公司',leader:'',phone:card.phone||'',systems:editingManualCard.value?'':(card.systems||'')}
+ cardOpen.value=true
+}
+function closeCardDialog(){cardOpen.value=false;editingCardId.value=null;editingManualCard.value=false;clearPreview()}
+function validateCard(allowBlankSystems=false){
+ if(!cardForm.value.phone.trim())throw new Error('请填写联系电话')
+ if(!allowBlankSystems&&!cardForm.value.systems.trim())throw new Error('请填写维护保养内容')
  if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd)throw new Error('请先在项目工作台填写维保服务开始日期和结束日期')
  if(projectForm.value.plannedEnd<projectForm.value.plannedStart)throw new Error('维保服务结束日期不能早于开始日期')
 }
 async function previewCard(){
  cardBusy.value=true;cardError.value='';cardNotice.value=''
- try{validateCard();const blob=await fetchPdf('/maintenance/projects/'+selectedProject.value.id+'/preview',{method:'POST',body:JSON.stringify(cardForm.value)});clearPreview();previewUrl.value=URL.createObjectURL(blob);cardNotice.value='预览不会保存记录或占用编号'}
+ try{validateCard(false);const blob=await fetchPdf('/maintenance/projects/'+selectedProject.value.id+'/preview',{method:'POST',body:JSON.stringify(cardForm.value)});clearPreview();previewUrl.value=URL.createObjectURL(blob);cardNotice.value='预览不会保存记录或占用编号'}
  catch(e){cardError.value=e.message}finally{cardBusy.value=false}
 }
-async function createCard(){
+async function saveCard(){
  cardBusy.value=true;cardError.value=''
  try{
-  validateCard()
-  const card=await api('/maintenance/projects/'+selectedProject.value.id+'/cards',{method:'POST',body:JSON.stringify(cardForm.value)})
-  cardOpen.value=false;clearPreview();await loadCardData();await loadList();notice.value='维保卡已生成，编号：'+card.code
+  const keepManual=editingCardId.value&&editingManualCard.value&&!cardForm.value.systems.trim()
+  validateCard(keepManual)
+  const isEdit=!!editingCardId.value
+  const card=await api(isEdit?'/maintenance/cards/'+editingCardId.value:'/maintenance/projects/'+selectedProject.value.id+'/cards',{
+   method:isEdit?'PUT':'POST',
+   body:JSON.stringify(cardForm.value)
+  })
+  cardOpen.value=false;editingCardId.value=null;editingManualCard.value=false;clearPreview()
+  await loadCardData();await loadList()
+  notice.value=(isEdit?'维保卡已修改，编号：':'维保卡已生成，编号：')+card.code
  }catch(e){cardError.value=e.message}finally{cardBusy.value=false}
+}
+async function deleteCard(card){
+ if(busy.value||!confirm('确认删除维保卡「'+card.code+'」？删除后将同步移除关联归档记录及 PDF 文件，且不可恢复。'))return
+ busy.value=true;error.value='';notice.value=''
+ try{
+  await api('/maintenance/cards/'+card.id,{method:'DELETE'})
+  clearPreview();await loadCardData();await loadList()
+  notice.value='已删除维保卡：'+card.code
+ }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function uploadManualCard(event){
  const file=event.target.files?.[0]
@@ -235,8 +271,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     </div>
     <form class="mp-form" @submit.prevent="saveProject">
      <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
-     <label>维保服务开始日期<input v-model="projectForm.plannedStart" type="date" :disabled="!canWrite"></label>
-     <label><span class="mp-date-head"><span>维保服务结束日期</span><button v-if="canWrite" type="button" class="mp-inline-link" :disabled="!projectForm.plannedStart||busy" @click="fillOneYear(projectForm)">填入开始日期一年后</button></span><input v-model="projectForm.plannedEnd" type="date" :disabled="!canWrite"></label>
+     <label>维保服务开始日期<DatePicker v-model="projectForm.plannedStart" aria-label="维保服务开始日期" :disabled="!canWrite" /></label>
+     <label><span class="mp-date-head"><span>维保服务结束日期</span><button v-if="canWrite" type="button" class="mp-inline-link" :disabled="!projectForm.plannedStart||busy" @click="fillOneYear(projectForm)">填入开始日期一年后</button></span><DatePicker v-model="projectForm.plannedEnd" aria-label="维保服务结束日期" :min="projectForm.plannedStart||''" :disabled="!canWrite" /></label>
      <label v-if="canWrite">项目负责人<select v-model="projectForm.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
      <label v-if="canWrite">技术负责人<select v-model="projectForm.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
      <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
@@ -250,7 +286,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <div v-if="previewUrl&&!cardOpen" class="mp-preview"><div><b>PDF 预览</b><button type="button" class="secondary-button" @click="clearPreview">关闭</button></div><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
     <div v-if="cardData?.cards?.length" class="mp-cards"><article v-for="c in cardData.cards" :key="c.id" class="mp-card">
      <div><b>{{c.code}} · {{c.project_name}}</b><small>{{date(c.starts_on)}} 至 {{date(c.ends_on)}} · 电话 {{c.phone}} · {{c.printed?'已打印':'未打印'}} · {{c.sent?'已邮寄':'未邮寄'}}</small></div>
-     <div class="mp-actions"><button v-if="can('file:read')" type="button" class="secondary-button" @click="previewExisting(c)">预览</button><button v-if="can('file:read')" type="button" class="secondary-button" @click="downloadCard(c)">下载</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'printed','打印')">{{c.printed?'撤销打印登记':'登记已打印'}}</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'sent','邮寄')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button></div>
+     <div class="mp-actions"><button v-if="can('file:read')" type="button" class="secondary-button" @click="previewExisting(c)">预览</button><button v-if="can('file:read')" type="button" class="secondary-button" @click="downloadCard(c)">下载</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="editCard(c)">修改</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'printed','打印')">{{c.printed?'撤销打印登记':'登记已打印'}}</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'sent','邮寄')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button><button v-if="canWrite" type="button" class="secondary-button danger-button" :disabled="busy" @click="deleteCard(c)">删除</button></div>
     </article></div><p v-else class="mp-hint">暂无维保卡生成记录。</p>
    </section>
   </template>
@@ -267,14 +303,14 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>项目负责人<select v-model="newProject.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
    <label>技术负责人<select v-model="newProject.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
-   <label>维保服务开始日期<input v-model="newProject.plannedStart" type="date"></label>
-   <label><span class="mp-date-head"><span>维保服务结束日期</span><button type="button" class="mp-inline-link" :disabled="!newProject.plannedStart||busy" @click="fillOneYear(newProject)">填入开始日期一年后</button></span><input v-model="newProject.plannedEnd" type="date"></label>
+   <label>维保服务开始日期<DatePicker v-model="newProject.plannedStart" aria-label="维保服务开始日期" /></label>
+   <label><span class="mp-date-head"><span>维保服务结束日期</span><button type="button" class="mp-inline-link" :disabled="!newProject.plannedStart||busy" @click="fillOneYear(newProject)">填入开始日期一年后</button></span><DatePicker v-model="newProject.plannedEnd" aria-label="维保服务结束日期" :min="newProject.plannedStart||''" /></label>
    <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label><button type="submit" class="primary-button" :disabled="busy">创建项目</button>
   </div>
  </form></template>
 </FormDialog>
-<FormDialog v-if="cardOpen" title="生成维保卡" :steps="['维保机构及联系电话','维护保养内容']" :busy="cardBusy" :error="cardError" @clear-error="cardError=''" save-label="生成并归档" auto-open @close="closeCardDialog">
- <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createCard)">
+<FormDialog v-if="cardOpen" :title="editingCardId?'修改维保卡':'生成维保卡'" :steps="['维保机构及联系电话','维护保养内容']" :busy="cardBusy" :error="cardError" @clear-error="cardError=''" :save-label="editingCardId?(editingManualCard&&!cardForm.systems.trim()?'保存修改':'保存并重新生成'):'生成并归档'" auto-open @close="closeCardDialog">
+ <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(saveCard)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>维保卡编号<input v-model.trim="cardForm.code" maxlength="100" :placeholder="'自动编号 '+(cardData?.nextCode||'')"></label>
    <label>维保机构（固定）<input :value="cardForm.company" disabled></label>
@@ -294,8 +330,9 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    />
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <MaintenanceSystemPicker class="wide" v-model="cardForm.systems" :disabled="cardBusy" />
-   <div class="wide mp-actions"><button type="button" class="secondary-button" :disabled="cardBusy" @click="previewCard">预览 PDF</button><button type="submit" class="primary-button" :disabled="cardBusy">生成并归档</button></div>
+   <p v-if="editingManualCard" class="wide mp-hint">当前记录为手动上传的 PDF：若不勾选维护系统将保留原 PDF 文件，仅更新编号与联系电话；若选择维护系统并保存，将重新生成系统版维保卡 PDF。</p>
+   <MaintenanceSystemPicker class="wide" v-model="cardForm.systems" :disabled="cardBusy" :required="!editingManualCard" />
+   <div class="wide mp-actions"><button type="button" class="secondary-button" :disabled="cardBusy||(!cardForm.systems.trim()&&editingManualCard)" @click="previewCard">预览 PDF</button><button type="submit" class="primary-button" :disabled="cardBusy">{{editingCardId?'保存修改':'生成并归档'}}</button></div>
    <p v-if="cardNotice" class="wide mp-hint">{{cardNotice}}</p><div v-if="previewUrl" class="wide mp-preview"><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
   </div>
  </form></template>
@@ -346,5 +383,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-inline-link:disabled{opacity:.45;cursor:not-allowed}
 .mp-readonly-box{padding:10px 12px;border-radius:10px;background:var(--erp-subtle);font-size:12px;color:var(--erp-text);line-height:1.6}
 .mp-readonly-box span{color:var(--erp-muted);font-size:11px}
+.danger-button{color:var(--erp-danger);border-color:color-mix(in srgb,var(--erp-danger) 35%,var(--erp-border))}
+.danger-button:hover:not(:disabled){border-color:var(--erp-danger);color:var(--erp-danger);background:color-mix(in srgb,var(--erp-danger) 8%,transparent)}
 @media(max-width:800px){.mp-form{grid-template-columns:1fr}.mp-tools{width:100%}.mp-tools input{flex:1;min-width:140px}.mp-panel{padding:14px}}
 </style>

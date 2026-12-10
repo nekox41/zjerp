@@ -1,6 +1,7 @@
 <script setup>
 import FormDialog from './FormDialog.vue'
 import FileDropzone from './FileDropzone.vue'
+import DatePicker from './DatePicker.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, downloadFile } from './api'
 import MaintenanceDocuments from './MaintenanceDocuments.vue'
@@ -288,7 +289,7 @@ onMounted(async ()=>{
       <div class="pm-divider"></div><h3>维护日期与现场人员（按需登记）</h3><FormDialog v-if="can('maintenance:write')" title="登记维护记录" :steps="['维护记录']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>addMaintenanceVisit())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>维护日期<input v-model="visitForm.visitDate" type="date" required></label>
+<label>维护日期<DatePicker v-model="visitForm.visitDate" aria-label="维护日期" required /></label>
 <label>对应合同<select v-model="visitForm.contractId"><option value="">当前项目</option><option v-for="c in maintenance.contractHistory||[]" :key="c.id" :value="c.id">{{c.contract_no}}</option></select></label>
 <label class="wide">现场人员<select v-model="visitForm.employeeIds" multiple><option v-for="e in employees" :key="e.id" :value="e.id">{{e.full_name}}</option></select></label>
 <label class="wide">备注<input v-model="visitForm.notes"></label>
