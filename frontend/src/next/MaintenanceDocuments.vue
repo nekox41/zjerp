@@ -1,26 +1,28 @@
 <script setup>
 import FormDialog from './FormDialog.vue'
-import FileDropzone from './FileDropzone.vue'
 import DatePicker from './DatePicker.vue'
 import MaintenanceSystemPicker from './MaintenanceSystemPicker.vue'
 import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
+import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
 import { computed, onMounted, onBeforeUnmount, ref, nextTick } from 'vue'
 import { api, fetchPdf, downloadFile } from './api'
 const props=defineProps({projectId:{type:Number,required:true},contractId:{type:Number,required:true},permissions:{type:Array,default:()=>[]}})
 const can=p=>props.permissions.includes(p)
 const endpoint=computed(()=>'/maintenance/projects/'+props.projectId+'/contracts/'+props.contractId)
-const data=ref(null),contacts=ref([]),materials=ref([]),busy=ref(false),error=ref(''),notice=ref('')
+const data=ref(null),contacts=ref([]),materials=ref([]),engineers=ref([]),busy=ref(false),error=ref(''),notice=ref('')
 const form=ref({code:'',company:'河南众基消防技术有限公司',leader:'',phone:'',startsOn:'',endsOn:'',systems:''})
 const materialId=ref(''),previewUrl=ref('')
-const contactDialog=ref(null),materialDialog=ref(null),cardDialog=ref(null)
+const contactDialog=ref(null),cardDialog=ref(null)
 const editingCardId=ref(null),editingManualCard=ref(false)
-const contact=ref({id:null,name:'',phone:'',active:true}),material=ref({id:null,name:'',notes:'',active:true}),materialFile=ref(null)
+const contact=ref({id:null,name:'',phone:'',active:true})
+const archivedMaterialIds=computed(()=>new Set((data.value?.materials||[]).map(m=>m.material_id)))
+const unarchivedRecommended=computed(()=>(data.value?.recommendedMaterials||[]).filter(m=>!archivedMaterialIds.value.has(m.id)))
 let disposed=false
 function clearPreview(){if(previewUrl.value)URL.revokeObjectURL(previewUrl.value);previewUrl.value=''}
 onBeforeUnmount(()=>{disposed=true;clearPreview()})
 async function refresh(){
-  const [d,c,m]=await Promise.all([api(endpoint.value),api('/maintenance/contacts'),api('/maintenance/materials')])
-  data.value=d;contacts.value=c;materials.value=m
+  const [d,c,m,e]=await Promise.all([api(endpoint.value),api('/maintenance/contacts'),api('/maintenance/materials'),api('/maintenance/projects/engineers')])
+  data.value=d;contacts.value=c;materials.value=m;engineers.value=e
 }
 onMounted(async()=>{try{await refresh();Object.assign(form.value,{leader:'',phone:data.value.phone||'',startsOn:data.value.starts_on||'',endsOn:data.value.ends_on||''})}catch(e){error.value=e.message}})
 async function run(fn){if(busy.value)return;busy.value=true;error.value='';notice.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
@@ -33,12 +35,10 @@ async function preview(){await run(async()=>{validate(false);show(await fetchPdf
 async function save(){await run(async()=>{const keepManual=editingCardId.value&&editingManualCard.value&&!form.value.systems.trim();validate(keepManual);const isEdit=!!editingCardId.value;const card=await api(isEdit?'/maintenance/cards/'+editingCardId.value:endpoint.value+'/cards',{method:isEdit?'PUT':'POST',body:JSON.stringify(form.value)});resetCardForm();clearPreview();await refresh();notice.value=(isEdit?'已修改维保卡 ':'已归档维保卡 ')+card.code;if(can('file:read'))show(await fetchPdf('/files/'+card.file_id+'/download'))})}
 async function openPdf(id){await run(async()=>show(await fetchPdf('/files/'+id+'/download')))}
 async function setStatus(card,key){await run(async()=>{await api('/maintenance/cards/'+card.id+'/status',{method:'PUT',body:JSON.stringify({[key]:!card[key]})});await refresh();notice.value='状态已更新'})}
-async function editMaterial(m,event){const origin=event.currentTarget.getBoundingClientRect();material.value={...m,active:!!m.active};materialFile.value=null;await nextTick();materialDialog.value?.open(origin)}
 function resetContact(){contact.value={id:null,name:'',phone:'',active:true}}
 async function saveContact(){await run(async()=>{const c=contact.value;await api('/maintenance/contacts'+(c.id?'/'+c.id:''),{method:c.id?'PUT':'POST',body:JSON.stringify(c)});resetContact();await refresh();notice.value='联系人已保存'})}
-function resetMaterial(){material.value={id:null,name:'',notes:'',active:true};materialFile.value=null}
-async function saveMaterial(){await run(async()=>{const m=material.value;if(m.id){await api('/maintenance/materials/'+m.id,{method:'PUT',body:JSON.stringify(m)})}else{if(!materialFile.value)throw new Error('请选择 PDF 原件');const fd=new FormData();fd.append('file',materialFile.value);const f=await api('/files',{method:'POST',body:fd});await api('/maintenance/materials',{method:'POST',body:JSON.stringify({name:m.name,notes:m.notes,fileId:f.id})})}resetMaterial();await refresh();notice.value='资料已保存，原始 PDF 未修改'})}
-async function archive(){await run(async()=>{await api(endpoint.value+'/materials',{method:'POST',body:JSON.stringify({materialId:materialId.value})});materialId.value='';await refresh();notice.value='已归档到本项目及合同'})}
+async function archive(targetId=materialId.value){await run(async()=>{await api(endpoint.value+'/materials',{method:'POST',body:JSON.stringify({materialId:Number(targetId)})});materialId.value='';await refresh();notice.value='已归档到本项目及合同'})}
+async function removeArchivedMaterial(m){if(!confirm(`确认移除归档附带资料「${m.title}」？`))return;await run(async()=>{await api(endpoint.value+'/materials/'+m.id,{method:'DELETE'});clearPreview();await refresh();notice.value='已移除附带资料 '+m.title})}
 async function download(id,name){await run(()=>downloadFile(id,name))}
 </script>
 <template>
@@ -70,14 +70,18 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
       <template v-if="can('maintenance:write')"><button class="secondary-button" :disabled="busy" @click="editCard(c,$event)">修改</button><button class="secondary-button" :disabled="busy" @click="setStatus(c,'printed')">{{c.printed?'撤销打印登记':'登记已打印'}}</button><button class="secondary-button" :disabled="busy" @click="setStatus(c,'sent')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button><button class="secondary-button md-danger" :disabled="busy" @click="removeCard(c)">删除</button></template>
     </div></article>
     <h4>本合同及项目附带资料</h4>
+    <div v-if="can('maintenance:write')&&unarchivedRecommended.length" class="md-record">
+     <b>已匹配项目负责人「{{data.leader}}」固定附带资料：{{unarchivedRecommended.map(m=>m.name).join('、')}}</b>
+     <div class="md-actions"><button type="button" class="primary-button" :disabled="busy" @click="archive(unarchivedRecommended[0].id)">一键归档到本项目</button></div>
+    </div>
     <FormDialog v-if="can('maintenance:write')" title="归档附带资料" :steps="['选择资料']" :busy="busy" :error="error" @clear-error="error=''" save-label="归档">
 <template #default="{step,finish}"><form class="md-actions" @submit.prevent="finish(()=>archive())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<select v-model="materialId" required><option value="">选择资料库原件</option><option v-for="m in materials.filter(x=>x.active&&!data.materials.some(a=>a.material_id===x.id))" :key="m.id" :value="m.id">{{m.name}}</option></select>
+<select v-model="materialId" required><option value="">选择资料库原件</option><option v-for="m in materials.filter(x=>x.active&&!archivedMaterialIds.has(x.id))" :key="m.id" :value="m.id">{{m.employee_name?`[${m.employee_name}] `:'[通用] '}}{{m.name}}</option></select>
 <button class="primary-button" :disabled="busy">归档</button>
 </div>
 </form></template></FormDialog>
-    <article v-for="m in data.materials" :key="m.id" class="md-record"><b>{{m.title}}</b><div v-if="can('file:read')" class="md-actions"><button class="secondary-button" :disabled="busy" @click="openPdf(m.file_id)">预览</button><button class="secondary-button" :disabled="busy" @click="download(m.file_id,m.original_name)">下载原件</button></div></article>
+    <article v-for="m in data.materials" :key="m.id" class="md-record"><b>{{m.title}}<template v-if="m.employee_name"> · {{m.employee_name}}（工程师）</template></b><div class="md-actions"><button v-if="can('file:read')" class="secondary-button" :disabled="busy" @click="openPdf(m.file_id)">预览 / 打印</button><button v-if="can('file:read')" class="secondary-button" :disabled="busy" @click="download(m.file_id,m.original_name)">下载原件</button><button v-if="can('maintenance:write')" class="secondary-button md-danger" :disabled="busy" @click="removeArchivedMaterial(m)">移除</button></div></article>
     <details><summary>联系人资源管理</summary><article v-for="c in contacts" :key="c.id" class="md-record"><span>{{c.name}} · {{c.phone}} · {{c.active?'启用':'停用'}}</span><button v-if="can('maintenance:write')" class="secondary-button" @click="contact={...c,active:!!c.active};contactDialog?.open($event)">编辑</button></article>
       <FormDialog v-if="can('maintenance:write')" ref="contactDialog" title="维护联系人资源" :steps="['联系人信息']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="md-form" @submit.prevent="finish(()=>saveContact())">
@@ -89,17 +93,8 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
 </div>
 </form></template></FormDialog>
     </details>
-    <details><summary>附带资料库管理（独立 PDF，不自动加水印）</summary><article v-for="m in materials" :key="m.id" class="md-record"><b>{{m.name}} · {{m.active?'启用':'停用'}}</b><div class="md-actions"><button v-if="can('file:read')" class="secondary-button" :disabled="busy" @click="download(m.file_id,m.original_name)">下载原件</button><button v-if="can('maintenance:write')" class="secondary-button" @click="editMaterial(m,$event)">编辑</button></div></article>
-      <FormDialog v-if="can('maintenance:write')&&(material.id||can('file:upload'))" ref="materialDialog" title="维护附带资料" :steps="['资料与原件']" :busy="busy" :error="error" @clear-error="error=''">
-<template #default="{step,finish}"><form class="md-form" @submit.prevent="finish(()=>saveMaterial())">
-<div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>资料名称<input v-model="material.name" maxlength="200" required></label>
-<label>备注<input v-model="material.notes" maxlength="2000"></label>
-<FileDropzone v-if="!material.id" class="wide" label="PDF 原件" :model-value="materialFile?[materialFile]:[]" accept="application/pdf,.pdf" hint="PDF · 单文件最大 25 MB" :disabled="busy" @update:model-value="files=>materialFile=files[0]||null"/>
-<label v-else><input v-model="material.active" type="checkbox">启用</label>
-<div class="md-actions"><button class="primary-button" :disabled="busy">{{material.id?'保存资料信息':'上传并登记资料'}}</button><button type="button" class="secondary-button" @click="resetMaterial">清空</button></div>
-</div>
-</form></template></FormDialog>
+    <details><summary>附带资料库管理（按工程师维护固定 PDF，不自动加水印）</summary>
+     <MaintenanceMaterialLibrary :materials="materials" :engineers="engineers" :can-write="can('maintenance:write')" :can-read-file="can('file:read')" :can-upload="can('file:upload')" @changed="refresh"/>
     </details>
   </template>
 </section>

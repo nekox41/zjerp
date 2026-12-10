@@ -55,7 +55,7 @@ public class MaintenanceDocumentController {
     private Map<String,Object> projectScope(long project,boolean lock){
         return one("""
             SELECT p.id project_id,p.name project_name,p.planned_start starts_on,p.planned_end ends_on,
-                   e.full_name leader,e.phone,t.full_name technical_lead_name
+                   p.manager_employee_id,e.full_name leader,e.phone,t.full_name technical_lead_name
             FROM erp_project p LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
             LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
             WHERE p.id=? AND p.service_type='maintenance'
@@ -97,12 +97,34 @@ public class MaintenanceDocumentController {
             Objects.toString(scope.get("project_name"),""),company,
             field(b,"leader",100,false),field(b,"phone",255,true),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
     }
+    private List<Map<String,Object>> recommendedMaterialsForManager(Object managerIdObj){
+        if(!(managerIdObj instanceof Number n))return List.of();
+        return jdbc.queryForList("""
+            SELECT m.*,f.original_name,f.sha256,f.byte_size,e.full_name employee_name,e.certificate_no employee_certificate_no
+            FROM erp_maintenance_material m
+            JOIN erp_file_object f ON f.id=m.file_id
+            LEFT JOIN erp_employee e ON e.id=m.employee_id
+            WHERE m.active=TRUE AND m.employee_id=?
+            ORDER BY m.id DESC
+            """,n.longValue());
+    }
     @GetMapping("/projects/{project}/cards")
     @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public Map<String,Object> projectDocuments(@PathVariable long project){
         Map<String,Object> result=new LinkedHashMap<>(projectScope(project,false));
         result.put("contractId",linkedContract(project));result.put("nextCode",nextCode(lastNumber(false)));
         result.put("cards",jdbc.queryForList("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.project_id=? ORDER BY c.id DESC",project));
+        result.put("materials",jdbc.queryForList("""
+            SELECT a.*,f.original_name,f.sha256,f.byte_size,m.employee_id,e.full_name employee_name,c.contract_no
+            FROM erp_maintenance_material_archive a
+            JOIN erp_file_object f ON f.id=a.file_id
+            JOIN erp_maintenance_material m ON m.id=a.material_id
+            LEFT JOIN erp_employee e ON e.id=m.employee_id
+            LEFT JOIN erp_contract c ON c.id=a.contract_id
+            WHERE a.project_id=?
+            ORDER BY a.id DESC
+            """,project));
+        result.put("recommendedMaterials",recommendedMaterialsForManager(result.get("manager_employee_id")));
         return result;
     }
     @PostMapping("/projects/{project}/preview")
@@ -228,7 +250,16 @@ public class MaintenanceDocumentController {
         Map<String,Object> result=new LinkedHashMap<>(scope(project,contract,false));
         result.put("nextCode",nextCode(lastNumber(false)));
         result.put("cards",jdbc.queryForList("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.project_id=? AND c.contract_id=? ORDER BY c.id DESC",project,contract));
-        result.put("materials",jdbc.queryForList("SELECT a.*,f.original_name,f.sha256 FROM erp_maintenance_material_archive a JOIN erp_file_object f ON f.id=a.file_id WHERE a.project_id=? AND a.contract_id=? ORDER BY a.id DESC",project,contract));
+        result.put("materials",jdbc.queryForList("""
+            SELECT a.*,f.original_name,f.sha256,f.byte_size,m.employee_id,e.full_name employee_name
+            FROM erp_maintenance_material_archive a
+            JOIN erp_file_object f ON f.id=a.file_id
+            JOIN erp_maintenance_material m ON m.id=a.material_id
+            LEFT JOIN erp_employee e ON e.id=m.employee_id
+            WHERE a.project_id=? AND a.contract_id=?
+            ORDER BY a.id DESC
+            """,project,contract));
+        result.put("recommendedMaterials",recommendedMaterialsForManager(result.get("manager_employee_id")));
         return result;
     }
     @PostMapping("/projects/{project}/contracts/{contract}/preview")
@@ -349,39 +380,149 @@ public class MaintenanceDocumentController {
         jdbc.update("UPDATE erp_maintenance_contact SET name=?,phone=?,active=COALESCE(?,active) WHERE id=?",field(b,"name",100,true),field(b,"phone",50,true),b.get("active"),id);
         return one("SELECT * FROM erp_maintenance_contact WHERE id=?",id);
     }
-    @GetMapping("/materials") @PreAuthorize("hasAuthority('maintenance:read')")
-    public List<Map<String,Object>> materials(){return jdbc.queryForList("SELECT m.*,f.original_name,f.sha256 FROM erp_maintenance_material m JOIN erp_file_object f ON f.id=m.file_id ORDER BY m.active DESC,m.id DESC");}
-    @PostMapping("/materials") @PreAuthorize("hasAuthority('maintenance:write') and hasAuthority('file:upload')") @Transactional
-    public Map<String,Object> addMaterial(@RequestBody Map<String,Object>b,Authentication a){
-        long file=number(b,"fileId");String name=field(b,"name",200,true);
+    private static final String MATERIAL_SELECT="""
+        SELECT m.*,f.original_name,f.sha256,f.byte_size,
+               e.full_name employee_name,e.employee_type,e.certificate_no employee_certificate_no
+        FROM erp_maintenance_material m
+        JOIN erp_file_object f ON f.id=m.file_id
+        LEFT JOIN erp_employee e ON e.id=m.employee_id
+        """;
+    private Long optionalEngineerId(Map<String,Object>b){
+        Object raw=b.get("employeeId");
+        if(raw==null||raw.toString().isBlank())return null;
+        long id;
+        try{id=Long.parseLong(raw.toString());if(id<=0)throw new IllegalArgumentException();}
+        catch(IllegalArgumentException ex){throw bad("employeeId 无效");}
+        Map<String,Object> emp=one("SELECT id,employee_type FROM erp_employee WHERE id=?",id);
+        if(!"engineer".equals(emp.get("employee_type")))throw bad("附带资料只能绑定工程师员工");
+        return id;
+    }
+    private long validateMaterialPdf(long file,Authentication a){
         Map<String,Object> f=one("SELECT * FROM erp_file_object WHERE id=?",file);
         if(!(f.get("uploaded_by") instanceof Number owner)||owner.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能登记自己上传的文件");
         if(!"application/pdf".equals(f.get("media_type")))throw bad("附带资料必须为 PDF");
         try(var pdf=Loader.loadPDF(storage.resolve(f.get("storage_key").toString()).toFile())){
             if(pdf.isEncrypted()||pdf.getNumberOfPages()<1||pdf.getNumberOfPages()>300)throw bad("仅支持未加密的 1 至 300 页 PDF");
         }catch(IOException e){throw bad("无效或加密的 PDF 文件");}
-        jdbc.update("INSERT INTO erp_maintenance_material(name,file_id,notes,created_by) VALUES(?,?,?,?)",name,file,field(b,"notes",2000,false),actor(a));
-        long id=jdbc.queryForObject("SELECT lastval()",Long.class);
-        return one("SELECT * FROM erp_maintenance_material WHERE id=?",id);
+        return file;
     }
-    @PutMapping("/materials/{id}") @PreAuthorize("hasAuthority('maintenance:write')") @Transactional
+    @GetMapping("/materials")
+    @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
+    public List<Map<String,Object>> materials(@RequestParam(required=false) Long employeeId){
+        if(employeeId!=null){
+            return jdbc.queryForList(MATERIAL_SELECT+" WHERE m.employee_id=? ORDER BY m.active DESC,m.id DESC",employeeId);
+        }
+        return jdbc.queryForList(MATERIAL_SELECT+" ORDER BY m.active DESC,(m.employee_id IS NULL) ASC,e.full_name ASC,m.id DESC");
+    }
+    @PostMapping("/materials")
+    @PreAuthorize("(hasAuthority('maintenance:write') or hasAuthority('project:write')) and hasAuthority('file:upload')")
+    @Transactional
+    public Map<String,Object> addMaterial(@RequestBody Map<String,Object>b,Authentication a){
+        long file=validateMaterialPdf(number(b,"fileId"),a);
+        String name=field(b,"name",200,true);
+        Long employeeId=optionalEngineerId(b);
+        jdbc.update("INSERT INTO erp_maintenance_material(employee_id,name,file_id,notes,created_by) VALUES(?,?,?,?,?)",employeeId,name,file,field(b,"notes",2000,false),actor(a));
+        long id=jdbc.queryForObject("SELECT lastval()",Long.class);
+        return one(MATERIAL_SELECT+" WHERE m.id=?",id);
+    }
+    @PutMapping("/materials/{id}")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional
     public Map<String,Object> editMaterial(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        one("SELECT id FROM erp_maintenance_material WHERE id=? FOR UPDATE",id);
+        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_material WHERE id=? FOR UPDATE",id);
         if(b.containsKey("active")&&!(b.get("active") instanceof Boolean))throw bad("状态无效");
-        jdbc.update("UPDATE erp_maintenance_material SET name=?,notes=?,active=COALESCE(?,active) WHERE id=?",field(b,"name",200,true),field(b,"notes",2000,false),b.get("active"),id);
-        return one("SELECT * FROM erp_maintenance_material WHERE id=?",id);
+        long oldFileId=((Number)existing.get("file_id")).longValue();
+        long nextFileId=oldFileId;
+        if(b.get("fileId")!=null&&!b.get("fileId").toString().isBlank()){
+            long requestedFileId=number(b,"fileId");
+            if(requestedFileId!=oldFileId){
+                if(a.getAuthorities().stream().noneMatch(x->x.getAuthority().equals("file:upload")))
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,"缺少上传文件权限");
+                nextFileId=validateMaterialPdf(requestedFileId,a);
+            }
+        }
+        Object rawEmp=b.containsKey("employeeId")?optionalEngineerId(b):existing.get("employee_id");
+        Long employeeId=rawEmp instanceof Number n?n.longValue():null;
+        jdbc.update("UPDATE erp_maintenance_material SET employee_id=?,name=?,file_id=?,notes=?,active=COALESCE(?,active) WHERE id=?",
+            employeeId,field(b,"name",200,true),nextFileId,field(b,"notes",2000,false),b.get("active"),id);
+        if(nextFileId!=oldFileId)deleteFileIfUnused(oldFileId);
+        return one(MATERIAL_SELECT+" WHERE m.id=?",id);
+    }
+    @DeleteMapping("/materials/{id}")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional
+    public Map<String,Object> deleteMaterial(@PathVariable long id){
+        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_material WHERE id=? FOR UPDATE",id);
+        Integer refs=jdbc.queryForObject("SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE material_id=?",Integer.class,id);
+        if(refs!=null&&refs>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"该附带资料已被项目归档引用，请编辑并取消「启用」状态代替删除");
+        long fileId=((Number)existing.get("file_id")).longValue();
+        jdbc.update("DELETE FROM erp_maintenance_material WHERE id=?",id);
+        deleteFileIfUnused(fileId);
+        return Map.of("deleted",true,"id",id);
+    }
+    private Map<String,Object> archiveMaterialRecord(long project,Long contract,long material,Authentication a,boolean checkNullContractToo){
+        Map<String,Object> m=one("SELECT * FROM erp_maintenance_material WHERE id=? AND active=TRUE FOR UPDATE",material);
+        String dupSql=checkNullContractToo
+            ?"SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE project_id=? AND material_id=? AND (contract_id IS NOT DISTINCT FROM ? OR contract_id IS NULL)"
+            :"SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE project_id=? AND material_id=? AND contract_id IS NOT DISTINCT FROM ?";
+        Integer dup=jdbc.queryForObject(dupSql,Integer.class,project,material,contract);
+        if(dup!=null&&dup>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"该资料已归档");
+        jdbc.update("INSERT INTO erp_maintenance_material_archive(contract_id,project_id,material_id,file_id,title,created_by) VALUES(?,?,?,?,?,?)",
+            contract,project,material,m.get("file_id"),m.get("name"),actor(a));
+        long id=jdbc.queryForObject("SELECT lastval()",Long.class);
+        if(contract!=null){
+            jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?) ON CONFLICT (contract_id,file_id) DO NOTHING",
+                contract,m.get("file_id"),"project_material",m.get("name"),actor(a));
+        }
+        return one("""
+            SELECT a.*,f.original_name,f.sha256,f.byte_size,m.employee_id,e.full_name employee_name,c.contract_no
+            FROM erp_maintenance_material_archive a
+            JOIN erp_file_object f ON f.id=a.file_id
+            JOIN erp_maintenance_material m ON m.id=a.material_id
+            LEFT JOIN erp_employee e ON e.id=m.employee_id
+            LEFT JOIN erp_contract c ON c.id=a.contract_id
+            WHERE a.id=?
+            """,id);
+    }
+    private Map<String,Object> unarchiveMaterialRecord(long project,Long contract,long archiveId){
+        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_material_archive WHERE id=? AND project_id=? FOR UPDATE",archiveId,project);
+        Long existingContract=existing.get("contract_id") instanceof Number n?n.longValue():null;
+        if(contract!=null&&!Objects.equals(contract,existingContract))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"归档记录不存在");
+        long fileId=((Number)existing.get("file_id")).longValue();
+        jdbc.update("DELETE FROM erp_maintenance_material_archive WHERE id=?",archiveId);
+        if(existingContract!=null){
+            Integer remaining=jdbc.queryForObject("SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE contract_id=? AND file_id=?",Integer.class,existingContract,fileId);
+            if(remaining!=null&&remaining==0){
+                jdbc.update("DELETE FROM erp_contract_file WHERE contract_id=? AND file_id=? AND file_type='project_material'",existingContract,fileId);
+            }
+        }
+        deleteFileIfUnused(fileId);
+        return Map.of("deleted",true,"id",archiveId);
+    }
+    @PostMapping("/projects/{project}/materials")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional
+    public Map<String,Object> archiveForProject(@PathVariable long project,@RequestBody Map<String,Object>b,Authentication a){
+        projectScope(project,true);
+        return archiveMaterialRecord(project,linkedContract(project),number(b,"materialId"),a,true);
+    }
+    @DeleteMapping("/projects/{project}/materials/{archiveId}")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
+    @Transactional
+    public Map<String,Object> removeProjectMaterial(@PathVariable long project,@PathVariable long archiveId){
+        projectScope(project,true);
+        return unarchiveMaterialRecord(project,null,archiveId);
     }
     @PostMapping("/projects/{project}/contracts/{contract}/materials")
-    @PreAuthorize("hasAuthority('maintenance:write')") @Transactional
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')") @Transactional
     public Map<String,Object> archive(@PathVariable long project,@PathVariable long contract,@RequestBody Map<String,Object>b,Authentication a){
-        scope(project,contract,true);long material=number(b,"materialId");
-        Map<String,Object> m=one("SELECT * FROM erp_maintenance_material WHERE id=? AND active=TRUE FOR UPDATE",material);
-        if(jdbc.queryForObject("SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE contract_id=? AND project_id=? AND material_id=?",Integer.class,contract,project,material)>0)
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"该资料已归档");
-        jdbc.update("INSERT INTO erp_maintenance_material_archive(contract_id,project_id,material_id,file_id,title,created_by) VALUES(?,?,?,?,?,?)",contract,project,material,m.get("file_id"),m.get("name"),actor(a));
-        long id=jdbc.queryForObject("SELECT lastval()",Long.class);
-        jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?) ON CONFLICT (contract_id,file_id) DO NOTHING",contract,m.get("file_id"),"project_material",m.get("name"),actor(a));
-        
-        return one("SELECT * FROM erp_maintenance_material_archive WHERE id=?",id);
+        scope(project,contract,true);
+        return archiveMaterialRecord(project,contract,number(b,"materialId"),a,false);
+    }
+    @DeleteMapping("/projects/{project}/contracts/{contract}/materials/{archiveId}")
+    @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')") @Transactional
+    public Map<String,Object> removeContractMaterial(@PathVariable long project,@PathVariable long contract,@PathVariable long archiveId){
+        scope(project,contract,true);
+        return unarchiveMaterialRecord(project,contract,archiveId);
     }
 }
