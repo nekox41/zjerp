@@ -1,5 +1,5 @@
 <script setup>
-import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -8,6 +8,7 @@ import {api,downloadFile} from './api'
 
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const emit=defineEmits(['navigate'])
+const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const serviceCategories=[{id:'maintenance',name:'维护保养',prefix:'ZJWB'},{id:'fire_inspection',name:'消防检测',prefix:'ZJJC'},{id:'fire_assessment',name:'消防评定',prefix:'ZJPD'},{id:'fire_evaluation',name:'消防评估',prefix:'ZJPG'},{id:'other',name:'其他服务',prefix:'ZJFW'}]
 const categories=[{id:'all',name:'全部合同'},...serviceCategories]
@@ -23,6 +24,25 @@ const relatedError=ref('')
 const newCustomer=ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:''})
 const newPartner=ref({name:'',contact:'',region:''})
 let disposed=false
+const copiedNo=ref('')
+let copiedTimer=null
+async function copyContractNo(no){
+ if(!no)return
+ try{
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(no)
+  else{
+   const ta=document.createElement('textarea');ta.value=no;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0'
+   document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta)
+  }
+  copiedNo.value=no;notice.value='已复制合同编号：'+no
+  if(copiedTimer)clearTimeout(copiedTimer)
+  copiedTimer=setTimeout(()=>{if(copiedNo.value===no)copiedNo.value=''},2000)
+ }catch{error.value='复制失败，请手动复制合同编号：'+no}
+}
+async function editFromRow(row,event){
+ await show(row.id,event)
+ if(selected.value&&can('contract:write'))beginEdit()
+}
 const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',existingProjectId:''})
 const form=ref(blank())
 const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0'})
@@ -175,7 +195,15 @@ async function download(file){
 function openProject(project){emit('navigate','business','projects',project.id,project.service_type)}
 watch(activeType,()=>{q.value='';if(selected.value&&activeType.value!=='all'&&!selected.value.serviceTypes?.includes(activeType.value))selected.value=null;load()})
 watch(()=>form.value.customerId,()=>{if(form.value.existingProjectId&&!availableProjects.value.some(p=>String(p.id)===String(form.value.existingProjectId)))form.value.existingProjectId=''})
-onBeforeUnmount(()=>{disposed=true;if(numberReservation.value?.id)void releaseNumberReservation(numberReservation.value)})
+watch([reservingNumber,()=>props.permissions],()=>{
+ if(!setMobileTopbarAction)return
+ if(can('contract:write')){
+  setMobileTopbarAction({label:reservingNumber.value?'预留中…':'＋ 新建',disabled:reservingNumber.value,onClick:beginCreate})
+ }else{
+  setMobileTopbarAction(null)
+ }
+},{immediate:true})
+onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);if(numberReservation.value?.id)void releaseNumberReservation(numberReservation.value)})
 onMounted(async()=>{await load();if(props.destination?.id)await show(props.destination.id)})
 </script>
 <template>
@@ -194,7 +222,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  <p v-if="notice" class="message success" role="status">{{notice}}</p>
  <section class="panel contract-table-panel">
   <div class="contract-table-heading"><h3>{{category.name}}合同</h3><button type="button" class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
-  <div class="table-wrap"><table class="contract-table">
+  <div class="table-wrap m-desktop-only"><table class="contract-table">
    <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
    <tbody><tr v-for="r in rows" :key="r.id">
     <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}}</td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
@@ -203,6 +231,35 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    </tr></tbody>
   </table>
   <div v-if="!rows.length" class="contract-empty"><b>{{loading?'正在加载…':'暂无'+category.name+'合同'}}</b><p v-if="!loading&&can('contract:write')">点击右上角「新建合同」添加第一份合同。</p></div>
+  </div>
+  <div class="m-only">
+   <div v-if="rows.length" class="m-card-list">
+    <article v-for="r in rows" :key="'m-'+r.id" class="m-card">
+     <div class="m-card-head">
+      <h4 class="m-card-title">{{r.title}}</h4>
+      <span v-if="r.customer_name" class="contract-service-tag">{{serviceLabels(r)[0]||'合同'}}</span>
+      <span v-else class="contract-pending-tag">甲方待确认</span>
+     </div>
+     <div class="m-card-subrow">
+      <button type="button" class="m-card-code" :class="{copied:copiedNo===r.contract_no}" @click="copyContractNo(r.contract_no)">
+       <span>{{r.contract_no}}</span>
+       <small>{{copiedNo===r.contract_no?'已复制':'复制'}}</small>
+      </button>
+      <span v-if="r.external_contract_no" class="muted">原号：{{r.external_contract_no}}</span>
+     </div>
+     <div class="m-card-grid">
+      <div class="m-card-kv"><span>甲方</span><b>{{r.customer_name||'待确认'}}</b></div>
+      <div class="m-card-kv"><span>合同金额</span><b>{{money(r.amount)}}</b></div>
+      <div class="m-card-kv"><span>服务类型</span><b>{{serviceLabels(r).join('、')||'—'}}</b></div>
+      <div class="m-card-kv"><span>中间人 / 附件</span><b>{{r.intermediary_names||'自主签订'}} · {{r.file_count||0}} 份</b></div>
+     </div>
+     <div class="m-card-actions">
+      <button v-if="can('contract:write')" type="button" class="secondary-button" @click="editFromRow(r,$event)">编辑</button>
+      <button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button>
+     </div>
+    </article>
+   </div>
+   <div v-else class="contract-empty"><b>{{loading?'正在加载…':'暂无'+category.name+'合同'}}</b><p v-if="!loading&&can('contract:write')">点击上方「＋ 新建」添加第一份合同。</p></div>
   </div>
  </section>
 </section>
@@ -322,4 +379,21 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .contract-project-row b{font-size:12px;color:var(--erp-accent);white-space:nowrap}.contract-project-row span{flex:1;font-size:12px}.contract-project-row small{font-size:10px;color:var(--erp-muted)}
 .contract-detail-actions{display:flex;justify-content:flex-end;margin-top:20px}
 @media(max-width:900px){.contract-top{align-items:stretch}.contract-tools{width:100%;margin-left:0}.contract-tools input{flex:1;min-width:150px}.contract-table-panel{padding:14px}.contract-fields{grid-template-columns:1fr}}
+@media(max-width:767.98px){
+ .contract-directory{gap:12px}
+ .contract-category-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0;max-width:100%}
+ .contract-category-tabs::-webkit-scrollbar{display:none}
+ .contract-category-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px;padding:8px 14px;border:1px solid var(--erp-border);background:var(--erp-surface);border-radius:999px}
+ .contract-category-tabs button.active{border-color:var(--erp-accent)}
+ .contract-tools{display:grid;grid-template-columns:1fr auto;gap:8px}
+ .contract-tools input{min-width:0;width:100%}
+ .contract-tools .primary-button{grid-column:1/-1;width:100%;justify-content:center}
+ .contract-table-panel{min-height:auto;padding:12px}
+ .contract-select-with-action{flex-direction:column;align-items:stretch}
+ .contract-select-with-action .secondary-button{width:100%;justify-content:center}
+ .contract-detail{padding:16px}
+ .contract-detail-head{flex-direction:column;align-items:stretch}
+ .contract-detail-actions{flex-direction:column;gap:8px}
+ .contract-detail-actions button{width:100%;justify-content:center}
+}
 </style>

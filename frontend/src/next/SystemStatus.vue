@@ -503,4 +503,17 @@ onBeforeUnmount(() => {
 
 .net-section { display: grid; gap: 10px; }
 .net-section h4 { font-size: 13px; color: var(--erp-text); }
+
+@media (max-width: 767.98px) {
+  .system-status-page { gap: 14px; }
+  .head-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .head-actions button { width: 100%; justify-content: center; }
+  .kv-grid, .bars-grid, .upnp-form { grid-template-columns: 1fr; }
+  .counts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .public-url-bar { flex-direction: column; align-items: stretch; }
+  .public-url-bar b { overflow-wrap: anywhere; }
+  .public-url-bar button { width: 100%; justify-content: center; }
+  .upnp-actions { flex-direction: column; }
+  .upnp-actions button { width: 100%; justify-content: center; }
+}
 </style>

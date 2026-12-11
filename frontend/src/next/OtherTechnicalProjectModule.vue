@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
@@ -11,6 +11,7 @@ const props = defineProps({
   destination: { type: Object, default: null }
 })
 const emit = defineEmits(['navigate'])
+const setMobileTopbarAction = inject('setMobileTopbarAction', null)
 
 const can = p => props.permissions.includes(p)
 const canRead = computed(() => can('project:read'))
@@ -154,6 +155,7 @@ async function releaseReservation(r = reservation.value) {
 onBeforeUnmount(() => {
   disposed = true
   if (copiedTimer) clearTimeout(copiedTimer)
+  setMobileTopbarAction?.(null)
   void releaseReservation()
 })
 
@@ -393,6 +395,19 @@ function backToList() {
   issues.value = []
 }
 
+watch([canWrite, tab, reserving, busy], () => {
+  if (!setMobileTopbarAction) return
+  if (canWrite.value && tab.value === 'projects') {
+    setMobileTopbarAction({
+      label: reserving.value ? '预留中…' : '＋ 新建',
+      disabled: reserving.value || busy.value,
+      onClick: beginCreate
+    })
+  } else {
+    setMobileTopbarAction(null)
+  }
+}, { immediate: true })
+
 watch([serviceTypeFilter, statusFilter], () => {
   void loadList()
 })
@@ -434,20 +449,30 @@ onMounted(async () => {
         </div>
         <div class="mp-tools">
           <input v-model="q" aria-label="搜索项目" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
-          <select v-model="serviceTypeFilter" aria-label="服务类型筛选">
+          <select v-model="serviceTypeFilter" class="m-desktop-only" aria-label="服务类型筛选">
             <option value="all">全部服务类型</option>
             <option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</option>
           </select>
-          <select v-model="statusFilter" aria-label="项目状态筛选">
+          <select v-model="statusFilter" class="m-desktop-only" aria-label="项目状态筛选">
             <option value="all">全部状态</option>
             <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
           </select>
           <button class="secondary-button" type="button" :disabled="loading" @click="loadList">搜索 / 刷新</button>
           <button v-if="canWrite" class="primary-button" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
         </div>
+        <div class="m-only mp-mobile-filter-stack">
+          <div class="m-filter-pills" role="tablist" aria-label="项目状态筛选">
+            <button type="button" class="m-filter-pill" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">全部状态</button>
+            <button v-for="s in statusOptions" :key="'ms-'+s.value" type="button" class="m-filter-pill" :class="{ active: statusFilter === s.value }" @click="statusFilter = s.value">{{ s.label }}</button>
+          </div>
+          <div class="m-filter-pills" role="tablist" aria-label="服务类型筛选">
+            <button type="button" class="m-filter-pill" :class="{ active: serviceTypeFilter === 'all' }" @click="serviceTypeFilter = 'all'">全部类型</button>
+            <button v-for="t in serviceTypes" :key="'mt-'+t.value" type="button" class="m-filter-pill" :class="{ active: serviceTypeFilter === t.value }" @click="serviceTypeFilter = t.value">{{ t.label }}</button>
+          </div>
+        </div>
       </div>
 
-      <div class="mp-table-wrap">
+      <div class="mp-table-wrap m-desktop-only">
         <table class="mp-table">
           <thead>
             <tr>
@@ -491,6 +516,42 @@ onMounted(async () => {
           </tbody>
         </table>
         <div v-if="!rows.length" class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
+      <div class="m-only">
+        <div v-if="rows.length" class="m-card-list">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+            <div class="m-card-head">
+              <h4 class="m-card-title">{{ p.name }}</h4>
+              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
+            </div>
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedNo === p.project_no }"
+                @click="copyProjectNo(p.project_no)"
+              >
+                <span>{{ p.project_no }}</span>
+                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+              </button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+            </div>
+            <div class="m-card-grid">
+              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
+              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
+              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
+            </div>
+            <div class="m-card-actions">
+              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="mp-empty">
           <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
@@ -575,7 +636,43 @@ onMounted(async () => {
             </template>
             <span v-else class="muted">当前尚未关联合同，可在合同管理中建立合同关系。</span>
           </div>
-        </section>
+          <div class="m-only">
+        <div v-if="rows.length" class="m-card-list">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+            <div class="m-card-head">
+              <h4 class="m-card-title">{{ p.name }}</h4>
+              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
+            </div>
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedNo === p.project_no }"
+                @click="copyProjectNo(p.project_no)"
+              >
+                <span>{{ p.project_no }}</span>
+                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+              </button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+            </div>
+            <div class="m-card-grid">
+              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
+              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
+              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
+            </div>
+            <div class="m-card-actions">
+              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
+    </section>
 
         <section v-if="can('service:read')" class="panel mp-panel">
           <div class="mp-workspace-head">
@@ -597,7 +694,43 @@ onMounted(async () => {
             </article>
           </div>
           <p v-else class="mp-hint">尚未建立服务工作包，可前往「技术服务交付」创建并推进现场服务、照片与报告。</p>
-        </section>
+          <div class="m-only">
+        <div v-if="rows.length" class="m-card-list">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+            <div class="m-card-head">
+              <h4 class="m-card-title">{{ p.name }}</h4>
+              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
+            </div>
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedNo === p.project_no }"
+                @click="copyProjectNo(p.project_no)"
+              >
+                <span>{{ p.project_no }}</span>
+                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+              </button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+            </div>
+            <div class="m-card-grid">
+              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
+              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
+              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
+            </div>
+            <div class="m-card-actions">
+              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
+    </section>
 
         <section class="panel mp-panel">
           <div class="mp-workspace-head">
@@ -617,7 +750,43 @@ onMounted(async () => {
             </article>
           </div>
           <p v-else class="mp-hint">当前项目暂无问题清单记录。</p>
-        </section>
+          <div class="m-only">
+        <div v-if="rows.length" class="m-card-list">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+            <div class="m-card-head">
+              <h4 class="m-card-title">{{ p.name }}</h4>
+              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
+            </div>
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedNo === p.project_no }"
+                @click="copyProjectNo(p.project_no)"
+              >
+                <span>{{ p.project_no }}</span>
+                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+              </button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+            </div>
+            <div class="m-card-grid">
+              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
+              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
+              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
+            </div>
+            <div class="m-card-actions">
+              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
+    </section>
 
         <section class="panel mp-panel">
           <LegacyProjectDocuments v-if="can('project:read')&&can('report:read')" :key="selectedProject.id" :project-id="Number(selectedProject.id)" :permissions="props.permissions" />
@@ -626,9 +795,81 @@ onMounted(async () => {
             <p v-for="x in selectedProject.logs||[]" :key="x.id" class="mp-log-line">{{ x.created_at }} · {{ x.actor_name || '系统' }} · {{ x.content }}</p>
             <p v-if="!(selectedProject.logs||[]).length" class="mp-hint">暂无项目动态。</p>
           </div>
-        </section>
+          <div class="m-only">
+        <div v-if="rows.length" class="m-card-list">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+            <div class="m-card-head">
+              <h4 class="m-card-title">{{ p.name }}</h4>
+              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
+            </div>
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedNo === p.project_no }"
+                @click="copyProjectNo(p.project_no)"
+              >
+                <span>{{ p.project_no }}</span>
+                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+              </button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+            </div>
+            <div class="m-card-grid">
+              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
+              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
+              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
+            </div>
+            <div class="m-card-actions">
+              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
+    </section>
       </template>
       <div v-else class="panel mp-empty-workspace">请先在「其他技术服务」标签页选择一个项目，打开项目工作台。</div>
+      <div class="m-only">
+        <div v-if="rows.length" class="m-card-list">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+            <div class="m-card-head">
+              <h4 class="m-card-title">{{ p.name }}</h4>
+              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
+            </div>
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedNo === p.project_no }"
+                @click="copyProjectNo(p.project_no)"
+              >
+                <span>{{ p.project_no }}</span>
+                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+              </button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+            </div>
+            <div class="m-card-grid">
+              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
+              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
+              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
+            </div>
+            <div class="m-card-actions">
+              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
     </section>
   </section>
 
@@ -766,10 +1007,23 @@ onMounted(async () => {
 .mp-logs{display:grid;gap:6px}
 .mp-logs h4{margin:4px 0 6px;font-size:14px}
 .mp-log-line{font-size:12px;color:var(--erp-muted);padding:6px 0;border-bottom:1px solid var(--erp-border);margin:0}
-@media(max-width:800px){
+@media(max-width:767.98px){
   .mp-form{grid-template-columns:1fr}
-  .mp-tools{width:100%}
-  .mp-tools input{flex:1;min-width:140px}
+  .mp-tools{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
+  .mp-tools input{min-width:0;width:100%}
+  .mp-tools .primary-button{grid-column:1/-1;width:100%;justify-content:center}
+  .mp-mobile-filter-stack{width:100%;min-width:0;display:grid;gap:8px}
   .mp-panel{padding:14px}
+  .mp-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .mp-tabs::-webkit-scrollbar{display:none}
+  .mp-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}
+  .mp-head-actions{width:100%}
+  .mp-head-actions button{flex:1 1 auto;justify-content:center}
+  .mp-actions{flex-wrap:wrap;width:100%}
+  .mp-actions button{flex:1 1 auto;justify-content:center}
+  .mp-format-row{flex-direction:column;align-items:stretch}
+  .mp-format-switch{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mp-format-switch button{min-height:40px}
+  .mp-back{min-height:36px;display:inline-flex;align-items:center}
 }
 </style>

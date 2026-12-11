@@ -526,8 +526,17 @@ const otherProjectBars = computed(() => {
 @media(max-width:900px){
   .square-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@media(max-width:520px){
-  .square-stat-grid{grid-template-columns:1fr}
-  .square-card{aspect-ratio:auto;min-height:200px}
+@media(max-width:767.98px){
+  .square-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .square-card{aspect-ratio:auto;min-height:178px;padding:13px 12px;gap:6px}
+  .sq-head{font-size:12px}
+  .sq-head i{opacity:.55}
+  .sq-kpi b{font-size:22px}
+  .sq-chart{width:100%;min-height:74px}
+  .sq-donut{width:100%;max-width:74px;height:auto;aspect-ratio:1/1}
+  .sq-bars{padding:4px 0 0;gap:6px}
+  .sq-bar-track{width:14px;height:46px}
+  .sq-legend{font-size:10px;gap:4px 6px;justify-content:flex-start}
+  .sq-legend span{white-space:normal}
 }
 </style>

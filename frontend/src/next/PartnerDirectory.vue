@@ -1,10 +1,11 @@
 <script setup>
-import {computed,onMounted,ref} from 'vue'
+import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {api} from './api'
 import ModalDialog from './ModalDialog.vue'
 import FormDialog from './FormDialog.vue'
 const props=defineProps({permissions:{type:Array,default:()=>[]}})
 const emit=defineEmits(['navigate'])
+const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const canEdit=computed(()=>can('partner:write'))
 const rows=ref([]),q=ref(''),loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
@@ -37,6 +38,11 @@ async function save(){
   notice.value=id?'中间人资料已更新':'中间人已创建'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
+watch([canEdit,busy],()=>{
+ if(!setMobileTopbarAction)return
+ setMobileTopbarAction(canEdit.value?{label:'＋ 新建',disabled:busy.value,onClick:()=>edit()}:null)
+},{immediate:true})
+onBeforeUnmount(()=>setMobileTopbarAction?.(null))
 onMounted(load)
 </script>
 <template>
@@ -49,13 +55,29 @@ onMounted(load)
   </div>
  </div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
- <div class="table-wrap"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th>操作</th></tr></thead>
+ <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th>操作</th></tr></thead>
   <tbody><tr v-for="r in rows" :key="r.id">
    <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><b>{{r.name}}</b></div></td>
    <td>{{r.contact||'—'}}</td><td>{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
    <td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
  <div v-if="!rows.length" class="partner-empty"><b>{{loading?'正在加载…':'暂无中间人记录'}}</b><p v-if="!loading&&canEdit">点击右上角「新建中间人」添加资料。</p></div></div>
+ <div class="m-only">
+  <div v-if="rows.length" class="m-card-list">
+   <article v-for="r in rows" :key="'mp-'+r.id" class="m-card">
+    <div class="m-card-head">
+     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><h4 class="m-card-title">{{r.name}}</h4></div>
+     <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
+    </div>
+    <div class="m-card-grid">
+     <div class="m-card-kv"><span>联系方式</span><b>{{r.contact||'—'}}</b></div>
+     <div class="m-card-kv"><span>地区</span><b>{{r.region||'—'}}</b></div>
+    </div>
+    <div class="m-card-actions"><button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button></div>
+   </article>
+  </div>
+  <div v-else class="partner-empty"><b>{{loading?'正在加载…':'暂无中间人记录'}}</b><p v-if="!loading&&canEdit">点击上方「＋ 新建」添加资料。</p></div>
+ </div>
 </section>
 <ModalDialog v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" wide :busy="busy" @close="detail=null">
  <div class="partner-detail">
@@ -94,5 +116,5 @@ onMounted(load)
 .partner-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:0 0 24px}.partner-fields dt{color:var(--erp-muted);font-size:12px;margin-bottom:5px}.partner-fields dd{margin:0;overflow-wrap:anywhere;font-size:14px;white-space:pre-wrap}
 .partner-contracts{display:grid;gap:10px}.partner-contract{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:center;border:1px solid var(--erp-border);border-radius:12px;padding:13px}.partner-contract-main{display:grid;gap:5px;min-width:0}.partner-contract-main b{font-size:13px;overflow-wrap:anywhere}.partner-contract-main small{font-size:11px;color:var(--erp-muted)}.partner-contract button{grid-column:2;grid-row:1 / span 2}
 .partner-empty-inline{font-size:13px;color:var(--erp-muted);padding:18px;border:1px dashed var(--erp-border);border-radius:12px;text-align:center}
-@media(max-width:700px){.partner-page{padding:16px;min-height:65dvh}.partner-fields{grid-template-columns:1fr}.partner-actions input{min-width:120px;max-width:100%}.partner-contract{grid-template-columns:1fr}.partner-contract button{grid-column:auto;grid-row:auto;justify-self:start}}
+@media(max-width:767.98px){.partner-page{padding:14px;min-height:auto;gap:14px}.partner-fields{grid-template-columns:1fr}.partner-actions{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}.partner-actions input{min-width:0;max-width:none;width:100%}.partner-actions .primary-button{grid-column:1/-1;width:100%;justify-content:center}.partner-detail{padding:16px}.partner-contract{grid-template-columns:1fr}.partner-contract button{grid-column:auto;grid-row:auto;justify-self:start}}
 </style>

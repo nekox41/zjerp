@@ -312,6 +312,33 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--erp-border);
   background: var(--erp-surface);
 }
+
+@media (max-width: 767.98px) {
+  .eq-print-modal-body {
+    padding: 16px;
+  }
+
+  .eq-size-switch {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .eq-copies-quick {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .eq-modal-footer {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .eq-modal-footer button {
+    flex: 1 1 0;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
 </style>
 
 <style>

@@ -1,9 +1,9 @@
 <script setup>
-import {computed,nextTick,onBeforeUnmount,onMounted,provide,readonly,ref} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,provide,readonly,ref,watch} from 'vue'
 import ModalDialog from './ModalDialog.vue'
 const props=defineProps({title:{type:String,required:true},trigger:String,steps:{type:Array,default:()=>['填写资料']},autoOpen:Boolean,busy:Boolean,error:String,saveLabel:{type:String,default:'保存'},disabled:Boolean})
 const emit=defineEmits(['close','clear-error'])
-const opened=ref(false),step=ref(0),origin=ref(null),body=ref(null),saving=ref(false),localError=ref(''),direction=ref('forward')
+const opened=ref(false),step=ref(0),origin=ref(null),body=ref(null),errorEl=ref(null),saving=ref(false),localError=ref(''),direction=ref('forward')
 const last=computed(()=>step.value===props.steps.length-1)
 const waiting=computed(()=>props.busy||saving.value)
 provide('wizard-step',readonly(step))
@@ -52,6 +52,9 @@ async function finish(action){
  catch(e){localError.value=e?.message||String(e)}
  finally{saving.value=false}
 }
+watch([localError,()=>props.error],async([a,b])=>{
+ if(a||b){await nextTick();errorEl.value?.scrollIntoView?.({block:'nearest',behavior:'smooth'})}
+})
 defineExpose({open})
 onMounted(()=>{if(props.autoOpen)open()})
 onBeforeUnmount(()=>observer?.disconnect())
@@ -59,10 +62,27 @@ onBeforeUnmount(()=>observer?.disconnect())
 <template>
  <button v-if="!autoOpen" type="button" class="primary-button wizard-trigger" :disabled="disabled||busy" @click="open"><span aria-hidden="true">＋</span>{{trigger||title}}</button>
  <ModalDialog v-if="opened" :title="title" :busy="waiting" :origin="origin" :stepped="steps.length>1" wide @close="close">
+  <template #subheader>
+   <div v-if="steps.length>1" class="wizard-mobile-bar" aria-label="分步进度">
+    <div class="wizard-mobile-top">
+     <span class="wizard-mobile-count">第 {{step+1}} / {{steps.length}} 步</span>
+     <strong class="wizard-mobile-title">{{steps[step]}}</strong>
+    </div>
+    <div class="wizard-mobile-track" aria-hidden="true">
+     <span class="wizard-mobile-fill" :style="{width:((step+1)/steps.length*100)+'%'}"></span>
+    </div>
+    <div class="wizard-mobile-pills">
+     <button v-for="(name,i) in steps" :key="i" type="button" class="wizard-mobile-pill" :class="{current:i===step,done:i<step}" :disabled="waiting||i>step" @click="go(i)">
+      <span>{{i<step?'✓':(i+1)}}</span>
+      <small>{{name}}</small>
+     </button>
+    </div>
+   </div>
+  </template>
   <div ref="body" class="wizard-body" :class="direction" @keydown.enter.capture="e=>{if(!last&&e.target.tagName==='INPUT'&&e.target.type!=='file'&&e.target.getAttribute('aria-expanded')!=='true'){e.preventDefault();go(step+1)}}">
    <slot :step="step" :finish="finish"/>
   </div>
-  <p v-if="localError||error" class="wizard-error" role="alert">{{localError||error}}</p>
+  <p v-if="localError||error" ref="errorEl" class="wizard-error" role="alert">{{localError||error}}</p>
   <template #footer>
    <footer class="wizard-footer" :class="{'wizard-dock':steps.length>1}">
     <div v-if="steps.length>1" class="wizard-stepper" aria-label="分步进度">
@@ -91,6 +111,7 @@ onBeforeUnmount(()=>observer?.disconnect())
 </template>
 <style>
 .wizard-trigger{display:inline-flex;justify-content:center;align-items:center;gap:9px;width:fit-content;margin:8px 0 12px}.wizard-trigger>span{font-size:18px;line-height:1}
+.wizard-mobile-bar{display:none}
 .wizard-stepper{display:flex;align-items:center;gap:10px;min-width:0;overflow-x:auto;padding:4px;scrollbar-width:thin}
 .wizard-stage{display:flex;align-items:center;gap:9px;border:0;background:transparent;padding:4px 6px;border-radius:10px;color:var(--erp-muted);font:inherit;cursor:pointer;flex:0 0 auto;transition:color .2s,transform .2s}
 .wizard-stage:disabled{cursor:default}
@@ -119,19 +140,29 @@ onBeforeUnmount(()=>observer?.disconnect())
 .wizard-nav-btn:disabled{opacity:.45}
 
 @keyframes erp-step-in{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}@keyframes erp-step-back{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
-@media(max-width:700px){
- .wizard-body{padding:18px 20px}
- .wizard-stepper{gap:6px}
- .wizard-stage-name{font-size:12px}
- .wizard-fields,.wizard-body form{grid-template-columns:1fr}
- .wizard-error{margin:0 20px 14px}
- .wizard-footer:not(.wizard-dock){padding:14px 18px}
+@media(max-width:767.98px){
+ .wizard-mobile-bar{display:grid;gap:8px;padding:10px 16px 12px;border-bottom:1px solid var(--erp-border);background:var(--erp-subtle);flex-shrink:0}
+ .wizard-mobile-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+ .wizard-mobile-count{font-size:12px;font-weight:700;color:var(--erp-accent);background:var(--erp-accent-soft);padding:3px 9px;border-radius:999px;white-space:nowrap}
+ .wizard-mobile-title{font-size:13px;color:var(--erp-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .wizard-mobile-track{height:4px;border-radius:999px;background:var(--erp-border);overflow:hidden}
+ .wizard-mobile-fill{display:block;height:100%;border-radius:999px;background:var(--erp-accent);transition:width .24s ease}
+ .wizard-mobile-pills{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+ .wizard-mobile-pills::-webkit-scrollbar{display:none}
+ .wizard-mobile-pill{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;border-radius:999px;border:1px solid var(--erp-border);background:var(--erp-surface);color:var(--erp-muted);font-size:12px;font-weight:600;white-space:nowrap;touch-action:manipulation}
+ .wizard-mobile-pill span{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;background:var(--erp-subtle)}
+ .wizard-mobile-pill.current{border-color:var(--erp-accent);background:var(--erp-accent-soft);color:var(--erp-accent)}
+ .wizard-mobile-pill.current span{background:var(--erp-accent);color:#fff}
+ .wizard-mobile-pill.done{color:var(--erp-text);border-color:color-mix(in srgb,var(--erp-accent) 40%,var(--erp-border))}
+ .wizard-mobile-pill.done span{background:var(--erp-accent-soft);color:var(--erp-accent)}
+ .wizard-body{padding:16px}
+ .wizard-fields,.wizard-body form{grid-template-columns:1fr!important}
+ .wizard-error{margin:0 16px 14px}
+ .wizard-dock .wizard-stepper,.wizard-dock .wizard-divider,.wizard-footer-left{display:none}
+ .wizard-footer,.wizard-footer.wizard-dock{position:static;width:100%;border:0;border-top:1px solid var(--erp-border);border-radius:0;box-shadow:none;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));flex-direction:row;align-items:center;flex-shrink:0}
+ .wizard-footer-right,.wizard-dock .wizard-footer-right{width:100%;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;justify-content:stretch}
+ .wizard-nav-btn{min-height:44px;flex:1 1 0;min-width:0;justify-content:center;padding:10px 10px;font-size:14px}
+ .wizard-next-btn{flex:1.4 1 0;min-width:0}
 }
-@media(max-width:660px){
- .wizard-dock{flex-direction:column;align-items:stretch}
- .wizard-divider{display:none}
- .wizard-dock .wizard-footer-right{justify-content:flex-end}
- .wizard-dock .wizard-footer-right>button:first-child:nth-last-child(3){margin-right:auto}
-}
-@media(prefers-reduced-motion:reduce){.wizard-fields,.wizard-dot,.wizard-line{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){.wizard-fields,.wizard-dot,.wizard-line,.wizard-mobile-fill{animation:none!important;transition:none!important}}
 </style>

@@ -460,4 +460,18 @@ onBeforeUnmount(clearPreview)
 }
 .type-badge.bw { background: var(--erp-subtle); color: var(--erp-muted); }
 .type-badge.color { background: var(--erp-accent-soft); color: var(--erp-accent); }
+
+@media (max-width: 767.98px) {
+  .color-split-page { gap: 14px; }
+  .pdf-dropzone { flex-direction: column; align-items: flex-start; padding: 18px 16px; gap: 12px; }
+  .sens-options { grid-template-columns: 1fr; }
+  .sens-row > .secondary-button { justify-self: stretch; width: 100%; justify-content: center; }
+  .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .summary-strip > :first-child { grid-column: 1 / -1; }
+  .split-cards { grid-template-columns: 1fr; gap: 12px; }
+  .output-actions { width: 100%; }
+  .output-actions button, .output-actions a { flex: 1 1 0; justify-content: center; min-height: 44px; text-align: center; text-decoration: none; display: inline-flex; align-items: center; }
+  .preview-panel iframe { height: 340px; }
+  .details-head button { width: 100%; justify-content: center; }
+}
 </style>

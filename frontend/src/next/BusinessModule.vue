@@ -7,13 +7,15 @@ import EmployeeDirectory from './EmployeeDirectory.vue'
 import ContractDirectory from './ContractDirectory.vue'
 import MaintenanceProjectModule from './MaintenanceProjectModule.vue'
 import OtherTechnicalProjectModule from './OtherTechnicalProjectModule.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, downloadFile } from './api'
 import CustomerHistory from './CustomerHistory.vue'
 import LegacyProjectDocuments from './LegacyProjectDocuments.vue'
 
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const emit=defineEmits(['navigate'])
+const setMobileTopbarAction=inject('setMobileTopbarAction',null)
+const customerCreateWizard=ref(null)
 const can=p=>props.permissions.includes(p)
 const section = ref(props.destination?.section||'customers')
 const serviceType=computed(()=>props.destination?.serviceType||'other')
@@ -255,7 +257,15 @@ async function saveProject(){
 }
 watch(section,()=>{q.value='';load()})
 watch(()=>props.permissions,()=>{ensureSection();load()})
-onBeforeUnmount(()=>{disposed=true;if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
+watch([section,()=>props.permissions],()=>{
+ if(!setMobileTopbarAction)return
+ if(section.value==='customers'&&can('customer:write')){
+  setMobileTopbarAction({label:'＋ 新建',disabled:busy.value,onClick:()=>customerCreateWizard.value?.open()})
+ }else if(section.value==='customers'){
+  setMobileTopbarAction(null)
+ }
+},{immediate:true})
+onBeforeUnmount(()=>{disposed=true;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
 onMounted(async ()=>{
   const target=props.destination
   if(target?.section&&config.value[target.section])section.value=target.section
@@ -278,7 +288,7 @@ onMounted(async ()=>{
     <div class="customer-actions">
       <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
       <button type="button" class="secondary-button" @click="load">搜索</button>
-      <FormDialog v-if="can('customer:write')" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog v-if="can('customer:write')" ref="customerCreateWizard" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('customer'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>甲方名称<input v-model="forms.customer.value.name" required></label>
@@ -295,7 +305,7 @@ onMounted(async ()=>{
 </form></template></FormDialog>
     </div>
   </div>
-  <div class="table-wrap">
+  <div class="table-wrap m-desktop-only">
     <table class="customer-table">
       <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th>操作</th></tr></thead>
       <tbody>
@@ -313,6 +323,29 @@ onMounted(async ()=>{
       </tbody>
     </table>
     <div v-if="!rows.length" class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击右上角「新建甲方」添加第一家客户。</p></div>
+  </div>
+  <div class="m-only">
+    <div v-if="rows.length" class="m-card-list">
+      <article v-for="r in rows" :key="'mc-'+r.id" class="m-card">
+        <div class="m-card-head">
+          <div class="m-card-title-wrap">
+            <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
+            <h4 class="m-card-title">{{r.name}}</h4>
+          </div>
+          <span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span>
+        </div>
+        <div class="m-card-grid">
+          <div class="m-card-kv"><span>客户编号</span><b>{{r.customer_code||'未分配编号'}}</b></div>
+          <div class="m-card-kv"><span>客户类型</span><b>{{customerTypeNames[r.customer_type]||'其他'}}</b></div>
+          <div class="m-card-kv"><span>联系电话</span><b>{{r.phone||'—'}}</b></div>
+          <div class="m-card-kv"><span>负责人 / 合同</span><b>{{r.owner_name||'未分配'}} · {{r.contract_count||0}} 份</b></div>
+        </div>
+        <div class="m-card-actions">
+          <button type="button" class="m-btn-primary" @click="openCustomer(r.id,$event)">查看档案</button>
+        </div>
+      </article>
+    </div>
+    <div v-else class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击上方「＋ 新建」添加第一家客户。</p></div>
   </div>
   <ModalDialog v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" wide :busy="busy" @close="selectedCustomer=null">
     <div class="customer-detail">
@@ -524,11 +557,11 @@ onMounted(async ()=>{
 .customer-detail .section-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
 .customer-detail h4{margin:12px 0;font-size:14px}
 .customer-detail .log-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-@media(max-width:700px){
- .customer-page{padding:16px;min-height:65dvh}
- .customer-actions{width:100%}
- .customer-actions input{min-width:120px;max-width:100%;flex:1}
- .customer-table{min-width:980px}
+@media(max-width:767.98px){
+ .customer-page{padding:14px;min-height:auto;gap:14px}
+ .customer-actions{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
+ .customer-actions input{min-width:0;max-width:none;width:100%}
+ .customer-actions :deep(.wizard-trigger){grid-column:1/-1;width:100%}
  .customer-detail{padding:16px}
 }
 </style>

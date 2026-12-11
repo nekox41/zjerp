@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { api } from './api'
+import { useViewport } from './useViewport'
 import BusinessModule from './BusinessModule.vue'
 import ServiceWorkflow from './ServiceWorkflow.vue'
 import InspectionTemplateLibrary from './InspectionTemplateLibrary.vue'
@@ -13,6 +14,8 @@ import SystemStatus from './SystemStatus.vue'
 import PdfColorSplit from './PdfColorSplit.vue'
 import EquipmentManagement from './EquipmentManagement.vue'
 
+const { isMobile } = useViewport()
+
 const loading = ref(true)
 const submitting = ref(false)
 const initialized = ref(true)
@@ -24,10 +27,21 @@ const notice = ref('')
 const tab = ref('overview')
 const destination = ref(null)
 const navigationKey = ref(0)
-let navigationRequest=0
+const mobileHub = ref(null) // null | 'business' | 'more'
+const mobileOrigin = ref('business') // 'overview' | 'business' | 'more' | 'equipment'
+const mobileTopbarAction = ref(null)
+let navigationRequest = 0
+let erpHistoryDepth = 0
+let originHistoryDepth = -1
+let isApplyingHistory = false
+
+provide('setMobileTopbarAction', (action) => {
+  mobileTopbarAction.value = action
+})
+
 const projectTypes = [
-  {type:'maintenance',title:'维保项目'},
-  {type:'other',title:'其他技术服务'}
+  { type: 'maintenance', title: '维保项目' },
+  { type: 'other', title: '其他技术服务' }
 ]
 const navGroups = ref({
   contracts: true,
@@ -35,56 +49,388 @@ const navGroups = ref({
   tools: true,
   system: false
 })
-const pageTitle = computed(()=>{
-  if(tab.value==='business')return destination.value?.section==='projects'
-    ? (destination.value?.serviceType==='maintenance'?'维保项目':'其他技术服务')
-    : ({employees:'员工档案',customers:'甲方管理',contracts:'合同管理'})[destination.value?.section]||'业务档案'
-  if(tab.value==='partner-maintenance')return ({partners:'中间人管理',links:'合同关联与附件',leadership:'项目人员',maintenance:'维保项目详情'})[destination.value?.section]||'中间人管理'
-  return ({overview:'首页',equipment:'设备管理',identities:'账户管理',migration:'数据迁移','system-status':'系统状态','pdf-color-split':'分色打印','service-workflow':'技术服务交付','inspection-templates':'检测报告模板'})[tab.value]||'首页'
+
+const can = permission => user.value?.permissions?.includes(permission)
+
+const mobileActiveRoot = computed(() => {
+  if (mobileHub.value === 'business') return 'business'
+  if (mobileHub.value === 'more') return 'more'
+  if (tab.value === 'overview') return 'overview'
+  if (tab.value === 'equipment') return 'equipment'
+  return mobileOrigin.value === 'more' ? 'more' : 'business'
 })
-async function navigate(target, section=null, id=null, serviceType=null, extra=null) {
-  if (!section && ['overview','equipment','identities','migration','system-status','pdf-color-split','inspection-templates'].includes(target)) {
+
+const isImmersiveMobile = computed(() => {
+  if (!isMobile.value) return false
+  if (mobileHub.value) return false
+  return !['overview', 'equipment'].includes(tab.value)
+})
+
+const pageTitle = computed(() => {
+  if (mobileHub.value === 'business') return '业务中心'
+  if (mobileHub.value === 'more') return '工具与系统'
+  if (tab.value === 'business') return destination.value?.section === 'projects'
+    ? (destination.value?.serviceType === 'maintenance' ? '维保项目' : '其他技术服务')
+    : ({ employees: '员工档案', customers: '甲方管理', contracts: '合同管理' })[destination.value?.section] || '业务档案'
+  if (tab.value === 'partner-maintenance') return ({ partners: '中间人管理', links: '合同关联与附件', leadership: '项目人员', maintenance: '维保项目详情' })[destination.value?.section] || '中间人管理'
+  return ({ overview: '概览', equipment: '设备管理', identities: '账户管理', migration: '数据迁移', 'system-status': '系统状态', 'pdf-color-split': '分色打印', 'service-workflow': '技术服务交付', 'inspection-templates': '检测报告模板' })[tab.value] || '概览'
+})
+
+const desktopPageTitle = computed(() => {
+  if (tab.value === 'business') return destination.value?.section === 'projects'
+    ? (destination.value?.serviceType === 'maintenance' ? '维保项目' : '其他技术服务')
+    : ({ employees: '员工档案', customers: '甲方管理', contracts: '合同管理' })[destination.value?.section] || '业务档案'
+  if (tab.value === 'partner-maintenance') return ({ partners: '中间人管理', links: '合同关联与附件', leadership: '项目人员', maintenance: '维保项目详情' })[destination.value?.section] || '中间人管理'
+  return ({ overview: '首页', equipment: '设备管理', identities: '账户管理', migration: '数据迁移', 'system-status': '系统状态', 'pdf-color-split': '分色打印', 'service-workflow': '技术服务交付', 'inspection-templates': '检测报告模板' })[tab.value] || '首页'
+})
+
+const mobileBackLabel = computed(() => {
+  return ({ overview: '概览', business: '业务', more: '更多', equipment: '设备' })[mobileOrigin.value] || '业务'
+})
+
+const businessHubGroups = computed(() => {
+  const core = [
+    can('contract:read') && {
+      key: 'contracts',
+      icon: '▤',
+      title: '合同管理',
+      desc: '合同台账、服务类别、金额与附件管理',
+      badge: overviewStats.value?.totalContracts != null ? `${overviewStats.value.totalContracts} 份` : '',
+      action: () => navigate('business', 'contracts')
+    },
+    (can('project:read') || can('maintenance:read')) && {
+      key: 'maintenance',
+      icon: '◈',
+      title: '维保项目',
+      desc: '维保服务台账、维保卡生成与邮寄登记',
+      badge: overviewStats.value?.activeMaintenanceProjects != null ? `在期 ${overviewStats.value.activeMaintenanceProjects}` : '',
+      action: () => navigate('business', 'projects', null, 'maintenance')
+    },
+    can('project:read') && {
+      key: 'other-projects',
+      icon: '◇',
+      title: '其他技术服务',
+      desc: '消防检测、评定、评估项目与编号申请',
+      badge: overviewStats.value?.otherServiceProjects != null ? `${overviewStats.value.otherServiceProjects} 个` : '',
+      action: () => navigate('business', 'projects', null, 'other')
+    },
+    can('service:read') && {
+      key: 'service-workflow',
+      icon: '⚑',
+      title: '技术服务交付',
+      desc: '现场服务、问题整改、照片与报告交付',
+      badge: '',
+      action: () => navigate('service-workflow')
+    }
+  ].filter(Boolean)
+
+  const archive = [
+    can('customer:read') && {
+      key: 'customers',
+      icon: '▦',
+      title: '甲方管理',
+      desc: '甲方单位主体资料、联系人与历史记录',
+      badge: overviewStats.value?.totalCustomers != null ? `${overviewStats.value.totalCustomers} 家` : '',
+      action: () => navigate('business', 'customers')
+    },
+    can('partner:read') && {
+      key: 'partners',
+      icon: '♧',
+      title: '中间人管理',
+      desc: '业务介绍人及合作方联系资料',
+      badge: '',
+      action: () => navigate('partner-maintenance', 'partners')
+    },
+    can('employee:read') && {
+      key: 'employees',
+      icon: '♙',
+      title: '员工档案',
+      desc: '操作员与工程师资质、证件附件管理',
+      badge: '',
+      action: () => navigate('business', 'employees')
+    },
+    can('contract:read') && {
+      key: 'links',
+      icon: '⇄',
+      title: '合同关联与附件',
+      desc: '维护合同合作方分成与关联合同项目',
+      badge: '',
+      action: () => navigate('partner-maintenance', 'links')
+    },
+    (can('project:read') && can('project:write')) && {
+      key: 'leadership',
+      icon: '★',
+      title: '项目人员分配',
+      desc: '指定项目负责人与技术负责人',
+      badge: '',
+      action: () => navigate('partner-maintenance', 'leadership')
+    }
+  ].filter(Boolean)
+
+  return [
+    { title: '核心业务', items: core },
+    { title: '往来资料与关联', items: archive }
+  ].filter(g => g.items.length)
+})
+
+const moreHubGroups = computed(() => {
+  const tools = [
+    can('workspace:read') && {
+      key: 'pdf-color-split',
+      icon: '◑',
+      title: 'PDF 分色打印',
+      desc: '自动逐页识别黑白与彩色内容并重组拆分',
+      action: () => sidebar('pdf-color-split')
+    },
+    can('report:template:write') && {
+      key: 'inspection-templates',
+      icon: '▤',
+      title: '检测报告模板',
+      desc: '维护公共基础模板与各消防系统 Word 章节',
+      action: () => sidebar('inspection-templates')
+    }
+  ].filter(Boolean)
+
+  const system = [
+    can('identity:write') && {
+      key: 'identities',
+      icon: '♙',
+      title: '账户管理',
+      desc: '维护员工与管理员登录账号及权限分级',
+      action: () => sidebar('identities')
+    },
+    can('identity:write') && {
+      key: 'system-status',
+      icon: '◎',
+      title: '系统状态 / UPnP',
+      desc: '公网 IPv4 映射、数据库健康度与存储空间',
+      action: () => sidebar('system-status')
+    },
+    can('identity:write') && {
+      key: 'migration',
+      icon: '⇄',
+      title: 'SQL 数据迁移',
+      desc: '导入旧版 MySQL 导出文件并同步编号池',
+      action: () => sidebar('migration')
+    }
+  ].filter(Boolean)
+
+  return [
+    { title: '实用工具', items: tools },
+    { title: '系统与运维', items: system }
+  ].filter(g => g.items.length)
+})
+
+function defaultOriginFor(targetTab) {
+  if (['pdf-color-split', 'inspection-templates', 'identities', 'migration', 'system-status'].includes(targetTab)) return 'more'
+  if (targetTab === 'overview') return 'overview'
+  if (targetTab === 'equipment') return 'equipment'
+  return 'business'
+}
+
+function buildHash(state) {
+  if (state.mobileHub === 'business') return '#/business-hub'
+  if (state.mobileHub === 'more') return '#/more-hub'
+  if (state.tab === 'business') {
+    const sec = state.destination?.section || 'customers'
+    const st = sec === 'projects' ? `/${state.destination?.serviceType || 'other'}` : ''
+    const id = state.destination?.id ? `/${state.destination.id}` : ''
+    return `#/business/${sec}${st}${id}`
+  }
+  if (state.tab === 'partner-maintenance') {
+    const sec = state.destination?.section || 'partners'
+    const id = state.destination?.id ? `/${state.destination.id}` : ''
+    return `#/partner-maintenance/${sec}${id}`
+  }
+  const id = state.destination?.id ? `/${state.destination.id}` : ''
+  return `#/${state.tab}${id}`
+}
+
+function snapshotState() {
+  return {
+    tab: tab.value,
+    destination: destination.value ? JSON.parse(JSON.stringify(destination.value)) : null,
+    mobileHub: mobileHub.value,
+    mobileOrigin: mobileOrigin.value
+  }
+}
+
+function syncHistory(mode = 'push') {
+  if (isApplyingHistory || !user.value) return
+  const snap = snapshotState()
+  const hash = buildHash(snap)
+  if (mode === 'replace') {
+    window.history.replaceState({ ...snap, erpDepth: erpHistoryDepth, originHistoryDepth }, '', hash)
+  } else {
+    erpHistoryDepth += 1
+    window.history.pushState({ ...snap, erpDepth: erpHistoryDepth, originHistoryDepth }, '', hash)
+  }
+}
+
+function applyHashOrDefault() {
+  const raw = window.location.hash.replace(/^#\/?/, '')
+  if (!raw) {
+    syncHistory('replace')
+    return
+  }
+  const parts = raw.split('/').filter(Boolean)
+  if (parts[0] === 'business-hub') {
+    mobileHub.value = 'business'
+    tab.value = 'overview'
+    destination.value = null
+    syncHistory('replace')
+    return
+  }
+  if (parts[0] === 'more-hub') {
+    mobileHub.value = 'more'
+    tab.value = 'overview'
+    destination.value = null
+    syncHistory('replace')
+    return
+  }
+  if (parts[0] === 'business' && parts[1]) {
+    const sec = parts[1]
+    const st = sec === 'projects' ? (parts[2] || 'other') : null
+    const idRaw = sec === 'projects' ? parts[3] : parts[2]
+    const id = idRaw ? Number(idRaw) : null
+    mobileOrigin.value = 'business'
+    void navigate('business', sec, id, st)
+    return
+  }
+  if (parts[0] === 'partner-maintenance' && parts[1]) {
+    mobileOrigin.value = 'business'
+    void navigate('partner-maintenance', parts[1], parts[2] ? Number(parts[2]) : null)
+    return
+  }
+  if (parts[0] === 'service-workflow') {
+    mobileOrigin.value = 'business'
+    void navigate('service-workflow', null, parts[1] ? Number(parts[1]) : null)
+    return
+  }
+  if (['overview', 'equipment', 'identities', 'migration', 'system-status', 'pdf-color-split', 'inspection-templates'].includes(parts[0])) {
+    sidebar(parts[0], false)
+    syncHistory('replace')
+    return
+  }
+  syncHistory('replace')
+}
+
+function onPopState(event) {
+  if (!user.value) return
+  const st = event.state
+  isApplyingHistory = true
+  mobileTopbarAction.value = null
+  if (st && st.tab) {
+    navigationRequest++
+    tab.value = st.tab
+    destination.value = st.destination || null
+    mobileHub.value = st.mobileHub || null
+    mobileOrigin.value = st.mobileOrigin || defaultOriginFor(st.tab)
+    if (typeof st.erpDepth === 'number') erpHistoryDepth = st.erpDepth
+    if (typeof st.originHistoryDepth === 'number') originHistoryDepth = st.originHistoryDepth
+    navigationKey.value++
+    if (st.tab === 'overview' && !st.mobileHub) void loadWorkspace()
+  } else {
+    applyHashOrDefault()
+  }
+  isApplyingHistory = false
+}
+
+function switchMobileRoot(rootKey) {
+  mobileTopbarAction.value = null
+  navigationRequest++
+  if (rootKey === 'business') {
+    mobileHub.value = 'business'
+    syncHistory('push')
+    return
+  }
+  if (rootKey === 'more') {
+    mobileHub.value = 'more'
+    syncHistory('push')
+    return
+  }
+  mobileHub.value = null
+  destination.value = null
+  navigationKey.value++
+  tab.value = rootKey
+  if (rootKey === 'overview') void loadWorkspace()
+  syncHistory('push')
+}
+
+function goBackMobile() {
+  const targetHub = mobileOrigin.value || 'business'
+  if (originHistoryDepth >= 0 && erpHistoryDepth === originHistoryDepth + 1 && window.history.length > 1) {
+    window.history.back()
+    return
+  }
+  switchMobileRoot(targetHub)
+}
+
+async function navigate(target, section = null, id = null, serviceType = null, extra = null) {
+  const currentRoot = mobileHub.value ? mobileHub.value : (['overview', 'equipment'].includes(tab.value) ? tab.value : null)
+  if (currentRoot) {
+    mobileOrigin.value = currentRoot
+    originHistoryDepth = erpHistoryDepth
+  } else if (!mobileOrigin.value) {
+    mobileOrigin.value = defaultOriginFor(target)
+  }
+  mobileTopbarAction.value = null
+  if (!section && ['overview', 'equipment', 'identities', 'migration', 'system-status', 'pdf-color-split', 'inspection-templates'].includes(target)) {
     sidebar(target)
     return
   }
   const allowed = {
-    business: section ? (section==='projects'&&serviceType==='maintenance'?(can('project:read')||can('maintenance:read')):can(({customers:'customer:read',contracts:'contract:read',projects:'project:read',employees:'employee:read'})[section])) : false,
-    'partner-maintenance': section==='maintenance' ? can('maintenance:read')&&can('project:read') : section==='leadership' ? can('project:read')&&can('project:write') : section==='links' ? can('contract:read') : can('partner:read'),
+    business: section ? (section === 'projects' && serviceType === 'maintenance' ? (can('project:read') || can('maintenance:read')) : can(({ customers: 'customer:read', contracts: 'contract:read', projects: 'project:read', employees: 'employee:read' })[section])) : false,
+    'partner-maintenance': section === 'maintenance' ? can('maintenance:read') && can('project:read') : section === 'leadership' ? can('project:read') && can('project:write') : section === 'links' ? can('contract:read') : can('partner:read'),
     'service-workflow': can('service:read')
   }
   if (!allowed[target]) return
-  const request=++navigationRequest
-  if(target==='business'&&section==='projects'&&id&&!serviceType){
-    try{serviceType=(await api('/business/projects/'+id)).service_type}catch(e){if(request===navigationRequest)error.value=e.message;return}
+  const request = ++navigationRequest
+  if (target === 'business' && section === 'projects' && id && !serviceType) {
+    try { serviceType = (await api('/business/projects/' + id)).service_type } catch (e) { if (request === navigationRequest) error.value = e.message; return }
   }
-  if(request!==navigationRequest)return
+  if (request !== navigationRequest) return
   navigationKey.value++
-  if((target==='business'&&['employees','customers'].includes(section))||(target==='partner-maintenance'&&section==='partners')){
-    navGroups.value.materials=true
-  }else if((target==='business'&&['contracts','projects'].includes(section))||(target==='partner-maintenance'&&['links','leadership','maintenance'].includes(section))){
-    navGroups.value.contracts=true
+  if ((target === 'business' && ['employees', 'customers'].includes(section)) || (target === 'partner-maintenance' && section === 'partners')) {
+    navGroups.value.materials = true
+  } else if ((target === 'business' && ['contracts', 'projects'].includes(section)) || (target === 'partner-maintenance' && ['links', 'leadership', 'maintenance'].includes(section))) {
+    navGroups.value.contracts = true
   }
-  destination.value = {section,id,serviceType:section==='projects'?(serviceType||'other'):(serviceType||null),...(extra||{})}
+  mobileHub.value = null
+  destination.value = { section, id, serviceType: section === 'projects' ? (serviceType || 'other') : (serviceType || null), ...(extra || {}) }
   tab.value = target
+  syncHistory('push')
 }
-function sidebar(target) {
+
+function sidebar(target, push = true) {
+  const currentRoot = mobileHub.value ? mobileHub.value : (['overview', 'equipment'].includes(tab.value) ? tab.value : null)
+  if (currentRoot) {
+    mobileOrigin.value = currentRoot
+    originHistoryDepth = erpHistoryDepth
+  } else {
+    mobileOrigin.value = defaultOriginFor(target)
+  }
+  mobileTopbarAction.value = null
   navigationRequest++
-  destination.value=null
+  mobileHub.value = null
+  destination.value = null
   navigationKey.value++
-  if(target==='inspection-templates')navGroups.value.materials=true
-  if(target==='pdf-color-split')navGroups.value.tools=true
-  if(target==='identities'||target==='migration'||target==='system-status')navGroups.value.system=true
-  if(target==='overview')void loadWorkspace()
-  tab.value=target
+  if (target === 'inspection-templates') navGroups.value.materials = true
+  if (target === 'pdf-color-split') navGroups.value.tools = true
+  if (target === 'identities' || target === 'migration' || target === 'system-status') navGroups.value.system = true
+  if (target === 'overview') void loadWorkspace()
+  tab.value = target
+  if (push) syncHistory('push')
 }
-function activeBusiness(section,type=null){
-  if(tab.value!=='business'||destination.value?.section!==section)return false
-  if(type===null)return true
-  return type==='maintenance'?destination.value?.serviceType==='maintenance':destination.value?.serviceType!=='maintenance'
+
+function activeBusiness(section, type = null) {
+  if (tab.value !== 'business' || destination.value?.section !== section) return false
+  if (type === null) return true
+  return type === 'maintenance' ? destination.value?.serviceType === 'maintenance' : destination.value?.serviceType !== 'maintenance'
 }
+
 const loginForm = ref({ username: '', password: '' })
 const bootstrapForm = ref({ token: '', username: 'admin', displayName: '系统管理员', password: '', confirm: '' })
-const can = permission => user.value?.permissions?.includes(permission)
 
 async function refresh() {
   try {
@@ -95,6 +441,7 @@ async function refresh() {
       try {
         user.value = await api('/auth/me')
         await loadWorkspace()
+        applyHashOrDefault()
       } catch {
         sessionStorage.removeItem('erp-next-token')
         user.value = null
@@ -103,6 +450,7 @@ async function refresh() {
   } catch (e) { error.value = e.message }
   finally { loading.value = false }
 }
+
 async function loadWorkspace() {
   if (!can('workspace:read')) return
   overviewLoading.value = true
@@ -114,6 +462,7 @@ async function loadWorkspace() {
     overviewLoading.value = false
   }
 }
+
 async function bootstrap() {
   error.value = ''; notice.value = ''
   if (bootstrapForm.value.password !== bootstrapForm.value.confirm) { error.value = '两次输入的密码不一致'; return }
@@ -129,6 +478,7 @@ async function bootstrap() {
   } catch (e) { error.value = e.message }
   finally { submitting.value = false }
 }
+
 async function login() {
   error.value = ''; notice.value = ''; submitting.value = true
   try {
@@ -136,15 +486,33 @@ async function login() {
     sessionStorage.setItem('erp-next-token', result.token)
     user.value = { id: result.id, username: result.username, displayName: result.displayName, permissions: result.permissions }
     await loadWorkspace()
+    syncHistory('replace')
   } catch (e) { error.value = e.message }
   finally { submitting.value = false }
 }
+
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }) } catch { /* local session is still cleared */ }
   sessionStorage.removeItem('erp-next-token')
-  user.value = null; overviewStats.value = null; tab.value = 'overview'; destination.value=null
+  user.value = null; overviewStats.value = null; tab.value = 'overview'; destination.value = null; mobileHub.value = null; mobileTopbarAction.value = null
+  if (window.location.hash) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
 }
-onMounted(refresh)
+
+watch(isMobile, (mobile) => {
+  if (!mobile && mobileHub.value) {
+    mobileHub.value = null
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('popstate', onPopState)
+  void refresh()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('popstate', onPopState)
+})
 </script>
 
 <template>
@@ -241,12 +609,118 @@ onMounted(refresh)
       </template>
       <div class="sidebar-bottom"><div class="user-meta"><b>{{ user.displayName }}</b><small>{{ user.username }}</small></div><button class="logout" @click="logout" title="退出登录">↗</button></div>
     </aside>
-    <section class="workspace-main">
-      <header class="topbar"><div><span class="eyebrow">ZJ ERP / NEXT</span><h1>{{ pageTitle }}</h1></div><div class="topbar-actions"><ThemeSwitch/><div class="top-user"><span class="online-dot"></span>{{ user.displayName }}</div></div></header>
-      <div class="content" :key="tab+':'+navigationKey">
+    <section class="workspace-main" :class="{'has-mobile-tabbar': isMobile && !isImmersiveMobile}">
+      <!-- Desktop Topbar -->
+      <header class="topbar m-desktop-only">
+        <div><span class="eyebrow">ZJ ERP / NEXT</span><h1>{{ desktopPageTitle }}</h1></div>
+        <div class="topbar-actions"><ThemeSwitch/><div class="top-user"><span class="online-dot"></span>{{ user.displayName }}</div></div>
+      </header>
+
+      <!-- Mobile Sticky Topbar -->
+      <header v-if="isMobile" class="mobile-topbar" :class="{immersive: isImmersiveMobile}">
+        <template v-if="isImmersiveMobile">
+          <button type="button" class="mobile-back-btn" @click="goBackMobile">
+            <span aria-hidden="true">←</span>
+            <span>{{ mobileBackLabel }}</span>
+          </button>
+          <h1 class="mobile-topbar-title">{{ pageTitle }}</h1>
+          <div class="mobile-topbar-right">
+            <button
+              v-if="mobileTopbarAction"
+              type="button"
+              class="mobile-header-action"
+              :disabled="mobileTopbarAction.disabled"
+              @click="mobileTopbarAction.onClick"
+            >
+              {{ mobileTopbarAction.label }}
+            </button>
+            <ThemeSwitch v-else />
+          </div>
+        </template>
+        <template v-else>
+          <div class="mobile-topbar-brand">
+            <img class="brand-icon" src="/next-favicon.svg" alt="" width="30" height="30">
+            <div>
+              <span class="eyebrow">ZJ ERP</span>
+              <h1>{{ pageTitle }}</h1>
+            </div>
+          </div>
+          <div class="mobile-topbar-right">
+            <ThemeSwitch />
+          </div>
+        </template>
+      </header>
+
+      <div class="content" :key="(mobileHub || tab) + ':' + navigationKey">
         <p v-if="error" class="message error" role="alert">{{ error }}</p>
         <p v-if="notice" class="message success" role="status">{{ notice }}</p>
-        <template v-if="tab==='overview'">
+
+        <!-- Mobile Hub: Business Center -->
+        <section v-if="isMobile && mobileHub === 'business'" class="mobile-hub-view">
+          <div class="mobile-hub-hero">
+            <span class="eyebrow">BUSINESS CENTER</span>
+            <h2>全部业务模块</h2>
+            <p>按业务与档案分类进入，支持快速新建、查询与项目交付。</p>
+          </div>
+          <div v-for="group in businessHubGroups" :key="group.title" class="mobile-hub-group">
+            <h3>{{ group.title }}</h3>
+            <div class="mobile-hub-list">
+              <button
+                v-for="item in group.items"
+                :key="item.key"
+                type="button"
+                class="mobile-hub-item"
+                @click="item.action()"
+              >
+                <span class="mobile-hub-icon" aria-hidden="true">{{ item.icon }}</span>
+                <div class="mobile-hub-copy">
+                  <strong>{{ item.title }}</strong>
+                  <small>{{ item.desc }}</small>
+                </div>
+                <span v-if="item.badge" class="mobile-hub-badge">{{ item.badge }}</span>
+                <span class="mobile-hub-arrow" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Mobile Hub: Tools & System Center -->
+        <section v-else-if="isMobile && mobileHub === 'more'" class="mobile-hub-view">
+          <div class="mobile-user-card">
+            <div class="mobile-user-avatar">{{ (user.displayName || user.username || 'U').slice(0, 1) }}</div>
+            <div class="mobile-user-info">
+              <strong>{{ user.displayName }}</strong>
+              <small>@{{ user.username }} · 已验证在线会话</small>
+            </div>
+            <ThemeSwitch />
+          </div>
+
+          <div v-for="group in moreHubGroups" :key="group.title" class="mobile-hub-group">
+            <h3>{{ group.title }}</h3>
+            <div class="mobile-hub-list">
+              <button
+                v-for="item in group.items"
+                :key="item.key"
+                type="button"
+                class="mobile-hub-item"
+                @click="item.action()"
+              >
+                <span class="mobile-hub-icon" aria-hidden="true">{{ item.icon }}</span>
+                <div class="mobile-hub-copy">
+                  <strong>{{ item.title }}</strong>
+                  <small>{{ item.desc }}</small>
+                </div>
+                <span class="mobile-hub-arrow" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+
+          <button type="button" class="mobile-logout-btn" @click="logout">
+            <span>↗</span> 退出当前账号登录
+          </button>
+        </section>
+
+        <template v-else-if="tab==='overview'">
           <section class="panel quick-jump-card">
             <div class="quick-jump-copy">
               <span class="eyebrow">QUICK ACTIONS</span>
@@ -254,7 +728,7 @@ onMounted(refresh)
               <p>快速申请其他技术服务项目编号，或直达常用合同与项目管理模块。</p>
             </div>
             <div class="quick-jump-actions">
-              <button v-if="can('project:read')" type="button" class="primary-button" @click="navigate('business','projects',null,'other',{openCreate:can('project:write')})">
+              <button v-if="can('project:read')" type="button" class="primary-button quick-primary-cta" @click="navigate('business','projects',null,'other',{openCreate:can('project:write')})">
                 <span>＋ 申请编号</span>
                 <span>→</span>
               </button>
@@ -285,6 +759,47 @@ onMounted(refresh)
         <ServiceWorkflow v-else-if="tab==='service-workflow'" :key="navigationKey" :permissions="user.permissions" :user-id="user.id" :destination="destination" @navigate="navigate" />
         <BusinessModule v-else :key="navigationKey" :permissions="user.permissions" :destination="destination" @navigate="navigate" />
       </div>
+
+      <!-- Mobile 4-Tab Bottom Navigation (Hidden in Immersive Sub-Page Mode) -->
+      <nav v-if="isMobile && !isImmersiveMobile" class="mobile-bottom-nav" aria-label="移动端主导航">
+        <button
+          type="button"
+          class="mobile-tab-btn"
+          :class="{ active: mobileActiveRoot === 'overview' }"
+          @click="switchMobileRoot('overview')"
+        >
+          <span class="mobile-tab-icon" aria-hidden="true">⌂</span>
+          <span class="mobile-tab-label">概览</span>
+        </button>
+        <button
+          type="button"
+          class="mobile-tab-btn"
+          :class="{ active: mobileActiveRoot === 'business' }"
+          @click="switchMobileRoot('business')"
+        >
+          <span class="mobile-tab-icon" aria-hidden="true">▤</span>
+          <span class="mobile-tab-label">业务</span>
+        </button>
+        <button
+          v-if="can('workspace:read')"
+          type="button"
+          class="mobile-tab-btn"
+          :class="{ active: mobileActiveRoot === 'equipment' }"
+          @click="switchMobileRoot('equipment')"
+        >
+          <span class="mobile-tab-icon" aria-hidden="true">⚙</span>
+          <span class="mobile-tab-label">设备</span>
+        </button>
+        <button
+          type="button"
+          class="mobile-tab-btn"
+          :class="{ active: mobileActiveRoot === 'more' }"
+          @click="switchMobileRoot('more')"
+        >
+          <span class="mobile-tab-icon" aria-hidden="true">☰</span>
+          <span class="mobile-tab-label">更多</span>
+        </button>
+      </nav>
     </section>
   </main>
 </template>
@@ -321,11 +836,6 @@ onMounted(refresh)
 .sidebar > button.side-toggle .side-chevron.open{
   transform:rotate(90deg);
 }
-@media(max-width:800px){
-  .brand-icon{width:30px;height:30px;flex-basis:30px}
-  .sidebar > button.side-toggle{display:inline-flex;flex-shrink:0;width:auto;min-height:34px;padding:8px 10px;margin:0;gap:5px}
-  .sidebar > button.side-toggle span{display:inline}
-}
 .quick-jump-card{
   display:flex;
   align-items:center;
@@ -357,5 +867,321 @@ onMounted(refresh)
 }
 .overview-heading{
   margin-top:24px;
+}
+
+/* Mobile Topbar, Bottom Nav & Hubs (< 768px) */
+.mobile-topbar{
+  position:sticky;
+  top:0;
+  z-index:20;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  min-height:calc(58px + env(safe-area-inset-top, 0px));
+  background:color-mix(in srgb, var(--erp-surface) 92%, transparent);
+  backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--erp-border);
+}
+.mobile-topbar-brand{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-width:0;
+}
+.mobile-topbar-brand .brand-icon{
+  width:30px;
+  height:30px;
+  flex-basis:30px;
+}
+.mobile-topbar-brand h1{
+  margin:2px 0 0;
+  font-size:18px;
+  font-weight:700;
+  letter-spacing:-.02em;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mobile-topbar.immersive{
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px;
+}
+.mobile-back-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  min-height:44px;
+  min-width:44px;
+  padding:0 12px 0 8px;
+  border:1px solid var(--erp-border);
+  border-radius:12px;
+  background:var(--erp-subtle);
+  color:var(--erp-accent);
+  font-size:14px;
+  font-weight:700;
+  white-space:nowrap;
+  touch-action:manipulation;
+}
+.mobile-topbar-title{
+  margin:0;
+  font-size:16px;
+  font-weight:700;
+  text-align:center;
+  color:var(--erp-text);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.mobile-topbar-right{
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+}
+.mobile-header-action{
+  min-height:44px;
+  padding:0 13px;
+  border:0;
+  border-radius:11px;
+  background:var(--erp-accent);
+  color:#fff;
+  font-size:13px;
+  font-weight:700;
+  white-space:nowrap;
+  touch-action:manipulation;
+}
+.mobile-header-action:disabled{
+  opacity:.55;
+}
+
+.mobile-bottom-nav{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:0;
+  z-index:25;
+  display:flex;
+  align-items:stretch;
+  justify-content:space-around;
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background:color-mix(in srgb, var(--erp-surface) 95%, transparent);
+  backdrop-filter:blur(16px);
+  border-top:1px solid var(--erp-border);
+  box-shadow:0 -6px 24px #101a3010;
+}
+.mobile-tab-btn{
+  flex:1 1 0;
+  min-width:44px;
+  min-height:48px;
+  border:0;
+  border-radius:12px;
+  background:transparent;
+  color:var(--erp-muted);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:2px;
+  padding:4px 6px;
+  touch-action:manipulation;
+  transition:color .16s, background .16s;
+}
+.mobile-tab-icon{
+  font-size:18px;
+  line-height:1.1;
+}
+.mobile-tab-label{
+  font-size:11px;
+  font-weight:600;
+  line-height:1.2;
+}
+.mobile-tab-btn.active{
+  color:var(--erp-accent);
+  background:var(--erp-accent-soft);
+}
+.mobile-tab-btn.active .mobile-tab-label{
+  font-weight:700;
+}
+
+.mobile-hub-view{
+  display:grid;
+  gap:18px;
+}
+.mobile-hub-hero{
+  background:var(--erp-surface);
+  border:1px solid var(--erp-border);
+  border-radius:16px;
+  padding:16px 18px;
+}
+.mobile-hub-hero h2{
+  margin:6px 0 4px;
+  font-size:19px;
+}
+.mobile-hub-hero p{
+  margin:0;
+  font-size:13px;
+  color:var(--erp-muted);
+  line-height:1.5;
+}
+.mobile-hub-group{
+  display:grid;
+  gap:8px;
+}
+.mobile-hub-group h3{
+  margin:0 4px;
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.04em;
+  color:var(--erp-muted);
+}
+.mobile-hub-list{
+  background:var(--erp-surface);
+  border:1px solid var(--erp-border);
+  border-radius:16px;
+  overflow:hidden;
+  display:grid;
+}
+.mobile-hub-item{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  width:100%;
+  min-height:60px;
+  padding:12px 14px;
+  border:0;
+  border-bottom:1px solid var(--erp-border-edf0f5);
+  background:transparent;
+  color:var(--erp-text);
+  text-align:left;
+  touch-action:manipulation;
+}
+.mobile-hub-item:last-child{
+  border-bottom:0;
+}
+.mobile-hub-item:active{
+  background:var(--erp-subtle);
+}
+.mobile-hub-icon{
+  width:40px;
+  height:40px;
+  flex:0 0 40px;
+  border-radius:12px;
+  background:var(--erp-accent-soft);
+  color:var(--erp-accent);
+  display:grid;
+  place-items:center;
+  font-size:18px;
+}
+.mobile-hub-copy{
+  flex:1;
+  min-width:0;
+  display:grid;
+  gap:3px;
+}
+.mobile-hub-copy strong{
+  font-size:15px;
+  font-weight:700;
+  color:var(--erp-text);
+}
+.mobile-hub-copy small{
+  font-size:12px;
+  color:var(--erp-muted);
+  line-height:1.35;
+}
+.mobile-hub-badge{
+  padding:3px 9px;
+  border-radius:999px;
+  background:var(--erp-subtle);
+  color:var(--erp-accent);
+  font-size:11px;
+  font-weight:700;
+  white-space:nowrap;
+}
+.mobile-hub-arrow{
+  font-size:20px;
+  color:var(--erp-muted);
+  line-height:1;
+}
+
+.mobile-user-card{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:14px 16px;
+  background:var(--erp-surface);
+  border:1px solid var(--erp-border);
+  border-radius:16px;
+}
+.mobile-user-avatar{
+  width:44px;
+  height:44px;
+  flex:0 0 44px;
+  border-radius:14px;
+  background:var(--erp-accent-soft);
+  color:var(--erp-accent);
+  display:grid;
+  place-items:center;
+  font-size:18px;
+  font-weight:800;
+}
+.mobile-user-info{
+  flex:1;
+  min-width:0;
+  display:grid;
+  gap:2px;
+}
+.mobile-user-info strong{
+  font-size:15px;
+}
+.mobile-user-info small{
+  font-size:12px;
+  color:var(--erp-muted);
+}
+.mobile-logout-btn{
+  width:100%;
+  min-height:48px;
+  border:1px solid color-mix(in srgb, var(--erp-danger) 35%, var(--erp-border));
+  border-radius:14px;
+  background:var(--erp-surface);
+  color:var(--erp-danger);
+  font-size:15px;
+  font-weight:700;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  touch-action:manipulation;
+}
+
+@media(max-width:767.98px){
+  .quick-jump-card{
+    padding:16px;
+    gap:14px;
+  }
+  .quick-jump-copy h2{
+    font-size:18px;
+  }
+  .quick-jump-actions{
+    width:100%;
+    display:grid;
+    grid-template-columns:repeat(2, minmax(0, 1fr));
+    gap:8px;
+  }
+  .quick-jump-actions .quick-primary-cta{
+    grid-column:1 / -1;
+    width:100%;
+  }
+  .quick-jump-actions .secondary-button{
+    width:100%;
+    justify-content:center;
+    text-align:center;
+  }
+  .overview-heading{
+    margin-top:16px;
+  }
 }
 </style>

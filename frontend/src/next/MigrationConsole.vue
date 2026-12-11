@@ -713,4 +713,19 @@ code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
 }
+
+@media (max-width: 767.98px) {
+  .migration-page { gap: 14px; }
+  .sql-dropzone { flex-direction: column; align-items: flex-start; padding: 18px 16px; gap: 12px; }
+  .option-grid, .stats-grid { grid-template-columns: 1fr; }
+  .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .drop-actions, .result-links { width: 100%; }
+  .drop-actions button, .result-links button { flex: 1 1 100%; justify-content: center; }
+  .execute-bar { flex-direction: column; align-items: stretch; }
+  .execute-bar button { width: 100%; justify-content: center; }
+  .table-tools { width: 100%; flex-wrap: wrap; }
+  .table-tools input { flex: 1 1 100%; min-width: 0; }
+  .table-tools button { width: 100%; justify-content: center; }
+  .run-item summary { flex-direction: column; gap: 4px; }
+}
 </style>

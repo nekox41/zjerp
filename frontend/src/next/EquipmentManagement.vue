@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import QRCode from 'qrcode'
 import { api } from './api'
 import ModalDialog from './ModalDialog.vue'
@@ -155,10 +155,17 @@ function toggleSelectOne(id) {
   }
 }
 
+const copiedCode = ref('')
+let copiedCodeTimer = null
 async function copyCode(code) {
   try {
     await navigator.clipboard.writeText(code)
+    copiedCode.value = code
     notice.value = `已复制设备编号：${code}`
+    if (copiedCodeTimer) clearTimeout(copiedCodeTimer)
+    copiedCodeTimer = setTimeout(() => {
+      if (copiedCode.value === code) copiedCode.value = ''
+    }, 2000)
   } catch {
     notice.value = `设备编号：${code}`
   }
@@ -468,6 +475,9 @@ function openPrintBatch() {
 }
 
 onMounted(loadList)
+onBeforeUnmount(() => {
+  if (copiedCodeTimer) clearTimeout(copiedCodeTimer)
+})
 </script>
 
 <template>
@@ -517,16 +527,25 @@ onMounted(loadList)
             placeholder="搜索编号 / 设备类型 / 使用人…"
             @keyup.enter="loadList"
           >
-          <select v-model="filters.type" @change="loadList">
+          <select v-model="filters.type" class="m-desktop-only" @change="loadList">
             <option value="">全部类型</option>
             <option v-for="t in typeOptions" :key="t" :value="t">{{ t }}</option>
           </select>
-          <select v-model="filters.status" @change="loadList">
+          <select v-model="filters.status" class="m-desktop-only" @change="loadList">
             <option value="">全部状态</option>
             <option value="AVAILABLE">可用</option>
             <option value="IN_USE">使用中</option>
           </select>
           <button type="button" class="secondary-button" :disabled="loading" @click="loadList">搜索</button>
+        </div>
+
+        <div class="m-only eq-mobile-pills">
+          <div class="m-filter-pills" role="tablist" aria-label="设备状态筛选">
+            <button type="button" class="m-filter-pill" :class="{ active: filters.status === '' }" @click="toggleQuickStatus('')">全部 ({{ summary.total }})</button>
+            <button type="button" class="m-filter-pill" :class="{ active: filters.status === 'AVAILABLE' }" @click="toggleQuickStatus('AVAILABLE')">可用 ({{ summary.available }})</button>
+            <button type="button" class="m-filter-pill" :class="{ active: filters.status === 'IN_USE' }" @click="toggleQuickStatus('IN_USE')">使用中 ({{ summary.inUse }})</button>
+            <button v-for="t in typeOptions" :key="'mt-'+t" type="button" class="m-filter-pill" :class="{ active: filters.type === t }" @click="filters.type = filters.type === t ? '' : t; loadList()">{{ t }}</button>
+          </div>
         </div>
 
         <div class="eq-actions">
@@ -544,7 +563,7 @@ onMounted(loadList)
         </div>
       </div>
 
-      <div class="table-wrap">
+      <div class="table-wrap m-desktop-only">
         <table>
           <thead>
             <tr>
@@ -645,6 +664,93 @@ onMounted(loadList)
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <!-- Mobile Card List (< 768px) -->
+      <div class="m-only">
+        <div v-if="loading && !items.length" class="empty">正在加载设备台账…</div>
+        <div v-else-if="!items.length" class="empty">暂无符合条件的设备记录</div>
+        <div v-else class="m-card-list">
+          <article v-for="item in items" :key="'m-'+item.id" class="m-card eq-m-card">
+            <div class="m-card-head">
+              <div class="m-card-title-wrap">
+                <input
+                  type="checkbox"
+                  class="eq-m-check"
+                  :checked="selectedIds.includes(item.id)"
+                  :aria-label="'选择 ' + item.equipmentCode"
+                  @change="toggleSelectOne(item.id)"
+                >
+                <button
+                  v-if="item.photoPath"
+                  type="button"
+                  class="eq-thumb-btn"
+                  title="查看大图"
+                  @click="previewPhotoItem = item"
+                >
+                  <img :src="photoSrc(item)" :alt="item.equipmentCode">
+                </button>
+                <h4 class="m-card-title">{{ item.equipmentType }}</h4>
+              </div>
+              <span
+                class="eq-badge"
+                :class="item.status === 'IN_USE' ? 'in-use' : 'available'"
+              >
+                {{ item.status === 'IN_USE' ? `${item.currentHolderName} 使用中` : '可用' }}
+              </span>
+            </div>
+
+            <div class="m-card-subrow">
+              <button
+                type="button"
+                class="m-card-code"
+                :class="{ copied: copiedCode === item.equipmentCode }"
+                @click="copyCode(item.equipmentCode)"
+              >
+                <span>{{ item.equipmentCode }}</span>
+                <small>{{ copiedCode === item.equipmentCode ? '已复制' : '复制' }}</small>
+              </button>
+              <button type="button" class="eq-m-detail-link" @click="openDetail(item)">详情 / 记录 ›</button>
+            </div>
+
+            <div class="m-card-grid">
+              <div class="m-card-kv">
+                <span>{{ item.status === 'IN_USE' ? '当前使用人' : '在库状态' }}</span>
+                <b>{{ item.status === 'IN_USE' ? item.currentHolderName : '在库可用' }}</b>
+              </div>
+              <div class="m-card-kv">
+                <span>{{ item.status === 'IN_USE' && item.borrowedAt ? '借出时间' : '备注' }}</span>
+                <b>{{ item.status === 'IN_USE' && item.borrowedAt ? formatTime(item.borrowedAt) : (item.remark || '—') }}</b>
+              </div>
+              <div v-if="item.status === 'IN_USE' && item.remark" class="m-card-kv full">
+                <span>备注</span>
+                <b>{{ item.remark }}</b>
+              </div>
+            </div>
+
+            <div class="m-card-actions">
+              <button
+                v-if="item.status === 'AVAILABLE'"
+                type="button"
+                class="m-btn-primary"
+                @click="openBorrow(item)"
+              >
+                借出
+              </button>
+              <button
+                v-else
+                type="button"
+                class="m-btn-return"
+                @click="openReturn(item)"
+              >
+                归还
+              </button>
+              <button type="button" class="secondary-button" @click="openPrintSingle(item)">二维码</button>
+              <button type="button" class="secondary-button" @click="openEdit(item)">编辑</button>
+              <button type="button" class="m-btn-danger" @click="removeEquipment(item)">删除</button>
+            </div>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -1415,13 +1521,112 @@ onMounted(loadList)
   border-radius: 10px;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 767.98px) {
+  .eq-module {
+    gap: 12px;
+  }
+
   .eq-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .eq-stat-btn {
+    padding: 12px 10px;
+    gap: 4px;
+  }
+
+  .eq-stat-btn b {
+    font-size: 20px;
+  }
+
+  .eq-stat-btn small {
+    display: none;
+  }
+
+  .eq-panel {
+    padding: 12px;
+  }
+
+  .eq-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .eq-filters {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    width: 100%;
+  }
+
+  .eq-filters input {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .eq-mobile-pills {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .eq-actions {
+    width: 100%;
+    display: grid;
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .eq-actions button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .eq-m-check {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    margin: 0;
+  }
+
+  .eq-m-detail-link {
+    border: 0;
+    background: transparent;
+    color: var(--erp-accent);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 4px;
+    min-height: 36px;
+  }
+
+  .eq-modal-form,
+  .eq-detail-body {
+    padding: 16px;
+  }
+
+  .eq-modal-footer {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+
+  .eq-modal-footer button {
+    flex: 1 1 0;
+    min-height: 44px;
+    justify-content: center;
   }
 
   .eq-detail-top {
     grid-template-columns: 1fr;
+  }
+
+  .eq-detail-qr-actions {
+    width: 100%;
+  }
+
+  .eq-detail-qr-actions button {
+    flex: 1 1 0;
+    min-height: 44px;
+    justify-content: center;
   }
 }
 </style>

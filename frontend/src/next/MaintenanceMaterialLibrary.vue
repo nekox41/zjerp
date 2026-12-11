@@ -248,5 +248,5 @@ async function downloadMaterial(m){
 .mml-preview iframe{width:100%;height:420px;border:1px solid var(--erp-border);border-radius:8px}
 .mml-empty{margin:0;padding:20px;text-align:center;color:var(--erp-muted);font-size:12px}
 .mml-danger{color:var(--erp-danger);border-color:color-mix(in srgb,var(--erp-danger) 35%,var(--erp-border))}
-@media(max-width:700px){.mml-grid{grid-template-columns:1fr}}
+@media(max-width:767.98px){.mml-wrap{padding:14px 16px 18px}.mml-grid{grid-template-columns:1fr}.mml-filters{width:100%}.mml-filters>*{flex:1 1 100%}.mml-actions{width:100%;justify-content:stretch}.mml-actions button,.mml-actions a{flex:1 1 auto;justify-content:center}.mml-preview iframe{height:280px}}
 </style>

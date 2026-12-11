@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
+import { inject,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
@@ -9,6 +9,7 @@ import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
 import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
 import { api,downloadFile,fetchPdf } from './api'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
+const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const canRead=computed(()=>can('maintenance:read')||can('project:read'))
 const canWrite=computed(()=>can('maintenance:write')||can('project:write'))
@@ -37,6 +38,21 @@ const previewUrl=ref('')
 const uploadInput=ref(null),uploadOpen=ref(false),uploadBusy=ref(false),uploadError=ref('')
 const uploadForm=ref({file:null,code:'',company:'河南众基消防技术有限公司',phone:''})
 let disposed=false
+const copiedNo=ref('')
+let copiedTimer=null
+async function copyProjectNo(no){
+ if(!no)return
+ try{
+  if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(no)
+  else{
+   const ta=document.createElement('textarea');ta.value=no;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0'
+   document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta)
+  }
+  copiedNo.value=no;notice.value='已复制项目编号：'+no
+  if(copiedTimer)clearTimeout(copiedTimer)
+  copiedTimer=setTimeout(()=>{if(copiedNo.value===no)copiedNo.value=''},2000)
+ }catch{error.value='复制失败，请手动复制项目编号：'+no}
+}
 const filters=[{value:'all',label:'全部项目'},{value:'not_generated',label:'未生成维保卡'},{value:'generated',label:'已生成维保卡'},{value:'mailed',label:'已邮寄'}]
 const date=v=>v?String(v).slice(0,10):'—'
 const cardLabel=p=>p.card_mailed?'已邮寄':p.card_generated?'已生成':'未生成'
@@ -50,7 +66,7 @@ const availableMaterials=computed(()=>materialsLibrary.value.filter(m=>m.active&
 function clearPreview(){if(previewUrl.value)URL.revokeObjectURL(previewUrl.value);previewUrl.value=''}
 function clearMaterialPreview(){if(materialPreviewUrl.value)URL.revokeObjectURL(materialPreviewUrl.value);materialPreviewUrl.value='';materialPreviewName.value=''}
 async function releaseReservation(r=reservation.value){if(r?.id)try{await api('/business/number-reservations/'+encodeURIComponent(r.id),{method:'DELETE'})}catch{}}
-onBeforeUnmount(()=>{disposed=true;clearPreview();clearMaterialPreview();void releaseReservation()})
+onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);clearPreview();clearMaterialPreview();void releaseReservation()})
 async function loadList(){
  if(!canRead.value)return
  loading.value=true;error.value=''
@@ -315,6 +331,14 @@ async function downloadProjectMaterial(m){
  try{await downloadFile(m.file_id,m.original_name||((m.title||'附带资料')+'.pdf'))}catch(e){error.value=e.message}
 }
 function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null;clearPreview();clearMaterialPreview()}
+watch([canWrite,tab,reserving,busy],()=>{
+ if(!setMobileTopbarAction)return
+ if(canWrite.value&&tab.value==='projects'){
+  setMobileTopbarAction({label:reserving.value?'预留中…':'＋ 新建',disabled:reserving.value||busy.value,onClick:beginCreate})
+ }else{
+  setMobileTopbarAction(null)
+ }
+},{immediate:true})
 watch(()=>newProject.value.customerId,()=>{if(createOpen.value)void loadContracts()})
 watch(cardStatus,()=>void loadList())
 onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspace(Number(props.destination.id))})
@@ -329,12 +353,17 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  <section v-if="tab==='projects'" class="panel mp-panel">
   <div class="mp-toolbar"><div><h3>维保项目</h3><p>统一查看维护保养项目、负责人及维保卡生成和邮寄情况</p></div>
    <div class="mp-tools"><input v-model="q" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
-    <select v-model="cardStatus" aria-label="维保卡状态筛选"><option v-for="f in filters" :key="f.value" :value="f.value">{{f.label}}</option></select>
+    <select v-model="cardStatus" class="m-desktop-only" aria-label="维保卡状态筛选"><option v-for="f in filters" :key="f.value" :value="f.value">{{f.label}}</option></select>
     <button class="secondary-button" type="button" :disabled="loading" @click="loadList">搜索 / 刷新</button>
     <button v-if="canWrite" class="primary-button" type="button" :disabled="reserving||busy" @click="beginCreate">{{reserving?'正在预留编号…':'＋ 新建项目'}}</button>
    </div>
+   <div class="m-only mp-mobile-pills">
+    <div class="m-filter-pills" role="tablist" aria-label="维保卡状态筛选">
+     <button v-for="f in filters" :key="'mf-'+f.value" type="button" class="m-filter-pill" :class="{active:cardStatus===f.value}" @click="cardStatus=f.value">{{f.label}}</button>
+    </div>
+   </div>
   </div>
-  <div class="mp-table-wrap"><table class="mp-table">
+  <div class="mp-table-wrap m-desktop-only"><table class="mp-table">
    <thead><tr><th>项目编号</th><th>其他编号</th><th>项目名称</th><th>甲方</th><th>维保服务日期</th><th>项目负责人</th><th>技术负责人</th><th>维保卡状态</th><th>操作</th></tr></thead>
    <tbody><tr v-for="p in rows" :key="p.id">
     <td class="mp-number">{{p.project_no}}</td><td>{{p.external_project_no||'—'}}</td><td class="mp-name">{{p.name}}</td><td>{{p.customer_name||'暂未指定'}}</td>
@@ -343,6 +372,33 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
    </tr></tbody></table>
    <div v-if="!rows.length" class="mp-empty"><b>{{loading?'正在加载项目…':'暂无维保项目'}}</b><p v-if="!loading">合同甲方确认后，系统会自动创建对应维保项目；也可以手动新建。</p></div>
+  </div>
+  <div class="m-only">
+   <div v-if="rows.length" class="m-card-list">
+    <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+     <div class="m-card-head">
+      <h4 class="m-card-title">{{p.name}}</h4>
+      <span class="mp-status" :class="{generated:p.card_generated,mailed:p.card_mailed}">{{cardLabel(p)}}</span>
+     </div>
+     <div class="m-card-subrow">
+      <button type="button" class="m-card-code" :class="{copied:copiedNo===p.project_no}" @click="copyProjectNo(p.project_no)">
+       <span>{{p.project_no}}</span>
+       <small>{{copiedNo===p.project_no?'已复制':'复制'}}</small>
+      </button>
+      <span v-if="p.external_project_no" class="muted">原号：{{p.external_project_no}}</span>
+     </div>
+     <div class="m-card-grid">
+      <div class="m-card-kv"><span>甲方</span><b>{{p.customer_name||'暂未指定'}}</b></div>
+      <div class="m-card-kv"><span>项目负责人</span><b>{{p.manager_name||'未分配'}}</b></div>
+      <div class="m-card-kv"><span>维保日期</span><b>{{date(p.planned_start)}} 至 {{date(p.planned_end)}}</b></div>
+      <div class="m-card-kv"><span>维保卡</span><b>{{p.card_count||0}} 张</b></div>
+     </div>
+     <div class="m-card-actions">
+      <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">打开工作台 / 编辑</button>
+     </div>
+    </article>
+   </div>
+   <div v-else class="mp-empty"><b>{{loading?'正在加载项目…':'暂无维保项目'}}</b><p v-if="!loading">合同甲方确认后，系统会自动创建对应维保项目；也可以手动新建。</p></div>
   </div>
  </section>
  <section v-else class="mp-workspace">
@@ -547,5 +603,20 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-inline-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;color:var(--erp-text)!important;font-size:12px}
 .mp-inline-check input{width:auto;margin:0}
 .mp-actions a{text-decoration:none}
-@media(max-width:800px){.mp-form{grid-template-columns:1fr}.mp-tools{width:100%}.mp-tools input{flex:1;min-width:140px}.mp-panel{padding:14px}}
+@media(max-width:767.98px){
+ .mp-form{grid-template-columns:1fr}
+ .mp-tools{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
+ .mp-tools input{min-width:0;width:100%}
+ .mp-tools .primary-button{grid-column:1/-1;width:100%;justify-content:center}
+ .mp-mobile-pills{width:100%;min-width:0}
+ .mp-panel{padding:14px}
+ .mp-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+ .mp-tabs::-webkit-scrollbar{display:none}
+ .mp-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}
+ .mp-actions{flex-wrap:wrap;width:100%}
+ .mp-actions button,.mp-actions a{flex:1 1 auto;justify-content:center}
+ .mp-material-pick select{min-width:0;width:100%}
+ .mp-preview iframe{height:280px}
+ .mp-back{min-height:36px;display:inline-flex;align-items:center}
+}
 </style>

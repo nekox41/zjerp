@@ -253,6 +253,6 @@ onBeforeUnmount(()=>{
 .erp-calendar-footer button:hover:not(:disabled){background:var(--erp-accent-soft)}
 .erp-calendar-footer button:disabled{opacity:.35;cursor:not-allowed}
 @keyframes erp-calendar-in{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
-@media(max-width:420px){.erp-date-picker{min-width:0}.erp-calendar-popover{padding:10px}.erp-calendar-grid button{height:32px}}
+@media(max-width:767.98px){.erp-date-picker{min-width:0}.erp-date-picker>input{height:44px;font-size:16px!important}.erp-date-trigger{width:36px;height:36px;right:4px}.erp-calendar-popover{padding:12px}.erp-calendar-grid button{height:38px;font-size:13px}.erp-calendar-nav button{width:36px;height:36px}.erp-calendar-footer button{min-height:40px;padding:8px 14px;font-size:13px}}
 @media(prefers-reduced-motion:reduce){.erp-calendar-popover{animation:none}}
 </style>

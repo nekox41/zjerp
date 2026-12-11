@@ -1,7 +1,9 @@
 <script setup>
 import {ref,onMounted,onBeforeUnmount,nextTick} from 'vue'
+import {useViewport} from './useViewport'
 const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,origin:Object,stepped:Boolean})
 const emit=defineEmits(['close'])
+const {isMobile}=useViewport()
 const dialog=ref(null),panel=ref(null),closing=ref(false)
 let previous,timer
 const reduced=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -30,12 +32,14 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
   <dialog ref="dialog" class="erp-dialog" :class="{wide,closing}" :aria-label="title" @cancel.self.prevent="close" @click.self="close">
    <div class="erp-dialog-layout" :class="{'with-dock':stepped}" @click.self="close">
     <section ref="panel" class="erp-dialog-panel">
+     <div class="erp-sheet-handle" aria-hidden="true"></div>
      <header class="erp-dialog-header"><div><h2>{{title}}</h2><p v-if="description">{{description}}</p></div><button type="button" class="erp-dialog-close" aria-label="关闭" :disabled="busy" @click="close">×</button></header>
+     <slot name="subheader"/>
      <div v-if="stepped" class="erp-dialog-scroll"><slot/></div>
-     <slot v-else/>
-     <slot v-if="!stepped" name="footer"/>
+     <div v-else class="erp-dialog-body-wrap"><slot/></div>
+     <slot v-if="!stepped||isMobile" name="footer"/>
     </section>
-    <slot v-if="stepped" name="footer"/>
+    <slot v-if="stepped&&!isMobile" name="footer"/>
    </div>
   </dialog>
  </Teleport>
@@ -45,18 +49,35 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
 .erp-dialog:not([open]){display:none}.erp-dialog::backdrop{background:#101a30a6;backdrop-filter:blur(5px);animation:erp-fade .22s ease both}
 .erp-dialog-layout{display:flex;align-items:center;justify-content:center;max-height:calc(100dvh - 44px)}
 .erp-dialog-panel{width:min(540px,100%);max-height:calc(100dvh - 44px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--erp-border);border-radius:22px;background:var(--erp-surface);box-shadow:0 28px 85px #101a3040;opacity:0;scrollbar-width:thin}
+.erp-sheet-handle{display:none}
+.erp-dialog-body-wrap{display:contents}
 .erp-dialog.wide .erp-dialog-panel{width:min(680px,100%)}
 .erp-dialog-layout.with-dock{flex-direction:column;gap:14px}
 .with-dock .erp-dialog-panel{display:flex;flex-direction:column;max-height:65dvh;min-height:0;overflow:hidden}
 .with-dock .erp-dialog-header{flex-shrink:0}
-.erp-dialog-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.erp-dialog-scroll{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
 .erp-dialog.entered .erp-dialog-panel{animation:erp-pop-in .42s cubic-bezier(.19,.87,.24,1.2) both}
 .erp-dialog.closing .erp-dialog-panel{animation:erp-pop-out .18s ease-in both}
 .erp-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:22px 26px 16px;border-bottom:1px solid var(--erp-border);position:sticky;top:0;z-index:3;background:var(--erp-surface)}
 .erp-dialog-header h2{font-size:19px;letter-spacing:-.02em;margin:0}.erp-dialog-header p{font-size:13px;color:var(--erp-muted);margin:6px 0 0;line-height:1.6}
 .erp-dialog-close{flex-shrink:0;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:11px;background:var(--erp-subtle);color:var(--erp-muted);font-size:24px;line-height:1;cursor:pointer}.erp-dialog-close:hover{color:var(--erp-text)}
 @keyframes erp-pop-in{0%{opacity:0;transform:translate(var(--pop-x),var(--pop-y)) scale(.08)}65%{opacity:1;transform:translate(0,0) scale(1.02)}100%{opacity:1;transform:translate(0,0) scale(1)}}
-@keyframes erp-pop-out{to{opacity:0;transform:translate(calc(var(--pop-x)*.45),calc(var(--pop-y)*.45)) scale(.4)}}@keyframes erp-fade{from{opacity:0}to{opacity:1}}
-@media(max-width:700px){.erp-dialog{padding:12px;width:100vw}.erp-dialog-layout{max-height:calc(100dvh - 24px)}.erp-dialog-panel,.erp-dialog.wide .erp-dialog-panel{width:100%;max-height:calc(100dvh - 24px)}.erp-dialog-header{padding:18px 20px 14px}}
+@keyframes erp-pop-out{to{opacity:0;transform:translate(calc(var(--pop-x)*.45),var(--pop-y)*.45)) scale(.4)}}
+@keyframes erp-sheet-in{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:translateY(0)}}
+@keyframes erp-sheet-out{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(100%)}}
+@keyframes erp-fade{from{opacity:0}to{opacity:1}}
+@media(max-width:767.98px){
+ .erp-dialog{margin:0;padding:0;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;inset:0}
+ .erp-dialog-layout,.erp-dialog-layout.with-dock{width:100%;height:100%;max-height:100%;align-items:flex-end;justify-content:flex-end;gap:0}
+ .erp-dialog-panel,.erp-dialog.wide .erp-dialog-panel,.with-dock .erp-dialog-panel{width:100%;max-width:100%;max-height:88vh;max-height:88dvh;border-radius:20px 20px 0 0;border-bottom:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -12px 40px #101a3038}
+ .erp-sheet-handle{display:block;width:40px;height:4px;border-radius:999px;background:var(--erp-border);margin:10px auto 2px;flex-shrink:0}
+ .erp-dialog-header{flex-shrink:0;position:static;padding:12px 16px 14px;align-items:center}
+ .erp-dialog-header h2{font-size:17px}
+ .erp-dialog-close{width:44px;height:44px;border-radius:12px}
+ .erp-dialog-body-wrap,.erp-dialog-scroll{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
+ .erp-dialog-panel>:last-child{flex-shrink:0}
+ .erp-dialog.entered .erp-dialog-panel{animation:erp-sheet-in .26s cubic-bezier(.2,.8,.2,1) both}
+ .erp-dialog.closing .erp-dialog-panel{animation:erp-sheet-out .18s ease-in both}
+}
 @media(prefers-reduced-motion:reduce){.erp-dialog.entered .erp-dialog-panel,.erp-dialog::backdrop{animation:none;opacity:1}}
 </style>
