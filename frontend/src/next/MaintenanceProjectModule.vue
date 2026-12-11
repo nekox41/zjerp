@@ -354,8 +354,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div class="mp-toolbar"><div><h3>维保项目</h3><p>统一查看维护保养项目、负责人及维保卡生成和邮寄情况</p></div>
    <div class="mp-tools"><input v-model="q" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
     <select v-model="cardStatus" class="m-desktop-only" aria-label="维保卡状态筛选"><option v-for="f in filters" :key="f.value" :value="f.value">{{f.label}}</option></select>
-    <button class="secondary-button" type="button" :disabled="loading" @click="loadList">搜索 / 刷新</button>
-    <button v-if="canWrite" class="primary-button" type="button" :disabled="reserving||busy" @click="beginCreate">{{reserving?'正在预留编号…':'＋ 新建项目'}}</button>
+    <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
+    <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{reserving?'正在预留编号…':'＋ 新建项目'}}</button>
    </div>
    <div class="m-only mp-mobile-pills">
     <div class="m-filter-pills" role="tablist" aria-label="维保卡状态筛选">
@@ -604,16 +604,18 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-inline-check input{width:auto;margin:0}
 .mp-actions a{text-decoration:none}
 @media(max-width:767.98px){
- .mp-form{grid-template-columns:1fr}
- .mp-tools{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
- .mp-tools input{min-width:0;width:100%}
- .mp-tools .primary-button{grid-column:1/-1;width:100%;justify-content:center}
- .mp-mobile-pills{width:100%;min-width:0}
- .mp-panel{padding:14px}
- .mp-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+ .maintenance-project-module,.mp-workspace,.mp-cards{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+ .mp-panel{grid-template-columns:minmax(0,1fr);padding:12px;min-width:0;max-width:100%}
+ .mp-toolbar,.mp-workspace-head{min-width:0;max-width:100%}
+ .mp-toolbar>div,.mp-workspace-head>div{min-width:0;max-width:100%}
+ .mp-form{grid-template-columns:minmax(0,1fr)}
+ .mp-tools{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .mp-tools input{min-width:0;width:100%;box-sizing:border-box}
+ .mp-mobile-pills{width:100%;min-width:0;max-width:100%}
+ .mp-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;min-width:0;max-width:100%}
  .mp-tabs::-webkit-scrollbar{display:none}
  .mp-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}
- .mp-actions{flex-wrap:wrap;width:100%}
+ .mp-actions{flex-wrap:wrap;width:100%;min-width:0}
  .mp-actions button,.mp-actions a{flex:1 1 auto;justify-content:center}
  .mp-material-pick select{min-width:0;width:100%}
  .mp-preview iframe{height:280px}

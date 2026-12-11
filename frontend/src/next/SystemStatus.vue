@@ -505,7 +505,8 @@ onBeforeUnmount(() => {
 .net-section h4 { font-size: 13px; color: var(--erp-text); }
 
 @media (max-width: 767.98px) {
-  .system-status-page { gap: 14px; }
+  .system-status-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
+  .status-card { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .head-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .head-actions button { width: 100%; justify-content: center; }
   .kv-grid, .bars-grid, .upnp-form { grid-template-columns: 1fr; }

@@ -288,7 +288,7 @@ onMounted(async ()=>{
     <div class="customer-actions">
       <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
       <button type="button" class="secondary-button" @click="load">搜索</button>
-      <FormDialog v-if="can('customer:write')" ref="customerCreateWizard" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('customer'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>甲方名称<input v-model="forms.customer.value.name" required></label>
@@ -558,10 +558,11 @@ onMounted(async ()=>{
 .customer-detail h4{margin:12px 0;font-size:14px}
 .customer-detail .log-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 @media(max-width:767.98px){
- .customer-page{padding:14px;min-height:auto;gap:14px}
- .customer-actions{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
- .customer-actions input{min-width:0;max-width:none;width:100%}
- .customer-actions :deep(.wizard-trigger){grid-column:1/-1;width:100%}
+ .business-module,.customer-page{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+ .customer-page{padding:12px;min-height:auto;gap:14px}
+ .customer-actions{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .customer-actions input{min-width:0;max-width:none;width:100%;box-sizing:border-box}
+ .customer-actions :deep(.wizard-trigger){display:none!important}
  .customer-detail{padding:16px}
 }
 </style>

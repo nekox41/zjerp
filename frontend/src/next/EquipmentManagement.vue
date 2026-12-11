@@ -1523,17 +1523,30 @@ onBeforeUnmount(() => {
 
 @media (max-width: 767.98px) {
   .eq-module {
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .eq-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .eq-stat-btn {
-    padding: 12px 10px;
+    min-width: 0;
+    padding: 10px 8px;
     gap: 4px;
+  }
+
+  .eq-stat-btn span {
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .eq-stat-btn b {
@@ -1545,35 +1558,45 @@ onBeforeUnmount(() => {
   }
 
   .eq-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     padding: 12px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .eq-toolbar {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .eq-filters {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     width: 100%;
+    min-width: 0;
   }
 
   .eq-filters input {
     min-width: 0;
     width: 100%;
+    box-sizing: border-box;
   }
 
   .eq-mobile-pills {
     width: 100%;
     min-width: 0;
+    max-width: 100%;
   }
 
   .eq-actions {
     width: 100%;
+    min-width: 0;
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
 

@@ -457,8 +457,8 @@ onMounted(async () => {
             <option value="all">全部状态</option>
             <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
           </select>
-          <button class="secondary-button" type="button" :disabled="loading" @click="loadList">搜索 / 刷新</button>
-          <button v-if="canWrite" class="primary-button" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
+          <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
+          <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
         </div>
         <div class="m-only mp-mobile-filter-stack">
           <div class="m-filter-pills" role="tablist" aria-label="项目状态筛选">
@@ -1008,18 +1008,20 @@ onMounted(async () => {
 .mp-logs h4{margin:4px 0 6px;font-size:14px}
 .mp-log-line{font-size:12px;color:var(--erp-muted);padding:6px 0;border-bottom:1px solid var(--erp-border);margin:0}
 @media(max-width:767.98px){
-  .mp-form{grid-template-columns:1fr}
-  .mp-tools{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}
-  .mp-tools input{min-width:0;width:100%}
-  .mp-tools .primary-button{grid-column:1/-1;width:100%;justify-content:center}
-  .mp-mobile-filter-stack{width:100%;min-width:0;display:grid;gap:8px}
-  .mp-panel{padding:14px}
-  .mp-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .other-project-module,.mp-workspace,.mp-cards{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+  .mp-panel{grid-template-columns:minmax(0,1fr);padding:12px;min-width:0;max-width:100%}
+  .mp-toolbar,.mp-workspace-head{min-width:0;max-width:100%}
+  .mp-toolbar>div,.mp-workspace-head>div{min-width:0;max-width:100%}
+  .mp-form{grid-template-columns:minmax(0,1fr)}
+  .mp-tools{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .mp-tools input{min-width:0;width:100%;box-sizing:border-box}
+  .mp-mobile-filter-stack{width:100%;min-width:0;max-width:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+  .mp-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;min-width:0;max-width:100%}
   .mp-tabs::-webkit-scrollbar{display:none}
   .mp-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}
-  .mp-head-actions{width:100%}
+  .mp-head-actions{width:100%;min-width:0}
   .mp-head-actions button{flex:1 1 auto;justify-content:center}
-  .mp-actions{flex-wrap:wrap;width:100%}
+  .mp-actions{flex-wrap:wrap;width:100%;min-width:0}
   .mp-actions button{flex:1 1 auto;justify-content:center}
   .mp-format-row{flex-direction:column;align-items:stretch}
   .mp-format-switch{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -215,13 +215,13 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div class="contract-tools">
    <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load">
    <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
-   <button v-if="can('contract:write')" type="button" class="primary-button" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button>
+   <button v-if="can('contract:write')" type="button" class="primary-button m-desktop-only" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button>
   </div>
  </div>
  <p v-if="error&&!createOpen&&!editOpen" class="message error" role="alert">{{error}}</p>
  <p v-if="notice" class="message success" role="status">{{notice}}</p>
  <section class="panel contract-table-panel">
-  <div class="contract-table-heading"><h3>{{category.name}}合同</h3><button type="button" class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
+  <div class="contract-table-heading"><h3>{{category.name==='全部合同'?'全部合同':category.name+'合同'}}</h3><button type="button" class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
   <div class="table-wrap m-desktop-only"><table class="contract-table">
    <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
    <tbody><tr v-for="r in rows" :key="r.id">
@@ -380,15 +380,16 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .contract-detail-actions{display:flex;justify-content:flex-end;margin-top:20px}
 @media(max-width:900px){.contract-top{align-items:stretch}.contract-tools{width:100%;margin-left:0}.contract-tools input{flex:1;min-width:150px}.contract-table-panel{padding:14px}.contract-fields{grid-template-columns:1fr}}
 @media(max-width:767.98px){
- .contract-directory{gap:12px}
- .contract-category-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0;max-width:100%}
+ .contract-directory{grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;max-width:100%}
+ .contract-top{min-width:0;max-width:100%}
+ .contract-category-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0;width:100%;min-width:0;max-width:100%}
  .contract-category-tabs::-webkit-scrollbar{display:none}
  .contract-category-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px;padding:8px 14px;border:1px solid var(--erp-border);background:var(--erp-surface);border-radius:999px}
  .contract-category-tabs button.active{border-color:var(--erp-accent)}
- .contract-tools{display:grid;grid-template-columns:1fr auto;gap:8px}
- .contract-tools input{min-width:0;width:100%}
- .contract-tools .primary-button{grid-column:1/-1;width:100%;justify-content:center}
- .contract-table-panel{min-height:auto;padding:12px}
+ .contract-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-width:0;max-width:100%}
+ .contract-tools input{min-width:0;width:100%;box-sizing:border-box}
+ .contract-table-panel{grid-template-columns:minmax(0,1fr);min-height:auto;padding:12px;min-width:0;max-width:100%}
+ .contract-table-heading{min-width:0}
  .contract-select-with-action{flex-direction:column;align-items:stretch}
  .contract-select-with-action .secondary-button{width:100%;justify-content:center}
  .contract-detail{padding:16px}

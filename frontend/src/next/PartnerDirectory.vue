@@ -51,7 +51,7 @@ onMounted(load)
   <div class="partner-actions">
    <input v-model="q" aria-label="搜索中间人" placeholder="搜索姓名、联系方式或地区" @keyup.enter="load">
    <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
-   <button v-if="canEdit" type="button" class="primary-button" @click="edit()">＋ 新建中间人</button>
+   <button v-if="canEdit" type="button" class="primary-button m-desktop-only" @click="edit()">＋ 新建中间人</button>
   </div>
  </div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
@@ -116,5 +116,5 @@ onMounted(load)
 .partner-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:0 0 24px}.partner-fields dt{color:var(--erp-muted);font-size:12px;margin-bottom:5px}.partner-fields dd{margin:0;overflow-wrap:anywhere;font-size:14px;white-space:pre-wrap}
 .partner-contracts{display:grid;gap:10px}.partner-contract{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px;align-items:center;border:1px solid var(--erp-border);border-radius:12px;padding:13px}.partner-contract-main{display:grid;gap:5px;min-width:0}.partner-contract-main b{font-size:13px;overflow-wrap:anywhere}.partner-contract-main small{font-size:11px;color:var(--erp-muted)}.partner-contract button{grid-column:2;grid-row:1 / span 2}
 .partner-empty-inline{font-size:13px;color:var(--erp-muted);padding:18px;border:1px dashed var(--erp-border);border-radius:12px;text-align:center}
-@media(max-width:767.98px){.partner-page{padding:14px;min-height:auto;gap:14px}.partner-fields{grid-template-columns:1fr}.partner-actions{width:100%;display:grid;grid-template-columns:1fr auto;gap:8px}.partner-actions input{min-width:0;max-width:none;width:100%}.partner-actions .primary-button{grid-column:1/-1;width:100%;justify-content:center}.partner-detail{padding:16px}.partner-contract{grid-template-columns:1fr}.partner-contract button{grid-column:auto;grid-row:auto;justify-self:start}}
+@media(max-width:767.98px){.partner-page{padding:12px;min-height:auto;gap:14px;min-width:0;max-width:100%}.partner-fields{grid-template-columns:minmax(0,1fr)}.partner-actions{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.partner-actions input{min-width:0;max-width:none;width:100%;box-sizing:border-box}.partner-detail{padding:16px}.partner-contract{grid-template-columns:minmax(0,1fr)}.partner-contract button{grid-column:auto;grid-row:auto;justify-self:start}}
 </style>

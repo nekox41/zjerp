@@ -293,18 +293,15 @@ function applyHashOrDefault() {
     const st = sec === 'projects' ? (parts[2] || 'other') : null
     const idRaw = sec === 'projects' ? parts[3] : parts[2]
     const id = idRaw ? Number(idRaw) : null
-    mobileOrigin.value = 'business'
-    void navigate('business', sec, id, st)
+    void navigate('business', sec, id, st, { __fromHash: true })
     return
   }
   if (parts[0] === 'partner-maintenance' && parts[1]) {
-    mobileOrigin.value = 'business'
-    void navigate('partner-maintenance', parts[1], parts[2] ? Number(parts[2]) : null)
+    void navigate('partner-maintenance', parts[1], parts[2] ? Number(parts[2]) : null, null, { __fromHash: true })
     return
   }
   if (parts[0] === 'service-workflow') {
-    mobileOrigin.value = 'business'
-    void navigate('service-workflow', null, parts[1] ? Number(parts[1]) : null)
+    void navigate('service-workflow', null, parts[1] ? Number(parts[1]) : null, null, { __fromHash: true })
     return
   }
   if (['overview', 'equipment', 'identities', 'migration', 'system-status', 'pdf-color-split', 'inspection-templates'].includes(parts[0])) {
@@ -367,16 +364,24 @@ function goBackMobile() {
 }
 
 async function navigate(target, section = null, id = null, serviceType = null, extra = null) {
-  const currentRoot = mobileHub.value ? mobileHub.value : (['overview', 'equipment'].includes(tab.value) ? tab.value : null)
-  if (currentRoot) {
-    mobileOrigin.value = currentRoot
-    originHistoryDepth = erpHistoryDepth
-  } else if (!mobileOrigin.value) {
+  const fromHash = Boolean(extra && extra.__fromHash)
+  const cleanExtra = extra ? { ...extra } : null
+  if (cleanExtra && '__fromHash' in cleanExtra) delete cleanExtra.__fromHash
+  if (fromHash) {
     mobileOrigin.value = defaultOriginFor(target)
+    originHistoryDepth = -1
+  } else {
+    const currentRoot = mobileHub.value ? mobileHub.value : (['overview', 'equipment'].includes(tab.value) ? tab.value : null)
+    if (currentRoot) {
+      mobileOrigin.value = currentRoot
+      originHistoryDepth = erpHistoryDepth
+    } else if (!mobileOrigin.value) {
+      mobileOrigin.value = defaultOriginFor(target)
+    }
   }
   mobileTopbarAction.value = null
   if (!section && ['overview', 'equipment', 'identities', 'migration', 'system-status', 'pdf-color-split', 'inspection-templates'].includes(target)) {
-    sidebar(target)
+    sidebar(target, !fromHash)
     return
   }
   const allowed = {
@@ -397,18 +402,23 @@ async function navigate(target, section = null, id = null, serviceType = null, e
     navGroups.value.contracts = true
   }
   mobileHub.value = null
-  destination.value = { section, id, serviceType: section === 'projects' ? (serviceType || 'other') : (serviceType || null), ...(extra || {}) }
+  destination.value = { section, id, serviceType: section === 'projects' ? (serviceType || 'other') : (serviceType || null), ...(cleanExtra || {}) }
   tab.value = target
-  syncHistory('push')
+  syncHistory(fromHash ? 'replace' : 'push')
 }
 
 function sidebar(target, push = true) {
-  const currentRoot = mobileHub.value ? mobileHub.value : (['overview', 'equipment'].includes(tab.value) ? tab.value : null)
-  if (currentRoot) {
-    mobileOrigin.value = currentRoot
-    originHistoryDepth = erpHistoryDepth
-  } else {
+  if (!push) {
     mobileOrigin.value = defaultOriginFor(target)
+    originHistoryDepth = -1
+  } else {
+    const currentRoot = mobileHub.value ? mobileHub.value : (['overview', 'equipment'].includes(tab.value) ? tab.value : null)
+    if (currentRoot) {
+      mobileOrigin.value = currentRoot
+      originHistoryDepth = erpHistoryDepth
+    } else {
+      mobileOrigin.value = defaultOriginFor(target)
+    }
   }
   mobileTopbarAction.value = null
   navigationRequest++

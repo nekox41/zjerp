@@ -715,7 +715,8 @@ code {
 }
 
 @media (max-width: 767.98px) {
-  .migration-page { gap: 14px; }
+  .migration-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
+  .drop-card, .result-card, .migration-page .panel { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .sql-dropzone { flex-direction: column; align-items: flex-start; padding: 18px 16px; gap: 12px; }
   .option-grid, .stats-grid { grid-template-columns: 1fr; }
   .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

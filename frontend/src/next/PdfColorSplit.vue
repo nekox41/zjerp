@@ -462,7 +462,8 @@ onBeforeUnmount(clearPreview)
 .type-badge.color { background: var(--erp-accent-soft); color: var(--erp-accent); }
 
 @media (max-width: 767.98px) {
-  .color-split-page { gap: 14px; }
+  .color-split-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
+  .upload-card, .output-card, .preview-panel { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .pdf-dropzone { flex-direction: column; align-items: flex-start; padding: 18px 16px; gap: 12px; }
   .sens-options { grid-template-columns: 1fr; }
   .sens-row > .secondary-button { justify-self: stretch; width: 100%; justify-content: center; }
