@@ -42,3 +42,7 @@ erp:
     protocol: ${ERP_UPNP_PROTOCOL:TCP}
     lease-seconds: ${ERP_UPNP_LEASE_SECONDS:3600}
     description: ${ERP_UPNP_DESCRIPTION:ZJERP-Next}
+
+app:
+  public-base-url: ${APP_PUBLIC_BASE_URL:http://zjxf.aameow.com:8089}
+  upload-dir: ${APP_UPLOAD_DIR:./uploads/equipment}

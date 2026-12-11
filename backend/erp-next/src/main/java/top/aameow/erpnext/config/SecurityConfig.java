@@ -38,6 +38,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/error", "/api/auth/login", "/api/bootstrap/**", "/actuator/health").permitAll()
+                .requestMatchers("/api/public/equipment/**", "/e/*").permitAll()
                 .anyRequest().authenticated())
             .addFilterBefore(tokenFilter, UsernamePasswordAuthenticationFilter.class)
             .build();

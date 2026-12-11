@@ -11,6 +11,7 @@ import OverviewStats from './OverviewStats.vue'
 import MigrationConsole from './MigrationConsole.vue'
 import SystemStatus from './SystemStatus.vue'
 import PdfColorSplit from './PdfColorSplit.vue'
+import EquipmentManagement from './EquipmentManagement.vue'
 
 const loading = ref(true)
 const submitting = ref(false)
@@ -39,10 +40,10 @@ const pageTitle = computed(()=>{
     ? (destination.value?.serviceType==='maintenance'?'维保项目':'其他技术服务')
     : ({employees:'员工档案',customers:'甲方管理',contracts:'合同管理'})[destination.value?.section]||'业务档案'
   if(tab.value==='partner-maintenance')return ({partners:'中间人管理',links:'合同关联与附件',leadership:'项目人员',maintenance:'维保项目详情'})[destination.value?.section]||'中间人管理'
-  return ({overview:'首页',identities:'账户管理',migration:'数据迁移','system-status':'系统状态','pdf-color-split':'分色打印','service-workflow':'技术服务交付','inspection-templates':'检测报告模板'})[tab.value]||'首页'
+  return ({overview:'首页',equipment:'设备管理',identities:'账户管理',migration:'数据迁移','system-status':'系统状态','pdf-color-split':'分色打印','service-workflow':'技术服务交付','inspection-templates':'检测报告模板'})[tab.value]||'首页'
 })
 async function navigate(target, section=null, id=null, serviceType=null, extra=null) {
-  if (!section && ['overview','identities','migration','system-status','pdf-color-split','inspection-templates'].includes(target)) {
+  if (!section && ['overview','equipment','identities','migration','system-status','pdf-color-split','inspection-templates'].includes(target)) {
     sidebar(target)
     return
   }
@@ -197,6 +198,7 @@ onMounted(refresh)
       <div class="brand"><img class="brand-icon" src="/next-favicon.svg" alt="" width="36" height="36"><span>众基 ERP</span></div>
       <div class="side-caption">工作空间</div>
       <button :class="{active:tab==='overview'}" @click="sidebar('overview')"><span>⌂</span>首页</button>
+      <button v-if="can('workspace:read')" :class="{active:tab==='equipment'}" @click="sidebar('equipment')"><span>⚙</span>设备管理</button>
       <template v-if="can('contract:read')||can('project:read')||can('maintenance:read')">
         <button type="button" class="side-caption side-toggle" :aria-expanded="navGroups.contracts" @click="navGroups.contracts=!navGroups.contracts">
           <span>合同与项目</span><i class="side-chevron" :class="{open:navGroups.contracts}">›</i>
@@ -276,6 +278,7 @@ onMounted(refresh)
         <AccountManagement v-else-if="tab==='identities'&&can('identity:write')" :user-id="user.id" @self-changed="logout" @updated="loadWorkspace"/>
         <MigrationConsole v-else-if="tab==='migration'&&can('identity:write')" @migrated="loadWorkspace" @navigate="navigate" />
         <SystemStatus v-else-if="tab==='system-status'&&can('identity:write')" />
+        <EquipmentManagement v-else-if="tab==='equipment'&&can('workspace:read')" />
         <PdfColorSplit v-else-if="tab==='pdf-color-split'&&can('workspace:read')" />
         <PartnerMaintenance v-else-if="tab==='partner-maintenance'" :key="navigationKey" :permissions="user.permissions" :destination="destination" @navigate="navigate" />
         <InspectionTemplateLibrary v-else-if="tab==='inspection-templates'&&can('report:template:write')" :permissions="user.permissions"/>

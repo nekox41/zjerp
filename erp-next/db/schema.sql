@@ -1041,3 +1041,33 @@ CREATE TABLE erp_system_setting (
   setting_value TEXT NOT NULL,
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
+
+CREATE TABLE equipment (
+  id BIGSERIAL PRIMARY KEY,
+  equipment_code VARCHAR(32) NOT NULL UNIQUE,
+  qr_token VARCHAR(16) NOT NULL UNIQUE,
+  equipment_type VARCHAR(64) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'AVAILABLE',
+  current_holder_name VARCHAR(64),
+  borrowed_at TIMESTAMPTZ,
+  photo_path VARCHAR(255),
+  remark VARCHAR(255),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT ck_equipment_status CHECK (status IN ('AVAILABLE', 'IN_USE'))
+);
+
+CREATE TABLE equipment_borrow_log (
+  id BIGSERIAL PRIMARY KEY,
+  equipment_id BIGINT NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
+  action VARCHAR(16) NOT NULL,
+  holder_name VARCHAR(64) NOT NULL,
+  operator_name VARCHAR(64),
+  note VARCHAR(255),
+  operated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT ck_equipment_borrow_log_action CHECK (action IN ('BORROW', 'RETURN'))
+);
+
+CREATE INDEX idx_equipment_borrow_log_eq_time
+  ON equipment_borrow_log (equipment_id, operated_at DESC);
+
