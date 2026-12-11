@@ -61,7 +61,7 @@ onMounted(load)
  <label>账号<input v-model.trim="form.username" :readonly="!!dialog.item" required maxlength="100" autocomplete="off"></label>
  </div><div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>{{dialog.item?'新密码（可选）':'密码'}}<input v-model="form.password" type="password" :required="!dialog.item" minlength="12" maxlength="72" autocomplete="new-password" placeholder="至少 12 个字符"></label>
  <label>权限<select v-model="form.role" :disabled="superAccount"><option v-if="superAccount" value="admin">超级账户（admin）</option><option value="employee">普通员工</option><option value="manager">管理人员</option></select></label>
- <p class="muted account-role-help">{{form.role==='employee'?'日常业务、现场记录、报告编制与本人报账；不可审核签发或管理账户。':form.role==='manager'?'业务管理、审核签发与财务管理；不可管理账户或迁移。':'唯一超级账户，不可停用或降级。'}}</p>
+ <p class="muted account-role-help">{{form.role==='admin'?'唯一超级账户，拥有全部业务与系统管理权限，不可停用或降级。':'管理人员与普通员工权限一致，可访问除系统管理外的所有业务、档案与工具页面并执行操作；不可管理账户、查看系统状态或执行数据迁移。'}}</p>
  <label v-if="dialog.item&&!superAccount">状态<select v-model="form.status"><option value="active">启用</option><option value="disabled">停用</option></select></label>
  <button type="submit" class="primary-button" :disabled="busy">保存</button></div>
  </form></template></FormDialog>

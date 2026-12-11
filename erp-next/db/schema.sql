@@ -925,9 +925,7 @@ INSERT INTO erp_permission(code,name) VALUES
 
 INSERT INTO erp_role_permission(role_id,permission_id) SELECT r.id,p.id FROM erp_role r CROSS JOIN erp_permission p WHERE r.code='admin';
 
-INSERT INTO erp_role_permission(role_id,permission_id) SELECT r.id,p.id FROM erp_role r CROSS JOIN erp_permission p WHERE r.code='manager' AND p.code NOT LIKE 'identity:%' AND p.code NOT LIKE 'organization:write';
-
-INSERT INTO erp_role_permission(role_id,permission_id) SELECT r.id,p.id FROM erp_role r JOIN erp_permission p ON p.code IN ('workspace:read','project:read','service:read','service:visit:read','service:visit:write','report:read','report:write','report:photo:read','report:photo:write','file:read','file:upload','maintenance:read','maintenance:write','employee:read','employee:write','partner:read','partner:write') WHERE r.code='employee';
+INSERT INTO erp_role_permission(role_id,permission_id) SELECT r.id,p.id FROM erp_role r CROSS JOIN erp_permission p WHERE r.code IN ('manager','employee') AND p.code NOT LIKE 'identity:%';
 
 INSERT INTO erp_maintenance_card_sequence VALUES (1,0);
 
