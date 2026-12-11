@@ -1,12 +1,11 @@
 <script setup>
 import FormDialog from './FormDialog.vue'
 import FileDropzone from './FileDropzone.vue'
-import {computed,onMounted,ref,nextTick} from 'vue'
+import {computed,onMounted,ref} from 'vue'
 import {api,downloadFile} from './api'
-import StructuredInspectionEditor from './StructuredInspectionEditor.vue'
 const props=defineProps({permissions:{type:Array,default:()=>[]}})
 const can=p=>props.permissions.includes(p)
-const structuredEditor=ref(null),structuredOpen=ref(false),starterOpen=ref(false)
+const starterOpen=ref(false)
 const starter=ref({name:'消防检测公共基础模板',notes:'',sections:['buildings','instruments','summaries'],confirmed:false})
 const starterSections=[['buildings','建筑单体'],['facilities','共用设施'],['instruments','检测仪器'],['summaries','系统判定汇总']]
 async function createStarter(){
@@ -14,16 +13,8 @@ async function createStarter(){
  busy.value=true;error.value='';notice.value=''
  try{const r=await api('/inspection-templates/starter',{method:'POST',body:JSON.stringify(starter.value)});notice.value='已建立空白基础模板 v'+r.revisionNo+'，可下载到 Word 修改公司版式。';starter.value.confirmed=false;await load()}catch(e){error.value=e.message}finally{busy.value=false}
 }
-async function editStructured(t,event){const origin=event?.currentTarget?.getBoundingClientRect();structuredOpen.value=true;await nextTick();await structuredEditor.value?.clone(t);structuredEditor.value?.open(origin)}
-async function newStructured(event){const origin=event.currentTarget.getBoundingClientRect();structuredOpen.value=true;await nextTick();structuredEditor.value?.open(origin)}
 const rows=ref([]),busy=ref(false),error=ref(''),notice=ref(''),query=ref(''),file=ref(null)
-const form=ref({kind:'system',system:'',name:'',notes:'',cleanConfirmed:false,standardIds:[]})
-const standardQuery=ref(''),standardRows=ref([]),standardLabels=ref({})
-async function searchStandards(){
- try{const result=await api('/fire-standards?q='+encodeURIComponent(standardQuery.value)+'&limit=100');standardRows.value=result.rows.filter(s=>s.active&&s.verified);for(const s of standardRows.value)standardLabels.value[s.id]=s.standard_no+' '+s.edition+' · '+s.title}catch(e){error.value=e.message}
-}
-function addStandard(s){if(!form.value.standardIds.includes(s.id))form.value.standardIds.push(s.id)}
-function removeStandard(id){form.value.standardIds=form.value.standardIds.filter(x=>x!==id)}
+const form=ref({kind:'system',system:'',name:'',notes:'',cleanConfirmed:false})
 const systems=computed(()=>[...new Set(['火灾自动报警系统','消防给水系统','消火栓系统','自动喷水灭火系统','防烟排烟系统','消防应急照明和疏散指示系统','防火分隔设施','电气火灾监控系统','消防电源监控系统','火灾警报和消防应急广播系统','消防专用电话系统','消防电梯','消防供配电设施','建筑灭火器',...rows.value.map(x=>x.system_name).filter(Boolean)])])
 const filtered=computed(()=>rows.value.filter(x=>(x.template_name+' '+x.system_name+' '+x.original_name).includes(query.value.trim())))
 async function load(){try{rows.value=await api('/inspection-templates?includeInactive=true')}catch(e){error.value=e.message}}
@@ -44,15 +35,14 @@ async function toggle(row){
  busy.value=true;error.value=''
  try{await api('/inspection-templates/'+row.id+'/active',{method:'PUT',body:JSON.stringify({active:!row.active})});await load()}catch(e){error.value=e.message}finally{busy.value=false}
 }
-function newVersion(row){form.value={kind:row.template_kind,system:row.system_name,name:row.template_name,notes:row.notes||'',cleanConfirmed:false,standardIds:(row.recommendedStandards||[]).filter(s=>s.active&&s.verified).map(s=>s.id)};for(const s of row.recommendedStandards||[])standardLabels.value[s.id]=s.standard_no+' '+s.edition+' · '+s.title;file.value=null}
+function newVersion(row){form.value={kind:row.template_kind,system:row.system_name,name:row.template_name,notes:row.notes||'',cleanConfirmed:false};file.value=null}
 async function download(row){try{await downloadFile(row.file_id,row.original_name)}catch(e){error.value=e.message}}
-onMounted(async()=>{await load();if(can('report:read'))await searchStandards()})
+onMounted(load)
 </script>
 <template>
 <section class="tpl-page">
  <header><h2>检测报告模板库</h2><p>公共基础模板 + 独立消防系统章节。选择章节组合报告，历史版本不覆盖。</p></header>
  <p v-if="error" role="alert" class="tpl-error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
- <div v-if="can('file:upload')" class="tpl-panel"><button type="button" @click="newStructured">网页建立系统检测模板</button><StructuredInspectionEditor v-show="false" ref="structuredEditor" :systems="systems" @saved="load"/></div>
  <div v-if="can('file:upload')" class="tpl-panel"><button @click="starterOpen=!starterOpen">{{starterOpen?'收起基础模板生成器':'建立空白公共基础模板'}}</button>
  <FormDialog v-if="starterOpen" title="生成公共模板" :steps="['模板信息','生成确认']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="starterOpen=false" save-label="生成">
 <template #default="{step,finish}"><form class="tpl-form" @submit.prevent="finish(()=>createStarter())">
@@ -70,7 +60,7 @@ onMounted(async()=>{await load();if(can('report:read'))await searchStandards()})
  <div class="tpl-panel">
   <h3>建立 / 更新 Word 模板</h3>
   <p>基础 Word 模板保留封面、工程资料、通用报告内容、页眉页脚，在需要插入系统章节的位置单独放置 <code v-text="'{{erp.systemSections}}'"></code>。可在章节前单独放置 <code v-text="'{{erp.toc}}'"></code> 生成 Word 原生目录域，打开 Word 后更新整个目录并核对页码。系统模板仅包含本系统的检测表格和纯文本说明，不含现场照片、签章、链接、自动编号或跨文档部件。复杂合并表格可保留，请从同一基础 Word 模板建立章节，确保样式一致。标准要求由公司人工确认，检测结果与结论不能预填旧项目数据。</p>
-  <FormDialog v-if="can('file:upload')" title="上传报告模板" :steps="['模板基本信息','规范关联与确认']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本">
+  <FormDialog v-if="can('file:upload')" title="上传报告模板" :steps="['模板基本信息','确认保存']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本">
 <template #default="{step,finish}"><form @submit.prevent="finish(()=>save())" class="tpl-form">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>模板类型<select v-model="form.kind"><option value="base">基础报告</option><option value="system">系统章节</option></select></label>
@@ -80,14 +70,13 @@ onMounted(async()=>{await load();if(can('report:read'))await searchStandards()})
 <label class="wide">版本备注<textarea v-model="form.notes" maxlength="1000" rows="2"></textarea></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<div v-if="can('report:read')" class="wide"><h4>模板参考规范（非强制选用）</h4><p>记录该模板的编制依据；项目仍须独立确认适用版本。仅可关联已核验版本。</p><div v-for="id in form.standardIds" :key="id" class="tpl-actions">{{standardLabels[id]||id}} <button type="button" @click="removeStandard(id)">移除</button></div><div class="tpl-actions"><input v-model="standardQuery" placeholder="规范名称或编号" @keydown.enter.prevent="searchStandards"><button type="button" @click="searchStandards">搜索规范</button></div><details><summary>已核验候选 {{standardRows.length}}</summary><div v-for="s in standardRows" :key="s.id" class="tpl-actions"><small>{{s.standard_no}} {{s.edition}} · {{s.title}}</small><button type="button" :disabled="form.standardIds.includes(s.id)" @click="addStandard(s)">关联</button></div></details></div>
 <label class="wide check"><input type="checkbox" v-model="form.cleanConfirmed">已人工确认清除旧项目信息、检测部位、结果、判定、照片和签署等不应复用的内容。</label>
 <button class="primary" :disabled="busy||!file||!form.cleanConfirmed">保存新版本</button>
 </div>
 </form></template></FormDialog><p v-else>当前角色没有上传文件权限，仅能维护已存在模板的启用状态。</p>
  </div>
  <div class="tpl-panel"><h3>模板版本</h3><input v-model="query" placeholder="搜索系统、模板、文件名称"><p v-if="!filtered.length">暂无模板，请先准备空白 Word 原件。</p>
-  <article v-for="t in filtered" :key="t.id"><div><b>{{t.system_name||'公共基础'}} · {{t.template_name}} · v{{t.revision_no}}</b><small>{{t.original_name}} · {{(t.byte_size/1024).toFixed(0)}} KB · {{t.active?'启用':'停用'}}</small><small v-if="t.item_count">网页检测项目 {{t.item_count}} 项</small><small>{{t.notes||'无版本备注'}} · {{t.sha256.slice(0,16)}}</small><small v-if="t.recommendedStandards?.length">参考规范：{{t.recommendedStandards.map(s=>s.standard_no+' '+s.edition+(s.active?'':'（停用）')).join('、')}}</small></div><div class="tpl-actions"><button v-if="can('file:read')" @click="download(t)">下载模板</button><button v-if="t.item_count&&can('file:upload')" @click="editStructured(t,$event)">编辑检测项目 / 新修订</button><button v-else @click="newVersion(t)">新增修订</button><button :disabled="busy" @click="toggle(t)">{{t.active?'停用':'启用'}}</button></div></article>
+  <article v-for="t in filtered" :key="t.id"><div><b>{{t.system_name||'公共基础'}} · {{t.template_name}} · v{{t.revision_no}}</b><small>{{t.original_name}} · {{(t.byte_size/1024).toFixed(0)}} KB · {{t.active?'启用':'停用'}}</small><small>{{t.notes||'无版本备注'}} · {{t.sha256.slice(0,16)}}</small></div><div class="tpl-actions"><button v-if="can('file:read')" @click="download(t)">下载模板</button><button @click="newVersion(t)">新增修订</button><button :disabled="busy" @click="toggle(t)">{{t.active?'停用':'启用'}}</button></div></article>
  </div>
 </section>
 </template>

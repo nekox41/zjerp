@@ -65,17 +65,17 @@ public class MaintenanceProjectController {
     public List<Map<String,Object>> list(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="all") String cardStatus){
         String term="%"+q.trim()+"%";
         return jdbc.queryForList("""
-            SELECT p.id,p.project_no,p.name,p.customer_id,c.name customer_name,p.service_type,p.planned_start,p.planned_end,p.status,
+            SELECT p.id,p.project_no,p.external_project_no,p.name,p.customer_id,c.name customer_name,p.service_type,p.planned_start,p.planned_end,p.status,
                    p.manager_employee_id,m.full_name manager_name,p.technical_lead_employee_id,t.full_name technical_lead_name,
                    (SELECT COUNT(*) FROM erp_maintenance_card mc WHERE mc.project_id=p.id) card_count,
                    EXISTS(SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id) card_generated,
                    EXISTS(SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE) card_mailed
             FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id
             LEFT JOIN erp_employee m ON m.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
-            WHERE p.service_type='maintenance' AND (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR COALESCE(c.name,'') ILIKE ?)
+            WHERE p.service_type='maintenance' AND (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)
             """+cardFilterSql(cardStatus)+"""
             ORDER BY p.id DESC
-            """,q.trim(),term,term,term);
+            """,q.trim(),term,term,term,term);
     }
     @GetMapping("/{id}") @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public Map<String,Object> get(@PathVariable long id){return project(id);}

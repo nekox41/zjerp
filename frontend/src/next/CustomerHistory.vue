@@ -94,7 +94,7 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
         <small>{{statusLabels[r.status]||r.status||''}}</small>
       </div>
       <small>{{[r.contract_no,r.project_no,r.report_no,r.project_name,r.visit_date,r.repair_date,typeLabels[r.visit_type||r.service_type]||r.visit_type||r.service_type,r.staff_names].filter(Boolean).join(' · ')}}</small>
-      <small v-if="r.starts_on||r.ends_on||r.planned_start||r.planned_end">{{r.starts_on||r.planned_start||'—'}} 至 {{r.ends_on||r.planned_end||'—'}}</small>
+      <small v-if="r.starts_on||r.ends_on||r.planned_start||r.planned_end">{{(r.ends_on||r.planned_end)?((r.starts_on||r.planned_start||'—')+' 至 '+(r.ends_on||r.planned_end||'—')):(r.starts_on||r.planned_start)}}</small>
       <p v-if="r.summary||r.description||r.notes">{{r.summary||r.description||r.notes}}</p>
       <p v-if="r.result_summary">结果：{{r.result_summary}}</p>
       <small v-if="r.current_version_no||r.version_no">版本 {{r.current_version_no||r.version_no}}</small>

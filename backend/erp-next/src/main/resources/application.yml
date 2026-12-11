@@ -35,3 +35,10 @@ erp:
     session-hours: 12
     max-failed-logins: 5
     lock-minutes: 10
+  upnp:
+    enabled: ${ERP_UPNP_ENABLED:true}
+    external-port: ${ERP_UPNP_EXTERNAL_PORT:8089}
+    internal-port: ${ERP_UPNP_INTERNAL_PORT:8089}
+    protocol: ${ERP_UPNP_PROTOCOL:TCP}
+    lease-seconds: ${ERP_UPNP_LEASE_SECONDS:3600}
+    description: ${ERP_UPNP_DESCRIPTION:ZJERP-Next}

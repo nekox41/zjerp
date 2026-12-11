@@ -335,9 +335,9 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    </div>
   </div>
   <div class="mp-table-wrap"><table class="mp-table">
-   <thead><tr><th>项目编号</th><th>项目名称</th><th>甲方</th><th>维保服务日期</th><th>项目负责人</th><th>技术负责人</th><th>维保卡状态</th><th>操作</th></tr></thead>
+   <thead><tr><th>项目编号</th><th>其他编号</th><th>项目名称</th><th>甲方</th><th>维保服务日期</th><th>项目负责人</th><th>技术负责人</th><th>维保卡状态</th><th>操作</th></tr></thead>
    <tbody><tr v-for="p in rows" :key="p.id">
-    <td class="mp-number">{{p.project_no}}</td><td class="mp-name">{{p.name}}</td><td>{{p.customer_name||'暂未指定'}}</td>
+    <td class="mp-number">{{p.project_no}}</td><td>{{p.external_project_no||'—'}}</td><td class="mp-name">{{p.name}}</td><td>{{p.customer_name||'暂未指定'}}</td>
     <td>{{date(p.planned_start)}} 至 {{date(p.planned_end)}}</td><td>{{p.manager_name||'未分配'}}</td><td>{{p.technical_lead_name||'未分配'}}</td>
     <td><span class="mp-status" :class="{generated:p.card_generated,mailed:p.card_mailed}">{{cardLabel(p)}}</span><small v-if="p.card_count" class="mp-count">{{p.card_count}} 张</small></td>
     <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
@@ -348,7 +348,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  <section v-else class="mp-workspace">
   <template v-if="selectedProject">
    <section class="panel mp-panel">
-    <div class="mp-workspace-head"><div><button type="button" class="mp-back" @click="backToList">← 返回维保项目</button><h3>{{selectedProject.name}}</h3><p>{{selectedProject.project_no}} · {{selectedProject.customer_name||'暂未指定甲方'}}</p></div>
+    <div class="mp-workspace-head"><div><button type="button" class="mp-back" @click="backToList">← 返回维保项目</button><h3>{{selectedProject.name}}</h3><p>{{selectedProject.project_no}}<template v-if="selectedProject.external_project_no"> · 其他编号 {{selectedProject.external_project_no}}</template> · {{selectedProject.customer_name||'暂未指定甲方'}}</p></div>
      <span class="mp-status" :class="{generated:workspaceCardGenerated,mailed:workspaceCardMailed}">{{workspaceCardLabel}}</span>
     </div>
     <form class="mp-form" @submit.prevent="saveProject">

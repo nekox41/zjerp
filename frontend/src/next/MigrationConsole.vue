@@ -1,35 +1,716 @@
 <script setup>
-import {computed,onMounted,ref} from 'vue'
-import {api} from './api'
-const config=ref(null),sourceStatus=ref(null),detecting=ref(false),scan=ref(null),preview=ref(null),ledger=ref(null),busy=ref(false),error=ref(''),query=ref('')
-const tables=computed(()=>{const q=query.value.trim().toLowerCase();return (scan.value?.tables||[]).filter(t=>!q||t.table.toLowerCase().includes(q))})
-const labels={review_mapping:'待业务映射',security_review:'账号权限专项核查',deferred_archive:'暂缓业务原样保全',preserve_raw:'原样保全/人工核查'}
-async function detect(){
- if(detecting.value)return
- detecting.value=true;sourceStatus.value=null;scan.value=null;preview.value=null
- try{sourceStatus.value=await api('/migration/source-status')}catch(e){sourceStatus.value={state:'unavailable',message:'检测请求失败：'+e.message}}finally{detecting.value=false}
+import { computed, onMounted, ref } from 'vue'
+import { api } from './api'
+
+const emit = defineEmits(['migrated', 'navigate'])
+
+const dragging = ref(false)
+const fileInput = ref(null)
+const selectedFile = ref(null)
+const analyzing = ref(false)
+const executing = ref(false)
+const loadingRuns = ref(false)
+const error = ref('')
+const notice = ref('')
+const analysis = ref(null)
+const executionResult = ref(null)
+const ledger = ref({ runs: [], mapped: [] })
+const tableQuery = ref('')
+const showTables = ref(false)
+const sampleTab = ref('contracts')
+
+const options = ref({
+  migrateUsers: true,
+  autoCreateMaintenanceProjects: true,
+  syncMaintenanceCards: true,
+  syncLegacyDocuments: true,
+  syncNumberPools: true
+})
+
+const filteredTables = computed(() => {
+  const q = tableQuery.value.trim().toLowerCase()
+  return (analysis.value?.tables || []).filter(t => !q || t.table.toLowerCase().includes(q))
+})
+
+const serviceLabels = {
+  maintenance: '消防维保',
+  fire_inspection: '消防检测',
+  fire_assessment: '消防评定',
+  fire_evaluation: '消防评估',
+  other: '其他服务'
 }
-async function load(){error.value='';try{[config.value,ledger.value]=await Promise.all([api('/migration/config'),api('/migration/runs')]);await detect()}catch(e){error.value=e.message}}
-async function scanSource(){busy.value=true;error.value='';scan.value=null;preview.value=null;try{scan.value=await api('/migration/scan')}catch(e){error.value=e.message}finally{busy.value=false}}
-async function open(t){busy.value=true;error.value='';preview.value=null;try{preview.value=await api('/migration/tables/'+encodeURIComponent(t.table))}catch(e){error.value=e.message}finally{busy.value=false}}
-onMounted(load)
+
+const dispositionLabels = {
+  mapped: '自动映射',
+  reference: '辅助参照',
+  ignored: '安全跳过'
+}
+
+const entityLabels = {
+  erp_identity: '系统登录账号',
+  erp_employee: '员工档案',
+  erp_maintenance_contact: '维保常用电话',
+  erp_partner: '中间人 / 合作方',
+  erp_customer: '甲方单位',
+  erp_contract: '合同档案',
+  erp_project: '工作项目（来自 zj_work_project）',
+  erp_project_auto_wb: '自动补齐的维保项目',
+  erp_maintenance_card_legacy_number: '维保卡防重号记录',
+  erp_maintenance_card: '历史维保公示卡',
+  erp_legacy_project_document: '历史项目文档与报告',
+  erp_number_pool: '项目/合同编号池'
+}
+
+const actionLabels = {
+  inserted: '新增',
+  reused: '已存在更新/复用',
+  matched: '按名称匹配关联',
+  registered: '登记卡号',
+  reserved_only: '仅登记卡号（未匹配合同项目）',
+  skipped: '跳过',
+  skipped_admin: '保留超级账户',
+  skipped_deleted: '跳过已删除账号',
+  synced: '已同步'
+}
+
+function formatBytes(n) {
+  if (!Number.isFinite(n)) return '—'
+  if (n < 1024) return n + ' B'
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
+  return (n / (1024 * 1024)).toFixed(2) + ' MB'
+}
+
+function formatStatsEntries(countsObj) {
+  if (!countsObj) return []
+  return Object.entries(countsObj).map(([entity, breakdown]) => ({
+    entity,
+    label: entityLabels[entity] || entity,
+    parts: Object.entries(breakdown || {}).map(([k, v]) => `${actionLabels[k] || k} ${v}`)
+  }))
+}
+
+async function loadRuns() {
+  loadingRuns.value = true
+  try {
+    ledger.value = await api('/migration/runs')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loadingRuns.value = false
+  }
+}
+
+function appendOptions(formData) {
+  formData.append('migrateUsers', String(options.value.migrateUsers))
+  formData.append('autoCreateMaintenanceProjects', String(options.value.autoCreateMaintenanceProjects))
+  formData.append('syncMaintenanceCards', String(options.value.syncMaintenanceCards))
+  formData.append('syncLegacyDocuments', String(options.value.syncLegacyDocuments))
+  formData.append('syncNumberPools', String(options.value.syncNumberPools))
+}
+
+async function handleFile(file) {
+  if (!file) return
+  selectedFile.value = file
+  executionResult.value = null
+  error.value = ''
+  notice.value = ''
+  await analyzeSelectedFile()
+}
+
+async function analyzeSelectedFile() {
+  if (!selectedFile.value || analyzing.value || executing.value) return
+  analyzing.value = true
+  error.value = ''
+  try {
+    const fd = new FormData()
+    fd.append('file', selectedFile.value)
+    appendOptions(fd)
+    analysis.value = await api('/migration/sql/analyze', { method: 'POST', body: fd })
+  } catch (e) {
+    analysis.value = null
+    error.value = e.message
+  } finally {
+    analyzing.value = false
+  }
+}
+
+async function executeMigration() {
+  if (!analysis.value || executing.value || analyzing.value) return
+  executing.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const fd = new FormData()
+    if (analysis.value.stagingId) {
+      fd.append('stagingId', analysis.value.stagingId)
+      fd.append('expectedSha256', analysis.value.archiveSha256 || '')
+    } else if (selectedFile.value) {
+      fd.append('file', selectedFile.value)
+    }
+    appendOptions(fd)
+    const res = await api('/migration/sql/execute', { method: 'POST', body: fd })
+    executionResult.value = res
+    notice.value = `数据迁移已完成（批次 #${res.runId}，耗时 ${res.durationMs} ms）`
+    await loadRuns()
+    emit('migrated')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    executing.value = false
+  }
+}
+
+function onDrop(e) {
+  dragging.value = false
+  const file = e.dataTransfer?.files?.[0]
+  if (file) void handleFile(file)
+}
+
+function onPick(e) {
+  const file = e.target?.files?.[0]
+  if (file) void handleFile(file)
+  e.target.value = ''
+}
+
+function resetSelection() {
+  selectedFile.value = null
+  analysis.value = null
+  executionResult.value = null
+  error.value = ''
+  notice.value = ''
+}
+
+onMounted(loadRuns)
 </script>
+
 <template>
-<section class="migration-panel">
- <h2>旧版数据迁移</h2><p>新版独立运行，旧库不是启动条件。打开本页自动检查已配置来源（原 server 或隔离副本），仅只读检测；实际迁移必须由管理员明确确认，并通过只读归档和预演。</p>
- <div v-if="error" role="alert" class="migration-error">{{error}}</div>
- <div v-if="config" class="migration-card"><h3>旧数据库检测</h3><div class="migration-meta"><span>来源：{{config.sourceSchema}}</span><span>目标：{{config.targetSchema}}</span><span>{{detecting?'正在检测…':sourceStatus?.state==='available'?'发现旧版数据':sourceStatus?.state==='empty'?'旧库为空':sourceStatus?.state==='no_business_rows'?'未发现已知业务记录':sourceStatus?.state==='unrecognized'?'待核对来源':sourceStatus?.state==='not_configured'?'未配置':sourceStatus?.state==='missing'?'不存在':'暂不可用'}}</span></div><p v-if="sourceStatus">{{sourceStatus.message}}<template v-if="sourceStatus.baseTables!==undefined">（可见实体表 {{sourceStatus.baseTables}}）</template></p><p v-if="sourceStatus?.populatedBusinessTables?.length">已有记录的业务表：{{sourceStatus.populatedBusinessTables.join('、')}}</p><p v-if="config.mode==='existing-server-read-only'">旧 server 与 erp_next 可以位于同一个 MySQL 实例，旧库只读。迁移前停止旧应用写入并备份 SQL 和附件。</p><button :disabled="busy||detecting||!['available','no_business_rows','unrecognized'].includes(sourceStatus?.state)" @click="scanSource">{{busy?'正在读取…':'扫描源库表及冲突'}}</button><button :disabled="busy||detecting" @click="load">重新检测</button></div>
- <div class="migration-card"><h3>导入旧版 SQL（可选）</h3><p>未安装过旧版可直接跳过本页。若有 SQL 备份，在部署主机仓库目录执行以下命令；仅在独立新建的 MySQL 实例内按需建立 server 数据库。已有旧版共享实例不会被 SQL 导入覆盖。请使用单 schema 导出，不含 USE server 或全局管理语句。</p><pre>bash deploy.sh legacy-import /path/to/legacy.sql</pre><p>导入后点击重新检测，并复制旧附件。部署脚本优先复用已识别的旧版 MySQL；不自动搜索网络或尝试密码。网页不直接执行任意 SQL。</p><p>迁移需依次归档、审核映射、预演、明确确认和核对，不随部署执行。</p></div>
- <div v-if="ledger" class="migration-card"><h3>隔离试迁移账本</h3><p>通过仓库离线工具 专用试迁移环境及 new-plan / preview / apply / reconcile 执行。网页仅显示已提交批次与映射，不直接写入旧数据库。</p><div v-if="!ledger.runs.length">尚无提交的迁移批次</div><details v-for="r in ledger.runs" :key="r.id"><summary>批次 #{{r.id}} · {{r.source_namespace}} · {{r.created_at}}</summary><p>档案 SHA256：{{r.archive_sha256}}</p><p>审核映射 SHA256：{{r.decision_sha256}}</p><pre>{{typeof r.summary_json==='string'?r.summary_json:JSON.stringify(r.summary_json,null,2)}}</pre></details><div v-if="ledger.mapped.length" class="migration-scroll"><table><thead><tr><th>来源</th><th>旧表</th><th>新版表</th><th>映射数量</th></tr></thead><tbody><tr v-for="m in ledger.mapped" :key="m.source_namespace+'-'+m.source_table+'-'+m.target_table"><td>{{m.source_namespace}}</td><td>{{m.source_table}}</td><td>{{m.target_table}}</td><td>{{m.mapped_count}}</td></tr></tbody></table></div></div>
- <template v-if="scan">
-  <div class="migration-card"><h3>扫描结果</h3><div class="migration-meta"><span>实体表 {{scan.baseTables}}</span><span>已计数记录 {{scan.countedRows}}</span><span>计数失败 {{scan.failedCounts}}</span></div><p>无法读取或未纳入自动映射的表不会被视作空表或允许丢弃。视图仅记录结构，不重复迁移其行。</p></div>
-  <div class="migration-card"><h3>冲突与人工核查</h3><table><thead><tr><th>检查</th><th>数量 / 问题</th></tr></thead><tbody><tr v-for="c in scan.conflicts" :key="c.key"><td>{{c.description}} <small>{{c.key}}</small></td><td :class="{'migration-error':c.error||c.count>0}">{{c.error||c.count}}</td></tr></tbody></table></div>
-  <div class="migration-card"><h3>表级数据清单</h3><input v-model="query" placeholder="筛选表名"><div class="migration-scroll"><table><thead><tr><th>表</th><th>类型</th><th>记录数</th><th>处理方式</th><th>操作</th></tr></thead><tbody><tr v-for="t in tables" :key="t.table"><td>{{t.table}}</td><td>{{t.type}}</td><td>{{t.error||(t.rows??'—')}}</td><td>{{labels[t.disposition]}}</td><td><button v-if="t.previewAllowed" :disabled="busy" @click="open(t)">预览</button></td></tr></tbody></table></div></div>
- </template>
- <div v-if="preview" class="migration-card"><h3>{{preview.table}} · 前 {{preview.limit}} 条</h3><p>仅作业务核查，长文本截断；凭证、文件路径、快照等敏感字段不展示。完整原始数据以离线备份为准。</p><div class="migration-scroll"><table><thead><tr><th v-for="c in preview.columns" :key="c">{{c}}</th></tr></thead><tbody><tr v-for="(row,i) in preview.rows" :key="i"><td v-for="c in preview.columns" :key="c">{{row[c]??'—'}}</td></tr></tbody></table></div><button @click="preview=null">关闭预览</button></div>
-</section>
+  <section class="migration-page">
+    <div class="section-heading">
+      <div>
+        <h2>旧版 SQL 数据迁移</h2>
+        <p>将旧版系统（MySQL）导出的 <code>.sql</code> 文件直接拖入下方区域，系统将自动解析表结构、校验异常并重新映射为新版 ERP 数据（事务保护、可重复幂等执行）。</p>
+      </div>
+      <button type="button" class="secondary-button" :disabled="loadingRuns || executing" @click="loadRuns">
+        {{ loadingRuns ? '刷新中…' : '刷新迁移记录' }}
+      </button>
+    </div>
+
+    <p v-if="error" role="alert" class="message error">{{ error }}</p>
+    <p v-if="notice" role="status" class="message success">{{ notice }}</p>
+
+    <section class="panel drop-card">
+      <div
+        class="sql-dropzone"
+        :class="{ dragging, busy: analyzing || executing }"
+        tabindex="0"
+        role="button"
+        @click="fileInput?.click()"
+        @keydown.enter.prevent="fileInput?.click()"
+        @dragenter.prevent="dragging = true"
+        @dragover.prevent="dragging = true"
+        @dragleave.prevent="dragging = false"
+        @drop.prevent="onDrop"
+      >
+        <input ref="fileInput" type="file" accept=".sql,.txt" hidden @change="onPick">
+        <div class="drop-icon">SQL</div>
+        <div class="drop-copy">
+          <strong v-if="analyzing">正在解析并预演映射规则，请稍候…</strong>
+          <strong v-else-if="selectedFile">已选择：{{ selectedFile.name }}（{{ formatBytes(selectedFile.size) }}）</strong>
+          <strong v-else>将旧版数据库 <code>.sql</code> 文件拖放到此处，或点击选择文件</strong>
+          <span>支持标准 mysqldump 导出的全库或单库脚本（最大 100MB）。页面仅作数据解析与重映射，不会直接执行任意 DDL/SQL。</span>
+        </div>
+      </div>
+
+      <div class="option-grid">
+        <label class="option-item">
+          <input v-model="options.migrateUsers" type="checkbox" :disabled="analyzing || executing">
+          <div>
+            <b>迁移旧版系统账号</b>
+            <small>迁移 <code>sys_user</code> 中有效员工账号及权限，初始密码统一设为 <code>123456</code>（保留现有 admin）。</small>
+          </div>
+        </label>
+        <label class="option-item">
+          <input v-model="options.autoCreateMaintenanceProjects" type="checkbox" :disabled="analyzing || executing">
+          <div>
+            <b>自动补齐维保项目</b>
+            <small>旧版大量维保合同尚未在项目表中建档，开启后将自动生成对应维保项目并关联卡片状态。</small>
+          </div>
+        </label>
+        <label class="option-item">
+          <input v-model="options.syncMaintenanceCards" type="checkbox" :disabled="analyzing || executing">
+          <div>
+            <b>同步维保卡与防重号池</b>
+            <small>登记全部历史维保卡编号防撞号，并为已匹配项目同步打印/邮寄状态及归档占位 PDF。</small>
+          </div>
+        </label>
+        <label class="option-item">
+          <input v-model="options.syncLegacyDocuments" type="checkbox" :disabled="analyzing || executing">
+          <div>
+            <b>迁移历史文档与报告记录</b>
+            <small>将 <code>zj_project_document</code> 映射至项目历史归档记录（保留原报告编号与路径）。</small>
+          </div>
+        </label>
+        <label class="option-item">
+          <input v-model="options.syncNumberPools" type="checkbox" :disabled="analyzing || executing">
+          <div>
+            <b>同步编号池高水位</b>
+            <small>把旧库各年份最大流水号写入新版编号池，防止新申请编号与旧版冲突。</small>
+          </div>
+        </label>
+      </div>
+
+      <div v-if="selectedFile" class="drop-actions">
+        <button type="button" class="secondary-button" :disabled="analyzing || executing" @click="analyzeSelectedFile">
+          {{ analyzing ? '正在解析…' : '按当前选项重新预检' }}
+        </button>
+        <button type="button" class="secondary-button" :disabled="analyzing || executing" @click="resetSelection">
+          清除重选
+        </button>
+      </div>
+    </section>
+
+    <section v-if="executionResult" class="panel result-card">
+      <div class="result-head">
+        <div>
+          <span class="eyebrow">MIGRATION COMPLETED</span>
+          <h3>重映射迁移成功（批次 #{{ executionResult.runId }}）</h3>
+          <p class="muted">文件 SHA-256：<code>{{ executionResult.archiveSha256?.slice(0, 16) }}…</code> · 耗时 {{ executionResult.durationMs }} ms</p>
+        </div>
+        <div class="result-links">
+          <button type="button" class="primary-button" @click="emit('navigate', 'overview')">查看首页统计 →</button>
+          <button type="button" class="secondary-button" @click="emit('navigate', 'business', 'contracts')">合同管理</button>
+          <button type="button" class="secondary-button" @click="emit('navigate', 'business', 'projects', null, 'maintenance')">维保项目</button>
+          <button type="button" class="secondary-button" @click="emit('navigate', 'business', 'projects', null, 'other')">其他技术服务</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div v-for="item in formatStatsEntries(executionResult.counts)" :key="item.entity" class="stat-box">
+          <span class="stat-label">{{ item.label }}</span>
+          <div class="stat-tags">
+            <span v-for="(p, idx) in item.parts" :key="idx" class="stat-tag">{{ p }}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <template v-if="analysis">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="eyebrow">DRY-RUN ANALYSIS</span>
+            <h3>自动重映射预检报告</h3>
+          </div>
+          <span class="status-pill" :class="{ warn: analysis.alreadyMigratedBefore }">
+            {{ analysis.alreadyMigratedBefore ? '该 SQL 文件曾迁移过（支持幂等更新）' : '首次识别的 SQL 导出文件' }}
+          </span>
+        </div>
+
+        <div class="meta-strip">
+          <div><span>源数据库</span><b>{{ analysis.sourceDatabase || '未标明' }}</b></div>
+          <div><span>MySQL 版本</span><b>{{ analysis.serverVersion || '—' }}</b></div>
+          <div><span>导出时间</span><b>{{ analysis.dumpCompletedAt || '—' }}</b></div>
+          <div><span>识别表数量</span><b>{{ analysis.tableCount }} 张</b></div>
+          <div><span>总记录行</span><b>{{ analysis.totalSourceRows }} 条</b></div>
+          <div><span>SHA-256</span><b><code>{{ analysis.archiveSha256?.slice(0, 16) }}…</code></b></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>业务模块</th>
+                <th>旧版源表</th>
+                <th>新版目标表</th>
+                <th>预计处理条数</th>
+                <th>重映射规则说明</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in analysis.mappingPlan" :key="row.label">
+                <td><b>{{ row.label }}</b></td>
+                <td><code>{{ row.source }}</code></td>
+                <td><code>{{ row.target }}</code></td>
+                <td><b>{{ row.count }}</b></td>
+                <td class="muted-cell">{{ row.note }}</td>
+                <td>
+                  <span class="mini-badge" :class="row.enabled ? 'ok' : 'off'">
+                    {{ row.enabled ? '启用' : '跳过' }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="execute-bar">
+          <p class="muted">确认以上映射方案无误后，点击右侧按钮将全部数据一次性事务写入新版 ERP 数据库。</p>
+          <button type="button" class="primary-button" :disabled="executing || analyzing" @click="executeMigration">
+            {{ executing ? '正在执行自动重映射迁移…' : '确认并执行自动重映射迁移 →' }}
+          </button>
+        </div>
+      </section>
+
+      <section v-if="analysis.warnings?.length" class="panel">
+        <h3>数据清洗与自动兼容说明</h3>
+        <div class="warning-list">
+          <div v-for="(w, i) in analysis.warnings" :key="i" class="warning-item" :class="w.level">
+            <div class="warning-title">
+              <b>{{ w.title }}</b>
+              <span class="warning-count">{{ w.count }} 条</span>
+            </div>
+            <p>{{ w.detail }}</p>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="analysis.samples" class="panel">
+        <div class="panel-head">
+          <div>
+            <h3>重映射样本对比预览</h3>
+            <p class="muted">展示前几条记录如何由旧版表结构重映射至新版规范字段。</p>
+          </div>
+          <div class="tab-pills">
+            <button type="button" :class="{ active: sampleTab === 'contracts' }" @click="sampleTab = 'contracts'">合同样本</button>
+            <button type="button" :class="{ active: sampleTab === 'projects' }" @click="sampleTab = 'projects'">项目样本</button>
+          </div>
+        </div>
+
+        <div v-if="sampleTab === 'contracts'" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>旧版来源</th>
+                <th>旧合同编号</th>
+                <th>系统编号（编号池）</th>
+                <th>其他编号</th>
+                <th>合同名称</th>
+                <th>业务类型</th>
+                <th>推算状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(c, i) in analysis.samples.contracts" :key="i">
+                <td><code>{{ c.legacySource }}</code></td>
+                <td>{{ c.legacyContractId }}</td>
+                <td><b>{{ c.mappedContractNo }}</b></td>
+                <td>{{ c.externalContractNo || '—' }}</td>
+                <td>{{ c.title }}</td>
+                <td>{{ serviceLabels[c.serviceType] || c.serviceType }}</td>
+                <td><span class="mini-badge ok">{{ c.status === 'completed' ? '已完成/到期' : '执行中' }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-else class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>旧项目 ID</th>
+                <th>旧类型代码</th>
+                <th>系统项目编号</th>
+                <th>其他编号</th>
+                <th>项目名称</th>
+                <th>新版服务分类</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(p, i) in analysis.samples.projects" :key="i">
+                <td>#{{ p.legacyId }}</td>
+                <td><code>{{ p.legacyType }}</code></td>
+                <td><b>{{ p.projectNo }}</b></td>
+                <td>{{ p.externalProjectNo || '—' }}</td>
+                <td>{{ p.name }}</td>
+                <td>{{ serviceLabels[p.mappedServiceType] || p.mappedServiceType }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h3>SQL 文件内全部数据表解析清单（{{ filteredTables.length }}）</h3>
+            <p class="muted">未业务使用的日志表与历史冗余快照表会自动跳过，保障新版库整洁。</p>
+          </div>
+          <div class="table-tools">
+            <input v-if="showTables" v-model="tableQuery" placeholder="筛选表名…" aria-label="筛选表名">
+            <button type="button" class="secondary-button" @click="showTables = !showTables">
+              {{ showTables ? '收起表清单' : '展开全部源表清单' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="showTables" class="table-wrap scroll-tall">
+          <table>
+            <thead>
+              <tr>
+                <th>源表名</th>
+                <th>记录数</th>
+                <th>处理方式</th>
+                <th>映射去向</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="t in filteredTables" :key="t.table">
+                <td><code>{{ t.table }}</code></td>
+                <td>{{ t.rows }}</td>
+                <td><span class="mini-badge" :class="t.disposition">{{ dispositionLabels[t.disposition] || t.disposition }}</span></td>
+                <td class="muted-cell">{{ t.target }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <section class="panel">
+      <h3>已提交的迁移批次账本</h3>
+      <p v-if="!ledger.runs?.length" class="empty">当前数据库暂无历史迁移批次，上传上方 SQL 文件即可开始迁移。</p>
+      <template v-else>
+        <div class="run-list">
+          <details v-for="r in ledger.runs" :key="r.id" class="run-item">
+            <summary>
+              <span><b>批次 #{{ r.id }}</b> · {{ r.source_namespace }}</span>
+              <span class="muted">{{ r.created_at }} · SHA {{ String(r.archive_sha256 || '').slice(0, 12) }}…</span>
+            </summary>
+            <pre class="run-json">{{ typeof r.summary_json === 'string' ? r.summary_json : JSON.stringify(r.summary_json, null, 2) }}</pre>
+          </details>
+        </div>
+
+        <div v-if="ledger.mapped?.length" class="table-wrap mapped-summary">
+          <table>
+            <thead>
+              <tr>
+                <th>来源命名空间</th>
+                <th>旧版表</th>
+                <th>新版目标表</th>
+                <th>累计已映射条数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in ledger.mapped" :key="m.source_namespace + '-' + m.source_table + '-' + m.target_table">
+                <td>{{ m.source_namespace }}</td>
+                <td><code>{{ m.source_table }}</code></td>
+                <td><code>{{ m.target_table }}</code></td>
+                <td><b>{{ m.mapped_count }}</b></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+    </section>
+  </section>
 </template>
+
 <style scoped>
-.migration-panel{display:grid;gap:16px;color:var(--erp-fg-34465e)}.migration-panel h2,.migration-panel h3,.migration-panel p{margin:0}.migration-panel p{font-size:12px;line-height:1.8;color:var(--erp-fg-65758c)}.migration-card{display:grid;gap:12px;background:var(--erp-bg-fff);border:1px solid var(--erp-border-e2e8f1);border-radius:12px;padding:16px;min-width:0}.migration-meta{display:flex;gap:16px;flex-wrap:wrap;font-weight:600}.migration-scroll{overflow:auto;max-height:520px}.migration-panel table{border-collapse:collapse;width:100%;font-size:12px}.migration-panel td,.migration-panel th{border-bottom:1px solid var(--erp-border-e4eaf1);padding:10px;text-align:left;max-width:320px;overflow-wrap:anywhere}.migration-panel small{display:block;color:var(--erp-fg-8290a3)}.migration-panel button,.migration-panel input{padding:8px 12px;border:1px solid var(--erp-border-dfe6ef);border-radius:7px;background:var(--erp-bg-fff);color:var(--erp-fg-405675)}.migration-panel button{cursor:pointer;justify-self:start}.migration-panel button:disabled{opacity:.5;cursor:not-allowed}.migration-error{color:var(--erp-fg-ab3535)}
-.migration-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:12px}
+.migration-page { display: grid; gap: 18px; }
+.migration-page h2, .migration-page h3, .migration-page p { margin: 0; }
+.drop-card { display: grid; gap: 18px; }
+.sql-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 28px 24px;
+  border: 2px dashed var(--erp-border-c9d5e6, #c9d5e6);
+  border-radius: 12px;
+  background: var(--erp-subtle);
+  cursor: pointer;
+  transition: border-color .18s ease, background .18s ease, transform .18s ease;
+}
+.sql-dropzone:hover, .sql-dropzone.dragging {
+  border-color: var(--erp-primary);
+  background: var(--erp-bg-f0f5ff, rgba(47, 111, 237, .06));
+}
+.sql-dropzone.busy {
+  opacity: .72;
+  cursor: wait;
+}
+.drop-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--erp-primary);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: .04em;
+  flex: 0 0 52px;
+}
+.drop-copy { display: grid; gap: 6px; }
+.drop-copy strong { font-size: 15px; color: var(--erp-text); }
+.drop-copy span { font-size: 12px; color: var(--erp-muted); line-height: 1.6; }
+.option-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.option-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--erp-border-e2e8f1);
+  border-radius: 10px;
+  background: var(--erp-bg-fff);
+  cursor: pointer;
+}
+.option-item input { margin-top: 3px; flex: 0 0 auto; }
+.option-item b { display: block; font-size: 13px; margin-bottom: 3px; }
+.option-item small { display: block; font-size: 12px; color: var(--erp-muted); line-height: 1.5; }
+.drop-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.panel-head, .result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.panel-head h3, .result-head h3 { margin-top: 4px; font-size: 16px; }
+.meta-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--erp-subtle);
+  margin-bottom: 16px;
+}
+.meta-strip div { display: grid; gap: 3px; }
+.meta-strip span { font-size: 11px; color: var(--erp-muted); }
+.meta-strip b { font-size: 13px; }
+.status-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--erp-bg-eaf0ff);
+  color: var(--erp-fg-3558a0);
+}
+.status-pill.warn {
+  background: rgba(217, 119, 6, .12);
+  color: #b45309;
+}
+.execute-bar {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--erp-border-e4eaf1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.mini-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mini-badge.ok, .mini-badge.mapped { background: rgba(16, 185, 129, .14); color: #047857; }
+.mini-badge.reference { background: var(--erp-bg-eaf0ff); color: var(--erp-fg-3558a0); }
+.mini-badge.off, .mini-badge.ignored { background: var(--erp-bg-f0f3f7); color: var(--erp-fg-65758c); }
+.muted-cell { color: var(--erp-muted); font-size: 12px; }
+
+.warning-list { display: grid; gap: 10px; margin-top: 12px; }
+.warning-item {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--erp-border-e2e8f1);
+  background: var(--erp-subtle);
+}
+.warning-item.warn {
+  border-color: rgba(217, 119, 6, .35);
+  background: rgba(245, 158, 11, .08);
+}
+.warning-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 4px; font-size: 13px; }
+.warning-count { font-size: 12px; font-weight: 700; color: var(--erp-primary); }
+.warning-item p { font-size: 12px; color: var(--erp-muted); line-height: 1.6; }
+
+.tab-pills { display: flex; gap: 6px; }
+.tab-pills button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--erp-border-dbe3ed);
+  background: var(--erp-bg-fff);
+  color: var(--erp-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.tab-pills button.active {
+  background: var(--erp-primary);
+  border-color: var(--erp-primary);
+  color: #fff;
+}
+
+.result-card { border-color: rgba(16, 185, 129, .35); }
+.result-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.stat-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--erp-subtle);
+  display: grid;
+  gap: 6px;
+}
+.stat-label { font-size: 12px; font-weight: 600; color: var(--erp-text); }
+.stat-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.stat-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--erp-bg-fff);
+  border: 1px solid var(--erp-border-e2e8f1);
+}
+
+.table-tools { display: flex; gap: 8px; align-items: center; }
+.table-tools input {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--erp-border-dbe3ed);
+  background: var(--erp-bg-fff);
+  color: var(--erp-text);
+  font: inherit;
+  font-size: 12px;
+}
+.scroll-tall { max-height: 440px; overflow: auto; }
+.run-list { display: grid; gap: 8px; margin-top: 12px; }
+.run-item {
+  border: 1px solid var(--erp-border-e2e8f1);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.run-item summary {
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.run-json {
+  margin: 10px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--erp-subtle);
+  font-size: 12px;
+  overflow: auto;
+  max-height: 260px;
+}
+.mapped-summary { margin-top: 14px; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
 </style>

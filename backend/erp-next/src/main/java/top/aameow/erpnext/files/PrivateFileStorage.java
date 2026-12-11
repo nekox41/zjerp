@@ -106,5 +106,6 @@ public class PrivateFileStorage {
         } catch(IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.NOT_FOUND,"文件不存在"); }
     }
     public void deleteQuietly(String key) { try { if(!UUID.fromString(key).toString().equals(key))return;Path p=root.resolve(key).normalize();if(p.getParent().equals(root))Files.deleteIfExists(p); } catch(IOException|IllegalArgumentException ignored) { } }
+    public Path rootPath() { return root; }
     public record StoredFile(String key,String originalName,String mediaType,long size,String sha256,Path path) {}
 }

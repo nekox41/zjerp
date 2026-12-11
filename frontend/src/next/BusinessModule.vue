@@ -6,6 +6,7 @@ import FileDropzone from './FileDropzone.vue'
 import EmployeeDirectory from './EmployeeDirectory.vue'
 import ContractDirectory from './ContractDirectory.vue'
 import MaintenanceProjectModule from './MaintenanceProjectModule.vue'
+import OtherTechnicalProjectModule from './OtherTechnicalProjectModule.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, downloadFile } from './api'
 import CustomerHistory from './CustomerHistory.vue'
@@ -88,8 +89,7 @@ async function load() {
   error.value=''; notice.value=''
   try {
     ensureSection()
-    if(section.value==='employees'||section.value==='contracts')return
-    if(section.value==='projects'&&serviceType.value==='maintenance'){rows.value=[];return}
+    if(section.value==='employees'||section.value==='contracts'||section.value==='projects')return
     const [e,c,ct,p,ids] = await Promise.all([
       can('employee:read')?api('/business/employees'):Promise.resolve([]),
       can('customer:read')?api('/business/customers'):Promise.resolve([]),
@@ -261,8 +261,7 @@ onMounted(async ()=>{
   if(target?.section&&config.value[target.section])section.value=target.section
   await load()
   if(!target?.id||section.value!==target.section)return
-  if(section.value==='projects'&&serviceType.value!=='maintenance')await openProject(target.id)
-  else if(section.value==='customers')await openCustomer(target.id)
+  if(section.value==='customers')await openCustomer(target.id)
 })
 </script>
 
@@ -272,6 +271,7 @@ onMounted(async ()=>{
   <EmployeeDirectory v-if="section==='employees'" :permissions="permissions" :destination="destination"/>
   <ContractDirectory v-else-if="section==='contracts'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <MaintenanceProjectModule v-else-if="section==='projects'&&serviceType==='maintenance'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
+  <OtherTechnicalProjectModule v-else-if="section==='projects'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <div v-else-if="section==='customers'" class="panel customer-page">
   <div class="customer-toolbar">
     <div><h3>甲方列表 <span class="muted">· {{rows.length}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>

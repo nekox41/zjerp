@@ -1,0 +1,775 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import FormDialog from './FormDialog.vue'
+import SearchSelect from './SearchSelect.vue'
+import DatePicker from './DatePicker.vue'
+import LegacyProjectDocuments from './LegacyProjectDocuments.vue'
+import { api } from './api'
+
+const props = defineProps({
+  permissions: { type: Array, default: () => [] },
+  destination: { type: Object, default: null }
+})
+const emit = defineEmits(['navigate'])
+
+const can = p => props.permissions.includes(p)
+const canRead = computed(() => can('project:read'))
+const canWrite = computed(() => can('project:write'))
+
+const serviceTypes = [
+  { value: 'fire_inspection', label: '消防检测' },
+  { value: 'fire_assessment', label: '消防评定' },
+  { value: 'fire_evaluation', label: '消防评估' },
+  { value: 'other', label: '其他服务' }
+]
+const serviceTypeLabels = {
+  fire_inspection: '消防检测',
+  fire_assessment: '消防评定',
+  fire_evaluation: '消防评估',
+  other: '其他服务'
+}
+const statusOptions = [
+  { value: 'planned', label: '计划中' },
+  { value: 'in_progress', label: '进行中' },
+  { value: 'paused', label: '暂停' },
+  { value: 'completed', label: '已完成' },
+  { value: 'cancelled', label: '已取消' }
+]
+const statusLabels = Object.fromEntries(statusOptions.map(s => [s.value, s.label]))
+const issueStatusLabels = { open: '待整改', in_progress: '整改中', resolved: '已解决', closed: '已关闭' }
+const severityLabels = { low: '低', medium: '中', high: '高', critical: '严重' }
+const packageStatusLabels = { planned: '计划中', in_progress: '进行中', blocked: '受阻', completed: '已完成', cancelled: '已取消' }
+const relationLabels = { service: '服务合同', renewal: '年度续签', supplement: '补充合同', other: '其他' }
+
+const tab = ref('projects')
+const q = ref('')
+const serviceTypeFilter = ref('all')
+const statusFilter = ref('all')
+const rows = ref([])
+
+const loading = ref(false)
+const busy = ref(false)
+const error = ref('')
+const notice = ref('')
+
+const selectedProject = ref(null)
+const workPackages = ref([])
+const issues = ref([])
+const engineers = ref([])
+const customers = ref([])
+const contracts = ref([])
+
+const projectForm = ref({
+  name: '',
+  externalProjectNo: '',
+  description: '',
+  customerId: '',
+  plannedStart: '',
+  managerEmployeeId: '',
+  technicalLeadEmployeeId: '',
+  status: 'planned'
+})
+
+const createOpen = ref(false)
+const reserving = ref(false)
+const changingType = ref(false)
+const reservation = ref(null)
+const newProject = ref({
+  serviceType: 'fire_inspection',
+  numberFormat: 'new',
+  externalProjectNo: '',
+  name: '',
+  customerId: '',
+  contractId: '',
+  plannedStart: '',
+  managerEmployeeId: '',
+  technicalLeadEmployeeId: '',
+  description: ''
+})
+
+let disposed = false
+let workspaceRequest = 0
+const copiedNo = ref('')
+let copiedTimer = null
+
+const date = v => (v ? String(v).slice(0, 10) : '—')
+const serviceTypeLabel = v => serviceTypeLabels[v] || '其他服务'
+const statusLabel = v => statusLabels[v] || v || '未知'
+
+async function copyProjectNo(no) {
+  if (!no) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(no)
+    } else {
+      const textarea = document.createElement('textarea')
+      textarea.value = no
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+    }
+    copiedNo.value = no
+    notice.value = '已复制项目编号：' + no
+    if (copiedTimer) clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => {
+      if (copiedNo.value === no) copiedNo.value = ''
+    }, 2000)
+  } catch {
+    error.value = '复制失败，请手动复制项目编号：' + no
+  }
+}
+
+function contractServiceTypes(c) {
+  const fromList = String(c?.service_types || '').split(',').filter(Boolean)
+  if (fromList.length) return fromList
+  return c?.service_type && c.service_type !== 'comprehensive' ? [c.service_type] : []
+}
+
+const availableContracts = computed(() => {
+  const st = newProject.value.serviceType
+  const cid = newProject.value.customerId
+  return contracts.value.filter(c => {
+    if (!contractServiceTypes(c).includes(st)) return false
+    if (cid && c.customer_id != null && String(c.customer_id) !== String(cid)) return false
+    return true
+  })
+})
+
+function engineerOptions(currentId) {
+  return engineers.value.filter(e => e.status === 'active' || (currentId && String(e.id) === String(currentId)))
+}
+
+async function releaseReservation(r = reservation.value) {
+  if (r?.id) {
+    try {
+      await api('/business/number-reservations/' + encodeURIComponent(r.id), { method: 'DELETE' })
+    } catch { /* ignore cleanup failure */ }
+  }
+}
+
+onBeforeUnmount(() => {
+  disposed = true
+  if (copiedTimer) clearTimeout(copiedTimer)
+  void releaseReservation()
+})
+
+async function loadList() {
+  if (!canRead.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const params = new URLSearchParams()
+    if (q.value.trim()) params.set('q', q.value.trim())
+    if (statusFilter.value !== 'all') params.set('status', statusFilter.value)
+    if (serviceTypeFilter.value !== 'all') params.set('serviceType', serviceTypeFilter.value)
+    params.set('excludeServiceType', 'maintenance')
+    rows.value = await api('/business/projects?' + params.toString())
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadAux() {
+  const [c, e, ct] = await Promise.all([
+    can('customer:read') ? api('/business/customers') : Promise.resolve([]),
+    can('employee:read') ? api('/business/employees?type=engineer') : Promise.resolve([]),
+    can('contract:read') ? api('/business/contracts') : Promise.resolve([])
+  ])
+  customers.value = c
+  engineers.value = e
+  contracts.value = ct
+}
+
+async function openWorkspace(id) {
+  const requestId = ++workspaceRequest
+  tab.value = 'workspace'
+  busy.value = true
+  error.value = ''
+  try {
+    const [p, wp, is] = await Promise.all([
+      api('/business/projects/' + id),
+      can('service:read') ? api('/business/projects/' + id + '/work-packages') : Promise.resolve([]),
+      can('project:read') ? api('/business/projects/' + id + '/issues') : Promise.resolve([]),
+      loadAux()
+    ])
+    if (disposed || requestId !== workspaceRequest) return
+    if (p.service_type === 'maintenance') {
+      emit('navigate', 'business', 'projects', p.id, 'maintenance')
+      return
+    }
+    selectedProject.value = p
+    workPackages.value = wp
+    issues.value = is
+    projectForm.value = {
+      name: p.name || '',
+      externalProjectNo: p.external_project_no || '',
+      description: p.description || '',
+      customerId: p.customer_id == null ? '' : String(p.customer_id),
+      plannedStart: date(p.planned_start) === '—' ? '' : date(p.planned_start),
+      managerEmployeeId: p.manager_employee_id == null ? '' : String(p.manager_employee_id),
+      technicalLeadEmployeeId: p.technical_lead_employee_id == null ? '' : String(p.technical_lead_employee_id),
+      status: p.status || 'planned'
+    }
+  } catch (e) {
+    if (requestId === workspaceRequest) error.value = e.message
+  } finally {
+    if (requestId === workspaceRequest) busy.value = false
+  }
+}
+
+async function saveProject() {
+  if (!selectedProject.value || busy.value || !canWrite.value) return
+  if (projectForm.value.managerEmployeeId && projectForm.value.managerEmployeeId === projectForm.value.technicalLeadEmployeeId) {
+    error.value = '项目负责人和技术负责人必须是不同人员'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const body = {
+      name: projectForm.value.name,
+      externalProjectNo: projectForm.value.externalProjectNo || null,
+      description: projectForm.value.description,
+      status: projectForm.value.status,
+      plannedStart: projectForm.value.plannedStart || null,
+      plannedEnd: null
+    }
+    if (can('customer:read')) {
+      body.customerId = projectForm.value.customerId || null
+    }
+    if (can('employee:read')) {
+      body.managerEmployeeId = projectForm.value.managerEmployeeId || null
+      body.technicalLeadEmployeeId = projectForm.value.technicalLeadEmployeeId || null
+    }
+    await api('/business/projects/' + selectedProject.value.id, {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    })
+    await Promise.all([loadList(), openWorkspace(selectedProject.value.id)])
+    notice.value = '项目资料已保存'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function beginCreate() {
+  if (!canWrite.value || reserving.value || busy.value || createOpen.value) return
+  error.value = ''
+  notice.value = ''
+  const defaultType = serviceTypeFilter.value !== 'all' ? serviceTypeFilter.value : 'fire_inspection'
+  newProject.value = {
+    serviceType: defaultType,
+    numberFormat: 'new',
+    externalProjectNo: '',
+    name: '',
+    customerId: '',
+    contractId: '',
+    plannedStart: '',
+    managerEmployeeId: '',
+    technicalLeadEmployeeId: '',
+    description: ''
+  }
+  reserving.value = true
+  try {
+    const [, r] = await Promise.all([
+      loadAux(),
+      api('/business/number-reservations', {
+        method: 'POST',
+        body: JSON.stringify({ serviceType: defaultType, purpose: 'project', numberFormat: 'new' })
+      })
+    ])
+    if (disposed) {
+      await releaseReservation(r)
+      return
+    }
+    reservation.value = r
+    createOpen.value = true
+  } catch (e) {
+    if (!disposed) error.value = e.message
+  } finally {
+    reserving.value = false
+  }
+}
+
+async function swapReservation(nextType, nextFormat) {
+  if (changingType.value || busy.value || reserving.value) return
+  if (reservation.value?.serviceType === nextType && (reservation.value?.numberFormat || 'new') === nextFormat) return
+  const previousType = reservation.value?.serviceType || newProject.value.serviceType
+  const previousFormat = reservation.value?.numberFormat || newProject.value.numberFormat || 'new'
+  changingType.value = true
+  error.value = ''
+  try {
+    const nextReservation = await api('/business/number-reservations', {
+      method: 'POST',
+      body: JSON.stringify({ serviceType: nextType, purpose: 'project', numberFormat: nextFormat })
+    })
+    if (disposed || !createOpen.value) {
+      await releaseReservation(nextReservation)
+      return
+    }
+    const oldReservation = reservation.value
+    reservation.value = nextReservation
+    await releaseReservation(oldReservation)
+    if (newProject.value.contractId && !availableContracts.value.some(c => String(c.id) === String(newProject.value.contractId))) {
+      newProject.value.contractId = ''
+    }
+  } catch (e) {
+    newProject.value.serviceType = previousType
+    newProject.value.numberFormat = previousFormat
+    error.value = e.message
+  } finally {
+    changingType.value = false
+  }
+}
+
+function onNewServiceTypeChange(nextType) {
+  void swapReservation(nextType, newProject.value.numberFormat || 'new')
+}
+
+function onNumberFormatChange(nextFormat) {
+  if (changingType.value || busy.value || reserving.value) return
+  newProject.value.numberFormat = nextFormat
+  void swapReservation(newProject.value.serviceType, nextFormat)
+}
+
+async function closeCreate() {
+  if (busy.value || changingType.value || reserving.value) return
+  createOpen.value = false
+  const r = reservation.value
+  reservation.value = null
+  await releaseReservation(r)
+}
+
+async function createProject() {
+  if (busy.value || changingType.value) return
+  if (newProject.value.managerEmployeeId && newProject.value.managerEmployeeId === newProject.value.technicalLeadEmployeeId) {
+    error.value = '项目负责人和技术负责人必须是不同人员'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  try {
+    if (!reservation.value?.id) throw new Error('项目编号预留已失效，请关闭窗口后重新新建')
+    const p = await api('/business/projects', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...newProject.value,
+        customerId: newProject.value.customerId || null,
+        contractId: newProject.value.contractId || null,
+        managerEmployeeId: newProject.value.managerEmployeeId || null,
+        technicalLeadEmployeeId: newProject.value.technicalLeadEmployeeId || null,
+        plannedStart: newProject.value.plannedStart || null,
+        plannedEnd: null,
+        numberReservationId: reservation.value.id
+      })
+    })
+    reservation.value = null
+    createOpen.value = false
+    busy.value = false
+    await loadList()
+    await openWorkspace(p.id)
+    notice.value = serviceTypeLabel(p.service_type) + '项目已创建'
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function backToList() {
+  workspaceRequest++
+  tab.value = 'projects'
+  selectedProject.value = null
+  workPackages.value = []
+  issues.value = []
+}
+
+watch([serviceTypeFilter, statusFilter], () => {
+  void loadList()
+})
+
+watch(
+  () => newProject.value.customerId,
+  () => {
+    if (newProject.value.contractId && !availableContracts.value.some(c => String(c.id) === String(newProject.value.contractId))) {
+      newProject.value.contractId = ''
+    }
+  }
+)
+
+onMounted(async () => {
+  await loadList()
+  if (props.destination?.id) {
+    await openWorkspace(Number(props.destination.id))
+  } else if (props.destination?.openCreate && canWrite.value) {
+    await beginCreate()
+  }
+})
+</script>
+
+<template>
+  <section class="other-project-module">
+    <div class="mp-tabs" role="tablist" aria-label="其他技术服务项目管理">
+      <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">其他技术服务</button>
+      <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
+    </div>
+
+    <p v-if="error&&!createOpen" class="message error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="message success" role="status">{{ notice }}</p>
+
+    <section v-if="tab==='projects'" class="panel mp-panel">
+      <div class="mp-toolbar">
+        <div>
+          <h3>其他技术服务</h3>
+          <p>统一查看消防检测、消防评定、消防评估及其他技术服务项目、负责人与执行进度</p>
+        </div>
+        <div class="mp-tools">
+          <input v-model="q" aria-label="搜索项目" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
+          <select v-model="serviceTypeFilter" aria-label="服务类型筛选">
+            <option value="all">全部服务类型</option>
+            <option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</option>
+          </select>
+          <select v-model="statusFilter" aria-label="项目状态筛选">
+            <option value="all">全部状态</option>
+            <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+          </select>
+          <button class="secondary-button" type="button" :disabled="loading" @click="loadList">搜索 / 刷新</button>
+          <button v-if="canWrite" class="primary-button" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
+        </div>
+      </div>
+
+      <div class="mp-table-wrap">
+        <table class="mp-table">
+          <thead>
+            <tr>
+              <th>项目编号</th>
+              <th>其他编号</th>
+              <th>项目名称</th>
+              <th>服务类型</th>
+              <th>甲方</th>
+              <th>服务日期</th>
+              <th>项目负责人</th>
+              <th>技术负责人</th>
+              <th>项目状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="p in rows" :key="p.id">
+              <td class="mp-number">
+                <button
+                  type="button"
+                  class="mp-copy-no"
+                  :class="{ copied: copiedNo === p.project_no }"
+                  :title="'点击复制 ' + p.project_no"
+                  :aria-label="'复制项目编号 ' + p.project_no"
+                  @click="copyProjectNo(p.project_no)"
+                >
+                  <span>{{ p.project_no }}</span>
+                  <small class="mp-copy-hint">{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
+                </button>
+              </td>
+              <td>{{ p.external_project_no || '—' }}</td>
+              <td class="mp-name" :title="p.name">{{ p.name }}</td>
+              <td><span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span></td>
+              <td>{{ p.customer_name || '暂未指定' }}</td>
+              <td>{{ date(p.planned_start) }}</td>
+              <td>{{ p.manager_name || '未分配' }}</td>
+              <td>{{ p.technical_lead_name || '未分配' }}</td>
+              <td><span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span></td>
+              <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!rows.length" class="mp-empty">
+          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
+          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
+        </div>
+      </div>
+    </section>
+
+    <section v-else class="mp-workspace">
+      <template v-if="selectedProject">
+        <section class="panel mp-panel">
+          <div class="mp-workspace-head">
+            <div>
+              <button type="button" class="mp-back" @click="backToList">← 返回其他技术服务</button>
+              <h3>{{ selectedProject.name }}</h3>
+              <p class="mp-ws-meta">
+                <button
+                  type="button"
+                  class="mp-copy-no inline"
+                  :class="{ copied: copiedNo === selectedProject.project_no }"
+                  :title="'点击复制 ' + selectedProject.project_no"
+                  :aria-label="'复制项目编号 ' + selectedProject.project_no"
+                  @click="copyProjectNo(selectedProject.project_no)"
+                >
+                  <span>{{ selectedProject.project_no }}</span>
+                  <small class="mp-copy-hint">{{ copiedNo === selectedProject.project_no ? '已复制' : '复制' }}</small>
+                </button>
+                <span>· {{ serviceTypeLabel(selectedProject.service_type) }}<template v-if="selectedProject.external_project_no"> · 其他编号 {{ selectedProject.external_project_no }}</template> · {{ selectedProject.customer_name || '暂未指定甲方' }}</span>
+              </p>
+            </div>
+            <div class="mp-head-actions">
+              <span class="mp-status" :class="selectedProject.status">{{ statusLabel(selectedProject.status) }}</span>
+              <button v-if="can('customer:read')&&selectedProject.customer_id" type="button" class="secondary-button" @click="emit('navigate','business','customers',selectedProject.customer_id)">甲方档案</button>
+              <button v-if="can('project:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','leadership',selectedProject.id)">项目人员</button>
+              <button v-if="can('service:read')" type="button" class="primary-button" @click="emit('navigate','service-workflow',null,selectedProject.id)">技术服务交付</button>
+            </div>
+          </div>
+
+          <form class="mp-form" @submit.prevent="saveProject">
+            <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label>
+            <label>服务类型<input :value="serviceTypeLabel(selectedProject.service_type)" disabled></label>
+            <label>其他编号（选填）<input v-model.trim="projectForm.externalProjectNo" maxlength="160" placeholder="历史非标准编号或外部编号" :disabled="!canWrite"></label>
+            <label v-if="can('customer:read')">
+              所属甲方
+              <SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite" />
+            </label>
+            <label v-else>所属甲方<input :value="selectedProject.customer_name||'暂未指定'" disabled></label>
+            <label>
+              项目状态
+              <select v-model="projectForm.status" :disabled="!canWrite">
+                <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+              </select>
+            </label>
+            <label>服务日期<DatePicker v-model="projectForm.plannedStart" aria-label="服务日期" :disabled="!canWrite" /></label>
+            <label v-if="canWrite&&can('employee:read')">
+              项目负责人
+              <select v-model="projectForm.managerEmployeeId">
+                <option value="">未分配</option>
+                <option v-for="e in engineerOptions(projectForm.managerEmployeeId)" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
+              </select>
+            </label>
+            <label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
+            <label v-if="canWrite&&can('employee:read')">
+              技术负责人
+              <select v-model="projectForm.technicalLeadEmployeeId">
+                <option value="">未分配</option>
+                <option v-for="e in engineerOptions(projectForm.technicalLeadEmployeeId)" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
+              </select>
+            </label>
+            <label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
+            <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
+            <div v-if="canWrite" class="mp-actions"><button type="submit" class="primary-button" :disabled="busy">保存项目资料</button></div>
+          </form>
+
+          <div class="mp-contracts">
+            <b>关联合同</b>
+            <template v-if="selectedProject.contracts?.length">
+              <template v-for="c in selectedProject.contracts" :key="c.id">
+                <button v-if="can('contract:read')" type="button" class="secondary-button mp-contract-link" @click="emit('navigate','business','contracts',c.id)">
+                  {{ c.contract_no }} · {{ c.title }}（{{ relationLabels[c.relation_type] || c.relation_type }}）
+                </button>
+                <span v-else>{{ c.contract_no }} · {{ c.title }}</span>
+              </template>
+            </template>
+            <span v-else class="muted">当前尚未关联合同，可在合同管理中建立合同关系。</span>
+          </div>
+        </section>
+
+        <section v-if="can('service:read')" class="panel mp-panel">
+          <div class="mp-workspace-head">
+            <div>
+              <h3>技术服务交付工作包</h3>
+              <p>现场服务记录、问题整改、照片批次、检测资料档案及报告交付均在「技术服务交付」中管理</p>
+            </div>
+            <div class="mp-actions">
+              <button type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,selectedProject.id)">进入技术服务交付</button>
+            </div>
+          </div>
+          <div v-if="workPackages.length" class="mp-cards">
+            <article v-for="w in workPackages" :key="w.id" class="mp-card">
+              <div>
+                <b>{{ w.package_no }} · {{ w.title }}</b>
+                <small>执行人：{{ w.assignee_name || '未分配' }} · 计划日期：{{ date(w.planned_start) }} 至 {{ date(w.planned_end) }}</small>
+              </div>
+              <span class="mp-status" :class="w.status">{{ packageStatusLabels[w.status] || w.status }}</span>
+            </article>
+          </div>
+          <p v-else class="mp-hint">尚未建立服务工作包，可前往「技术服务交付」创建并推进现场服务、照片与报告。</p>
+        </section>
+
+        <section class="panel mp-panel">
+          <div class="mp-workspace-head">
+            <div>
+              <h3>问题清单</h3>
+              <p>当前项目登记的隐患与整改跟踪记录</p>
+            </div>
+          </div>
+          <div v-if="issues.length" class="mp-cards">
+            <article v-for="item in issues" :key="item.id" class="mp-card">
+              <div>
+                <b>#{{ item.id }} · {{ item.title }}</b>
+                <small>严重程度：{{ severityLabels[item.severity] || item.severity }} · 责任人：{{ item.owner_name || '未分配' }} · 截止：{{ date(item.due_on) }}</small>
+                <small v-if="item.resolution">处理结果：{{ item.resolution }}</small>
+              </div>
+              <span class="mp-status" :class="item.status">{{ issueStatusLabels[item.status] || item.status }}</span>
+            </article>
+          </div>
+          <p v-else class="mp-hint">当前项目暂无问题清单记录。</p>
+        </section>
+
+        <section class="panel mp-panel">
+          <LegacyProjectDocuments v-if="can('project:read')&&can('report:read')" :key="selectedProject.id" :project-id="Number(selectedProject.id)" :permissions="props.permissions" />
+          <div class="mp-logs">
+            <h4>项目动态</h4>
+            <p v-for="x in selectedProject.logs||[]" :key="x.id" class="mp-log-line">{{ x.created_at }} · {{ x.actor_name || '系统' }} · {{ x.content }}</p>
+            <p v-if="!(selectedProject.logs||[]).length" class="mp-hint">暂无项目动态。</p>
+          </div>
+        </section>
+      </template>
+      <div v-else class="panel mp-empty-workspace">请先在「其他技术服务」标签页选择一个项目，打开项目工作台。</div>
+    </section>
+  </section>
+
+  <FormDialog v-if="createOpen" title="新建其他技术服务项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving||changingType" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
+    <template #default="{step,finish}">
+      <form class="mp-form" @submit.prevent="finish(createProject)">
+        <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
+          <div class="wide mp-format-row">
+            <div class="mp-format-copy">
+              <b>编号生成规则</b>
+              <small>{{ newProject.numberFormat === 'legacy' ? '旧版格式（按年度+月份+类型递增，如 ZJXF202612PD105）' : '新版格式（按年度+类型递增，如 ZJJC-2026-001）' }}</small>
+            </div>
+            <div class="mp-format-switch" role="group" aria-label="编号生成规则切换">
+              <button
+                type="button"
+                :class="{ active: newProject.numberFormat === 'new' }"
+                :disabled="busy||reserving||changingType"
+                @click="onNumberFormatChange('new')"
+              >新版编号池</button>
+              <button
+                type="button"
+                :class="{ active: newProject.numberFormat === 'legacy' }"
+                :disabled="busy||reserving||changingType"
+                @click="onNumberFormatChange('legacy')"
+              >旧版编号池</button>
+            </div>
+          </div>
+          <label>
+            服务类型
+            <select v-model="newProject.serviceType" :disabled="busy||reserving||changingType" @change="onNewServiceTypeChange(newProject.serviceType)">
+              <option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</option>
+            </select>
+          </label>
+          <label>项目编号<input :value="changingType ? '正在分配编号…' : (reservation?.number||'')" disabled></label>
+          <label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
+          <label>其他编号（选填）<input v-model.trim="newProject.externalProjectNo" maxlength="160" placeholder="如有外部或历史参考编号可填写"></label>
+          <label v-if="can('customer:read')" class="wide">
+            所属甲方
+            <SearchSelect v-model="newProject.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" />
+          </label>
+          <label v-if="can('contract:read')" class="wide">
+            关联合同（选填）
+            <select v-model="newProject.contractId">
+              <option value="">暂不关联（无合同项目）</option>
+              <option v-for="c in availableContracts" :key="c.id" :value="String(c.id)">{{ c.contract_no }} · {{ c.title }}</option>
+            </select>
+          </label>
+        </div>
+        <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
+          <label v-if="can('employee:read')">
+            项目负责人
+            <select v-model="newProject.managerEmployeeId">
+              <option value="">未分配</option>
+              <option v-for="e in engineerOptions('')" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
+            </select>
+          </label>
+          <label v-if="can('employee:read')">
+            技术负责人
+            <select v-model="newProject.technicalLeadEmployeeId">
+              <option value="">未分配</option>
+              <option v-for="e in engineerOptions('')" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
+            </select>
+          </label>
+          <label class="wide">服务日期<DatePicker v-model="newProject.plannedStart" aria-label="服务日期" /></label>
+          <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label>
+          <button type="submit" class="primary-button" :disabled="busy||changingType">创建项目</button>
+        </div>
+      </form>
+    </template>
+  </FormDialog>
+</template>
+
+<style scoped>
+.other-project-module{display:grid;gap:16px;min-width:0}
+.mp-tabs{display:flex;gap:8px;border-bottom:1px solid var(--erp-border);padding-bottom:9px}
+.mp-tabs button{border:1px solid transparent;border-radius:10px;background:transparent;color:var(--erp-muted);padding:10px 17px;font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.mp-tabs button.active{background:var(--erp-accent-soft);border-color:color-mix(in srgb,var(--erp-accent) 22%,transparent);color:var(--erp-accent)}
+.mp-tabs button:disabled{opacity:.45;cursor:not-allowed}
+.mp-panel{padding:22px;display:grid;gap:16px;align-content:start}
+.mp-toolbar,.mp-workspace-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.mp-toolbar h3,.mp-workspace-head h3{margin:0 0 5px;font-size:17px}
+.mp-toolbar p,.mp-workspace-head p{margin:0;color:var(--erp-muted);font-size:12px}
+.mp-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
+.mp-tools input{min-width:220px}
+.mp-table-wrap{overflow:auto}
+.mp-table{width:100%;min-width:1080px;border-collapse:separate;border-spacing:0}
+.mp-table th,.mp-table td{padding:13px 11px;border-bottom:1px solid var(--erp-border);text-align:left;font-size:12px;white-space:nowrap}
+.mp-table th{background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650}
+.mp-table tbody tr:hover{background:var(--erp-subtle)}
+.mp-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums}
+.mp-copy-no{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--erp-accent);padding:3px 6px;margin:-3px -6px;font:inherit;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,border-color .15s}
+.mp-copy-no:hover,.mp-copy-no:focus-visible{background:var(--erp-accent-soft);border-color:color-mix(in srgb,var(--erp-accent) 26%,transparent)}
+.mp-copy-no.inline{font-size:12px}
+.mp-copy-hint{font-size:10px;font-weight:600;padding:1px 5px;border-radius:5px;background:var(--erp-accent-soft);color:var(--erp-accent);opacity:0;transition:opacity .15s}
+.mp-copy-no:hover .mp-copy-hint,.mp-copy-no:focus-visible .mp-copy-hint,.mp-copy-no.copied .mp-copy-hint{opacity:1}
+.mp-copy-no.copied .mp-copy-hint{background:#eaf7ef;color:#247347}
+.mp-ws-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mp-format-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--erp-border);border-radius:12px;background:var(--erp-subtle)}
+.mp-format-copy{display:grid;gap:2px}
+.mp-format-copy b{font-size:12px;color:var(--erp-text)}
+.mp-format-copy small{font-size:11px;color:var(--erp-muted)}
+.mp-format-switch{display:inline-flex;padding:3px;border-radius:10px;background:var(--erp-surface);border:1px solid var(--erp-border);gap:3px}
+.mp-format-switch button{border:0;border-radius:7px;padding:6px 12px;background:transparent;color:var(--erp-muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
+.mp-format-switch button.active{background:var(--erp-accent);color:#fff}
+.mp-format-switch button:disabled{opacity:.55;cursor:not-allowed}
+.mp-name{font-weight:650;max-width:250px;overflow:hidden;text-overflow:ellipsis}
+.mp-tag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:650;background:#eef1f6;color:#556377}
+.mp-tag.fire_inspection{background:#edf3ff;color:#315fc0}
+.mp-tag.fire_assessment{background:#f3efff;color:#5e43b5}
+.mp-tag.fire_evaluation{background:#fff3e8;color:#b25915}
+.mp-tag.other{background:#eef1f6;color:#556377}
+.mp-status{display:inline-flex;padding:4px 9px;border-radius:7px;background:#f0f2f5;color:#687386;font-size:11px;font-weight:650}
+.mp-status.in_progress{background:#edf3ff;color:#315fc0}
+.mp-status.completed,.mp-status.resolved,.mp-status.closed{background:#eaf7ef;color:#247347}
+.mp-status.paused,.mp-status.blocked{background:#fff4df;color:#9b6b13}
+.mp-status.cancelled,.mp-status.open{background:#fff1f0;color:#b42318}
+.mp-empty,.mp-empty-workspace{text-align:center;padding:54px 16px;color:var(--erp-muted)}
+.mp-empty p{font-size:12px}
+.mp-workspace{display:grid;gap:14px}
+.mp-back{border:0;background:transparent;color:var(--erp-accent);padding:0;margin-bottom:9px;font:inherit;font-size:12px;cursor:pointer}
+.mp-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mp-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.mp-form label{display:grid;gap:6px;font-size:12px;color:var(--erp-muted)}
+.mp-form .wide{grid-column:1/-1}
+.mp-form textarea{resize:vertical}
+.mp-actions{display:flex;justify-content:flex-end;gap:8px}
+.mp-contracts{display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--erp-border);padding-top:12px;font-size:12px}
+.mp-contracts span,.mp-hint{color:var(--erp-muted);font-size:12px;margin:0}
+.mp-contract-link{font-size:12px;padding:6px 10px}
+.mp-cards{display:grid;gap:9px}
+.mp-card{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--erp-border);border-radius:10px;padding:12px}
+.mp-card b{display:block;font-size:12px}
+.mp-card small{display:block;margin-top:5px;color:var(--erp-muted);font-size:11px}
+.mp-logs{display:grid;gap:6px}
+.mp-logs h4{margin:4px 0 6px;font-size:14px}
+.mp-log-line{font-size:12px;color:var(--erp-muted);padding:6px 0;border-bottom:1px solid var(--erp-border);margin:0}
+@media(max-width:800px){
+  .mp-form{grid-template-columns:1fr}
+  .mp-tools{width:100%}
+  .mp-tools input{flex:1;min-width:140px}
+  .mp-panel{padding:14px}
+}
+</style>

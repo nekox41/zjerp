@@ -36,10 +36,6 @@ public class FileController {
             Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_inspection_template WHERE file_id=?",Integer.class,f.get("id"));
             if(linked!=null&&linked>0)return;
         }
-        if(reportRead||a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("report:standard:write"))){
-            Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_fire_standard WHERE file_id=?",Integer.class,f.get("id"));
-            if(linked!=null&&linked>0)return;
-        }
         boolean photoRead=a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("report:photo:read"));
         if(photoRead){
             Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_report_photo p JOIN erp_report_photo_batch b ON b.id=p.batch_id WHERE p.file_id=?",Integer.class,f.get("id"));
@@ -58,12 +54,6 @@ public class FileController {
         boolean projectRead=a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("project:read"));
         if(projectRead&&reportRead){
             Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_legacy_project_document_file WHERE file_id=?",Integer.class,f.get("id"));
-            if(linked!=null&&linked>0)return;
-        }
-        boolean expenseRead=a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("expense:read"));
-        if(expenseRead){
-            boolean finance=a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("expense:approve")||x.getAuthority().equals("expense:pay"));
-            Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_expense_attachment ea JOIN erp_expense_claim c ON c.id=ea.claim_id WHERE ea.file_id=? AND (?=1 OR c.applicant_identity_id=?)",Integer.class,f.get("id"),finance?1:0,actor(a));
             if(linked!=null&&linked>0)return;
         }
         throw new ResponseStatusException(HttpStatus.NOT_FOUND,"文件不存在");

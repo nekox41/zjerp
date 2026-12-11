@@ -25,14 +25,17 @@ public class BusinessNumberReservationController {
     public Map<String,Object> reserve(@RequestBody Map<String,Object> body, Authentication authentication) {
         String serviceType = required(body, "serviceType");
         String purpose = required(body, "purpose");
+        String numberFormat = BusinessNumberPool.normalizeFormat(
+            body.get("numberFormat") == null ? null : body.get("numberFormat").toString());
         authorize(purpose, serviceType, authentication);
         BusinessNumberPool.Reservation reservation = BusinessNumberPool.reserve(
-            jdbc, serviceType, purpose, actor(authentication));
+            jdbc, serviceType, purpose, numberFormat, actor(authentication));
         return Map.of(
             "id", reservation.id().toString(),
             "number", reservation.number(),
             "serviceType", reservation.serviceType(),
             "purpose", reservation.purpose(),
+            "numberFormat", reservation.numberFormat(),
             "expiresInSeconds", BusinessNumberPool.RESERVATION_TTL_SECONDS
         );
     }

@@ -110,11 +110,10 @@ public class PartnerMaintenanceController {
         Integer references=jdbc.queryForObject("""
             SELECT (SELECT COUNT(*) FROM erp_maintenance_project WHERE project_id=? AND current_contract_id=?)
                  + (SELECT COUNT(*) FROM erp_maintenance_visit WHERE project_id=? AND contract_id=?)
-                 + (SELECT COUNT(*) FROM erp_invoice WHERE project_id=? AND contract_id=?)
                  + (SELECT COUNT(*) FROM erp_maintenance_card WHERE project_id=? AND contract_id=?)
                  + (SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE project_id=? AND contract_id=?)
                  + (SELECT COUNT(*) FROM erp_maintenance_contract_state WHERE project_id=? AND contract_id=?)
-            """,Integer.class,projectId,id,projectId,id,projectId,id,projectId,id,projectId,id,projectId,id);
+            """,Integer.class,projectId,id,projectId,id,projectId,id,projectId,id,projectId,id);
         if(references!=null&&references>0)
             throw new ResponseStatusException(HttpStatus.CONFLICT,"已有业务记录引用该合同项目关系，不能解除");
         if(jdbc.update("DELETE FROM erp_contract_project WHERE contract_id=? AND project_id=?",id,projectId)==0)
