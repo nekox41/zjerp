@@ -1,6 +1,6 @@
 <script setup>
 import {ref,onMounted,onBeforeUnmount,nextTick} from 'vue'
-const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,origin:Object})
+const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,origin:Object,stepped:Boolean})
 const emit=defineEmits(['close'])
 const dialog=ref(null),panel=ref(null),closing=ref(false)
 let previous,timer
@@ -28,11 +28,14 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
 <template>
  <Teleport to="body">
   <dialog ref="dialog" class="erp-dialog" :class="{wide,closing}" :aria-label="title" @cancel.self.prevent="close" @click.self="close">
-   <div class="erp-dialog-layout" @click.self="close">
+   <div class="erp-dialog-layout" :class="{'with-dock':stepped}" @click.self="close">
     <section ref="panel" class="erp-dialog-panel">
      <header class="erp-dialog-header"><div><h2>{{title}}</h2><p v-if="description">{{description}}</p></div><button type="button" class="erp-dialog-close" aria-label="关闭" :disabled="busy" @click="close">×</button></header>
-     <slot/>
+     <div v-if="stepped" class="erp-dialog-scroll"><slot/></div>
+     <slot v-else/>
+     <slot v-if="!stepped" name="footer"/>
     </section>
+    <slot v-if="stepped" name="footer"/>
    </div>
   </dialog>
  </Teleport>
@@ -43,6 +46,10 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
 .erp-dialog-layout{display:flex;align-items:center;justify-content:center;max-height:calc(100dvh - 44px)}
 .erp-dialog-panel{width:min(540px,100%);max-height:calc(100dvh - 44px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--erp-border);border-radius:22px;background:var(--erp-surface);box-shadow:0 28px 85px #101a3040;opacity:0;scrollbar-width:thin}
 .erp-dialog.wide .erp-dialog-panel{width:min(680px,100%)}
+.erp-dialog-layout.with-dock{flex-direction:column;gap:14px}
+.with-dock .erp-dialog-panel{display:flex;flex-direction:column;max-height:65dvh;min-height:0;overflow:hidden}
+.with-dock .erp-dialog-header{flex-shrink:0}
+.erp-dialog-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .erp-dialog.entered .erp-dialog-panel{animation:erp-pop-in .42s cubic-bezier(.19,.87,.24,1.2) both}
 .erp-dialog.closing .erp-dialog-panel{animation:erp-pop-out .18s ease-in both}
 .erp-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:22px 26px 16px;border-bottom:1px solid var(--erp-border);position:sticky;top:0;z-index:3;background:var(--erp-surface)}

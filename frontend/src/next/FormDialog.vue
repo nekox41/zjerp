@@ -1,11 +1,12 @@
 <script setup>
-import {computed,nextTick,onBeforeUnmount,onMounted,ref} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,provide,readonly,ref} from 'vue'
 import ModalDialog from './ModalDialog.vue'
 const props=defineProps({title:{type:String,required:true},trigger:String,steps:{type:Array,default:()=>['填写资料']},autoOpen:Boolean,busy:Boolean,error:String,saveLabel:{type:String,default:'保存'},disabled:Boolean})
 const emit=defineEmits(['close','clear-error'])
 const opened=ref(false),step=ref(0),origin=ref(null),body=ref(null),saving=ref(false),localError=ref(''),direction=ref('forward')
 const last=computed(()=>step.value===props.steps.length-1)
 const waiting=computed(()=>props.busy||saving.value)
+provide('wizard-step',readonly(step))
 const form=()=>body.value?.querySelector('form')
 const submitter=()=>form()?.querySelector('button:not([type]),button[type="submit"],input[type="submit"]')
 const submitDisabled=ref(false)
@@ -57,28 +58,26 @@ onBeforeUnmount(()=>observer?.disconnect())
 </script>
 <template>
  <button v-if="!autoOpen" type="button" class="primary-button wizard-trigger" :disabled="disabled||busy" @click="open"><span aria-hidden="true">＋</span>{{trigger||title}}</button>
- <ModalDialog v-if="opened" :title="title" :busy="waiting" :origin="origin" wide @close="close">
-  <div v-if="steps.length>1" class="wizard-progress" aria-label="分步进度">
-   <div class="wizard-stepper">
+ <ModalDialog v-if="opened" :title="title" :busy="waiting" :origin="origin" :stepped="steps.length>1" wide @close="close">
+  <div ref="body" class="wizard-body" :class="direction" @keydown.enter.capture="e=>{if(!last&&e.target.tagName==='INPUT'&&e.target.type!=='file'&&e.target.getAttribute('aria-expanded')!=='true'){e.preventDefault();go(step+1)}}">
+   <slot :step="step" :finish="finish"/>
+  </div>
+  <p v-if="localError||error" class="wizard-error" role="alert">{{localError||error}}</p>
+  <template #footer>
+   <footer class="wizard-footer" :class="{'wizard-dock':steps.length>1}">
+    <div v-if="steps.length>1" class="wizard-stepper" aria-label="分步进度">
     <template v-for="(name,i) in steps" :key="i">
-     <button type="button" class="wizard-stage" :class="{current:i===step,done:i<step}" :disabled="waiting||i>step" @click="go(i)">
+     <button type="button" class="wizard-stage" :class="{current:i===step,done:i<step}" :aria-current="i===step?'step':undefined" :disabled="waiting||i>step" @click="go(i)">
       <span class="wizard-dot">{{i<step?'✓':(i+1)}}</span>
       <span class="wizard-stage-name">{{name}}</span>
      </button>
      <span v-if="i<steps.length-1" class="wizard-line" :class="{done:i<step}" aria-hidden="true"></span>
     </template>
-   </div>
-  </div>
-  <div ref="body" class="wizard-body" :class="direction" @keydown.enter.capture="e=>{if(!last&&e.target.tagName==='INPUT'&&e.target.type!=='file'){e.preventDefault();go(step+1)}}">
-   <slot :step="step" :finish="finish"/>
-  </div>
-  <p v-if="localError||error" class="wizard-error" role="alert">{{localError||error}}</p>
-  <footer class="wizard-footer">
-   <div class="wizard-footer-left">
-    <span v-if="steps.length>1" class="wizard-step-badge">第 {{step+1}} / {{steps.length}} 步</span>
-    <button v-if="step>0" type="button" class="secondary-button wizard-nav-btn" :disabled="waiting" @click="go(step-1)">← 上一步</button>
-   </div>
+    </div>
+    <div v-if="steps.length>1" class="wizard-divider" aria-hidden="true"></div>
+    <div v-else class="wizard-footer-left"></div>
    <div class="wizard-footer-right">
+    <button v-if="step>0" type="button" class="secondary-button wizard-nav-btn" :disabled="waiting" @click="go(step-1)">← 上一步</button>
     <button type="button" class="secondary-button wizard-nav-btn" :disabled="waiting" @click="close">取消</button>
     <button type="button" class="primary-button wizard-nav-btn wizard-next-btn" :disabled="waiting||(last&&submitDisabled)" @click="advance">
      <template v-if="waiting">处理中…</template>
@@ -86,22 +85,22 @@ onBeforeUnmount(()=>observer?.disconnect())
      <template v-else>下一步 →</template>
     </button>
    </div>
-  </footer>
+   </footer>
+  </template>
  </ModalDialog>
 </template>
 <style>
 .wizard-trigger{display:inline-flex;justify-content:center;align-items:center;gap:9px;width:fit-content;margin:8px 0 12px}.wizard-trigger>span{font-size:18px;line-height:1}
-.wizard-progress{padding:18px 26px 14px;border-bottom:1px solid var(--erp-border);background:var(--erp-subtle)}
-.wizard-stepper{display:flex;align-items:center;gap:10px}
+.wizard-stepper{display:flex;align-items:center;gap:10px;min-width:0;overflow-x:auto;padding:4px;scrollbar-width:thin}
 .wizard-stage{display:flex;align-items:center;gap:9px;border:0;background:transparent;padding:4px 6px;border-radius:10px;color:var(--erp-muted);font:inherit;cursor:pointer;flex:0 0 auto;transition:color .2s,transform .2s}
 .wizard-stage:disabled{cursor:default}
 .wizard-dot{width:24px;height:24px;border-radius:999px;display:grid;place-items:center;font-size:12px;font-weight:700;border:2px solid var(--erp-border);background:var(--erp-surface);color:var(--erp-muted);transition:all .24s cubic-bezier(.2,.8,.2,1);flex:0 0 24px}
 .wizard-stage-name{font-size:13px;font-weight:600;white-space:nowrap}
 .wizard-stage.current .wizard-dot{background:var(--erp-accent);border-color:var(--erp-accent);color:#fff;box-shadow:0 0 0 5px var(--erp-accent-soft);transform:scale(1.06)}
 .wizard-stage.current .wizard-stage-name{color:var(--erp-accent);font-weight:700}
-.wizard-stage.done .wizard-dot{background:var(--erp-accent);border-color:var(--erp-accent);color:#fff}
+.wizard-stage.done .wizard-dot{border-color:var(--erp-accent);color:var(--erp-accent)}
 .wizard-stage.done .wizard-stage-name{color:var(--erp-text)}
-.wizard-line{flex:1 1 28px;height:2px;border-radius:999px;background:var(--erp-border);transition:background .28s ease;min-width:18px}
+.wizard-line{flex:0 0 28px;height:2px;border-radius:999px;background:var(--erp-border);transition:background .28s ease}
 .wizard-line.done{background:var(--erp-accent)}
 
 .wizard-body{padding:22px 26px;min-width:0}.wizard-body form{margin:0!important;padding:0!important;min-width:0;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px!important}
@@ -112,7 +111,9 @@ onBeforeUnmount(()=>observer?.disconnect())
 
 .wizard-footer{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 26px;border-top:1px solid var(--erp-border);background:var(--erp-surface);flex-wrap:wrap}
 .wizard-footer-left,.wizard-footer-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.wizard-step-badge{font-size:12px;color:var(--erp-muted);font-weight:600}
+.wizard-dock{position:relative;flex:none;width:min(680px,100%);box-sizing:border-box;flex-wrap:nowrap;padding:11px 16px;border:1px solid var(--erp-border);border-radius:18px;box-shadow:0 18px 48px rgba(15,23,42,.24)}
+.wizard-dock .wizard-footer-right{flex-shrink:0}
+.wizard-divider{flex:0 0 1px;height:24px;background:var(--erp-border);margin-left:auto}
 .wizard-nav-btn{min-height:38px;padding:8px 16px;border-radius:10px;font-size:13px;font-weight:600}
 .wizard-next-btn{min-width:118px;justify-content:center}
 .wizard-nav-btn:disabled{opacity:.45}
@@ -120,12 +121,17 @@ onBeforeUnmount(()=>observer?.disconnect())
 @keyframes erp-step-in{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}@keyframes erp-step-back{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
 @media(max-width:700px){
  .wizard-body{padding:18px 20px}
- .wizard-progress{padding:14px 18px 12px}
- .wizard-stepper{gap:6px;flex-wrap:wrap}
+ .wizard-stepper{gap:6px}
  .wizard-stage-name{font-size:12px}
  .wizard-fields,.wizard-body form{grid-template-columns:1fr}
  .wizard-error{margin:0 20px 14px}
- .wizard-footer{padding:14px 18px}
+ .wizard-footer:not(.wizard-dock){padding:14px 18px}
+}
+@media(max-width:660px){
+ .wizard-dock{flex-direction:column;align-items:stretch}
+ .wizard-divider{display:none}
+ .wizard-dock .wizard-footer-right{justify-content:flex-end}
+ .wizard-dock .wizard-footer-right>button:first-child:nth-last-child(3){margin-right:auto}
 }
 @media(prefers-reduced-motion:reduce){.wizard-fields,.wizard-dot,.wizard-line{animation:none!important;transition:none!important}}
 </style>
