@@ -77,7 +77,6 @@ const changingType = ref(false)
 const reservation = ref(null)
 const newProject = ref({
   serviceType: 'fire_inspection',
-  numberFormat: 'new',
   externalProjectNo: '',
   name: '',
   customerId: '',
@@ -270,7 +269,6 @@ async function beginCreate() {
   const defaultType = serviceTypeFilter.value !== 'all' ? serviceTypeFilter.value : 'fire_inspection'
   newProject.value = {
     serviceType: defaultType,
-    numberFormat: 'new',
     externalProjectNo: '',
     name: '',
     customerId: '',
@@ -286,7 +284,7 @@ async function beginCreate() {
       loadAux(),
       api('/business/number-reservations', {
         method: 'POST',
-        body: JSON.stringify({ serviceType: defaultType, purpose: 'project', numberFormat: 'new' })
+        body: JSON.stringify({ serviceType: defaultType, purpose: 'project', numberFormat: 'legacy' })
       })
     ])
     if (disposed) {
@@ -302,17 +300,16 @@ async function beginCreate() {
   }
 }
 
-async function swapReservation(nextType, nextFormat) {
+async function swapReservation(nextType) {
   if (changingType.value || busy.value || reserving.value) return
-  if (reservation.value?.serviceType === nextType && (reservation.value?.numberFormat || 'new') === nextFormat) return
+  if (reservation.value?.serviceType === nextType) return
   const previousType = reservation.value?.serviceType || newProject.value.serviceType
-  const previousFormat = reservation.value?.numberFormat || newProject.value.numberFormat || 'new'
   changingType.value = true
   error.value = ''
   try {
     const nextReservation = await api('/business/number-reservations', {
       method: 'POST',
-      body: JSON.stringify({ serviceType: nextType, purpose: 'project', numberFormat: nextFormat })
+      body: JSON.stringify({ serviceType: nextType, purpose: 'project', numberFormat: 'legacy' })
     })
     if (disposed || !createOpen.value) {
       await releaseReservation(nextReservation)
@@ -326,21 +323,10 @@ async function swapReservation(nextType, nextFormat) {
     }
   } catch (e) {
     newProject.value.serviceType = previousType
-    newProject.value.numberFormat = previousFormat
     error.value = e.message
   } finally {
     changingType.value = false
   }
-}
-
-function onNewServiceTypeChange(nextType) {
-  void swapReservation(nextType, newProject.value.numberFormat || 'new')
-}
-
-function onNumberFormatChange(nextFormat) {
-  if (changingType.value || busy.value || reserving.value) return
-  newProject.value.numberFormat = nextFormat
-  void swapReservation(newProject.value.serviceType, nextFormat)
 }
 
 async function closeCreate() {
@@ -877,29 +863,9 @@ onMounted(async () => {
     <template #default="{step,finish}">
       <form class="mp-form" @submit.prevent="finish(createProject)">
         <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
-          <div class="wide mp-format-row">
-            <div class="mp-format-copy">
-              <b>编号生成规则</b>
-              <small>{{ newProject.numberFormat === 'legacy' ? '旧版格式（按年度+月份+类型递增，如 ZJXF202612PD105）' : '新版格式（按年度+类型递增，如 ZJJC-2026-001）' }}</small>
-            </div>
-            <div class="mp-format-switch" role="group" aria-label="编号生成规则切换">
-              <button
-                type="button"
-                :class="{ active: newProject.numberFormat === 'new' }"
-                :disabled="busy||reserving||changingType"
-                @click="onNumberFormatChange('new')"
-              >新版编号池</button>
-              <button
-                type="button"
-                :class="{ active: newProject.numberFormat === 'legacy' }"
-                :disabled="busy||reserving||changingType"
-                @click="onNumberFormatChange('legacy')"
-              >旧版编号池</button>
-            </div>
-          </div>
           <label>
             服务类型
-            <select v-model="newProject.serviceType" :disabled="busy||reserving||changingType" @change="onNewServiceTypeChange(newProject.serviceType)">
+            <select v-model="newProject.serviceType" :disabled="busy||reserving||changingType" @change="swapReservation(newProject.serviceType)">
               <option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</option>
             </select>
           </label>
@@ -968,14 +934,6 @@ onMounted(async () => {
 .mp-copy-no:hover .mp-copy-hint,.mp-copy-no:focus-visible .mp-copy-hint,.mp-copy-no.copied .mp-copy-hint{opacity:1}
 .mp-copy-no.copied .mp-copy-hint{background:#eaf7ef;color:#247347}
 .mp-ws-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mp-format-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--erp-border);border-radius:12px;background:var(--erp-subtle)}
-.mp-format-copy{display:grid;gap:2px}
-.mp-format-copy b{font-size:12px;color:var(--erp-text)}
-.mp-format-copy small{font-size:11px;color:var(--erp-muted)}
-.mp-format-switch{display:inline-flex;padding:3px;border-radius:10px;background:var(--erp-surface);border:1px solid var(--erp-border);gap:3px}
-.mp-format-switch button{border:0;border-radius:7px;padding:6px 12px;background:transparent;color:var(--erp-muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
-.mp-format-switch button.active{background:var(--erp-accent);color:#fff}
-.mp-format-switch button:disabled{opacity:.55;cursor:not-allowed}
 .mp-name{font-weight:650;max-width:250px;overflow:hidden;text-overflow:ellipsis}
 .mp-tag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:650;background:#eef1f6;color:#556377}
 .mp-tag.fire_inspection{background:#edf3ff;color:#315fc0}
@@ -1023,9 +981,6 @@ onMounted(async () => {
   .mp-head-actions button{flex:1 1 auto;justify-content:center}
   .mp-actions{flex-wrap:wrap;width:100%;min-width:0}
   .mp-actions button{flex:1 1 auto;justify-content:center}
-  .mp-format-row{flex-direction:column;align-items:stretch}
-  .mp-format-switch{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .mp-format-switch button{min-height:40px}
   .mp-back{min-height:36px;display:inline-flex;align-items:center}
 }
 </style>

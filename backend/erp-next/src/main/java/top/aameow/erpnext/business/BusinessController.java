@@ -426,13 +426,13 @@ public class BusinessController {
         if(manager!=null)requireEngineer(manager);if(technical!=null)requireEngineer(technical);
         if(manager!=null&&manager.equals(technical))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
         String reservationId=required(b,"numberReservationId");
-        String no=BusinessNumberPool.lock(jdbc,reservationId,service,"project",actor(a)).number();
+        var reservation=BusinessNumberPool.lock(jdbc,reservationId,service,"project",actor(a));
         jdbc.update("INSERT INTO erp_project(project_no,external_project_no,name,contract_id,customer_id,description,manager_employee_id,technical_lead_employee_id,planned_start,planned_end,service_type,progress,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,'planned')",
-            no,externalProjectNo,name,contract,customer,b.get("description"),manager,technical,start,end,service);
+            reservation.number(),externalProjectNo,name,contract,customer,b.get("description"),manager,technical,start,end,service);
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         if(contract!=null) jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,'service')",contract,id);
         jdbc.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'created',?)",id,actor(a),"项目已创建");
-        BusinessNumberPool.consume(jdbc,reservationId,actor(a),contract,id);
+        BusinessNumberPool.consume(jdbc,reservation.id().toString(),actor(a),contract,id);
         return one("SELECT * FROM erp_project WHERE id=?",id);
     }
 
