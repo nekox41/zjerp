@@ -4,8 +4,8 @@ import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
-import MaintenanceSystemPicker from './MaintenanceSystemPicker.vue'
-import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
+import MaintenanceCards from './MaintenanceCards.vue'
+import { currentCard } from './maintenance-card.js'
 import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
 import { api,downloadFile,fetchPdf } from './api'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
@@ -15,10 +15,9 @@ const canRead=computed(()=>can('maintenance:read')||can('project:read'))
 const canWrite=computed(()=>can('maintenance:write')||can('project:write'))
 const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
-const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([]),contacts=ref([]),materialsLibrary=ref([])
+const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([]),materialsLibrary=ref([])
 const selectedMaterialId=ref(''),libraryOpen=ref(false),libraryDefaultEmployeeId=ref('')
 const materialPreviewUrl=ref(''),materialPreviewName=ref('')
-const attachRecommendedOnSave=ref(false)
 const projectForm=ref({name:'',description:'',customerId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
 const projectDirty=computed(()=>{
  if(!selectedProject.value)return false
@@ -31,12 +30,6 @@ const projectDirty=computed(()=>{
 })
 const createOpen=ref(false),reserving=ref(false),reservation=ref(null)
 const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''})
-const cardOpen=ref(false),cardBusy=ref(false),cardError=ref(''),cardNotice=ref('')
-const editingCardId=ref(null),editingManualCard=ref(false)
-const cardForm=ref({code:'',company:'河南众基消防技术有限公司',leader:'',phone:'',systems:''})
-const previewUrl=ref('')
-const uploadInput=ref(null),uploadOpen=ref(false),uploadBusy=ref(false),uploadError=ref('')
-const uploadForm=ref({file:null,code:'',company:'河南众基消防技术有限公司',phone:''})
 let disposed=false
 const copiedNo=ref('')
 let copiedTimer=null
@@ -55,47 +48,47 @@ async function copyProjectNo(no){
 }
 const filters=[{value:'all',label:'全部项目'},{value:'not_generated',label:'未生成维保卡'},{value:'generated',label:'已生成维保卡'},{value:'mailed',label:'已邮寄'}]
 const date=v=>v?String(v).slice(0,10):'—'
-const cardLabel=p=>p.card_mailed?'已邮寄':p.card_generated?'已生成':'未生成'
-const workspaceCardLabel=computed(()=>cardData.value?.cards?.some(c=>c.sent)?'已邮寄':cardData.value?.cards?.length?'已生成':'未生成')
-const workspaceCardGenerated=computed(()=>!!cardData.value?.cards?.length)
-const workspaceCardMailed=computed(()=>!!cardData.value?.cards?.some(c=>c.sent))
+const cardLabel=p=>p.card_mailed?'本期已邮寄':p.card_generated?'本期已生成':'本期未生成'
+const current=computed(()=>currentCard(cardData.value?.cards,selectedProject.value))
+const workspaceCardGenerated=computed(()=>!!current.value)
+const workspaceCardMailed=computed(()=>!!current.value?.sent)
+const workspaceCardLabel=computed(()=>current.value?.sent?'本期已邮寄':current.value?'本期已生成':'本期未生成')
 const archivedMaterialIds=computed(()=>new Set((cardData.value?.materials||[]).map(m=>m.material_id)))
 const recommendedMaterials=computed(()=>cardData.value?.recommendedMaterials||[])
 const unarchivedRecommendedMaterials=computed(()=>recommendedMaterials.value.filter(m=>!archivedMaterialIds.value.has(m.id)))
 const availableMaterials=computed(()=>materialsLibrary.value.filter(m=>m.active&&!archivedMaterialIds.value.has(m.id)))
-function clearPreview(){if(previewUrl.value)URL.revokeObjectURL(previewUrl.value);previewUrl.value=''}
 function clearMaterialPreview(){if(materialPreviewUrl.value)URL.revokeObjectURL(materialPreviewUrl.value);materialPreviewUrl.value='';materialPreviewName.value=''}
 async function releaseReservation(r=reservation.value){if(r?.id)try{await api('/business/number-reservations/'+encodeURIComponent(r.id),{method:'DELETE'})}catch{}}
-onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);clearPreview();clearMaterialPreview();void releaseReservation()})
+onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);clearMaterialPreview();void releaseReservation()})
 async function loadList(){
  if(!canRead.value)return
  loading.value=true;error.value=''
  try{rows.value=await api('/maintenance/projects?q='+encodeURIComponent(q.value)+'&cardStatus='+encodeURIComponent(cardStatus.value))}
  catch(e){error.value=e.message}finally{loading.value=false}
 }
-async function loadContacts(){
- if(!canRead.value&&!canWrite.value)return
- contacts.value=await api('/maintenance/contacts')
-}
 async function loadMaterialsLibrary(){
  if(!canRead.value&&!canWrite.value)return
  materialsLibrary.value=await api('/maintenance/materials')
 }
 async function loadAux(){
- const [c,e,ct,ml]=await Promise.all([
+ const [c,e,ml]=await Promise.all([
   (canRead.value||canWrite.value)?api('/maintenance/projects/customers'):Promise.resolve([]),
   (canRead.value||canWrite.value)?api('/maintenance/projects/engineers'):Promise.resolve([]),
-  (canRead.value||canWrite.value)?api('/maintenance/contacts'):Promise.resolve([]),
   (canRead.value||canWrite.value)?api('/maintenance/materials'):Promise.resolve([])
  ])
- customers.value=c;engineers.value=e;contacts.value=ct;materialsLibrary.value=ml
+ customers.value=c;engineers.value=e;materialsLibrary.value=ml
 }
 async function loadContracts(){
  if(!newProject.value.customerId){contracts.value=[];return}
  try{contracts.value=await api('/maintenance/projects/contracts?customerId='+encodeURIComponent(newProject.value.customerId))}
  catch(e){error.value=e.message}
 }
-async function loadCardData(){if(selectedProject.value)cardData.value=await api('/maintenance/projects/'+selectedProject.value.id+'/cards')}
+async function loadCardData(){
+ const id=selectedProject.value?.id
+ if(!id)return
+ const data=await api('/maintenance/projects/'+id+'/cards')
+ if(id===selectedProject.value?.id)cardData.value=data
+}
 async function openWorkspace(id){
  tab.value='workspace';busy.value=true;error.value=''
  try{
@@ -104,8 +97,7 @@ async function openWorkspace(id){
    plannedEnd:date(p.planned_end)==='—'?'':date(p.planned_end),
    managerEmployeeId:p.manager_employee_id==null?'':String(p.manager_employee_id),
    technicalLeadEmployeeId:p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id)}
-  await loadAux()
-  await loadCardData()
+  await Promise.all([loadCardData(),loadAux()])
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function saveProject(){
@@ -151,137 +143,16 @@ function fillOneYear(target){
  const last=new Date(y+1,m,0).getDate()
  target.plannedEnd=`${y+1}-${String(m).padStart(2,'0')}-${String(Math.min(d,last)).padStart(2,'0')}`
 }
-async function openCardDialog(){
- if(busy.value)return
- error.value='';notice.value=''
+async function prepareCard(){
  if(projectDirty.value){
   await saveProject()
-  if(error.value||projectDirty.value)return
+  if(error.value||projectDirty.value)throw new Error(error.value||'请先保存项目资料')
  }
- if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
- if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
- cardError.value='';cardNotice.value='';clearPreview()
- editingCardId.value=null;editingManualCard.value=false
- try{await loadContacts()}catch{}
- cardForm.value={code:'',company:'河南众基消防技术有限公司',leader:'',phone:selectedProject.value?.manager_phone||'',systems:''}
- attachRecommendedOnSave.value=unarchivedRecommendedMaterials.value.length>0
- cardOpen.value=true
 }
-async function editCard(card){
- if(busy.value)return
- error.value='';notice.value=''
- if(projectDirty.value){
-  await saveProject()
-  if(error.value||projectDirty.value)return
- }
- if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
- if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
- cardError.value='';cardNotice.value='';clearPreview()
- editingCardId.value=card.id
- editingManualCard.value=card.systems==='手动上传的维保卡 PDF'
- try{await loadContacts()}catch{}
- cardForm.value={code:card.code||'',company:'河南众基消防技术有限公司',leader:'',phone:card.phone||'',systems:editingManualCard.value?'':(card.systems||'')}
- cardOpen.value=true
-}
-function closeCardDialog(){cardOpen.value=false;editingCardId.value=null;editingManualCard.value=false;clearPreview()}
-function validateCard(allowBlankSystems=false){
- if(!cardForm.value.phone.trim())throw new Error('请填写联系电话')
- if(!allowBlankSystems&&!cardForm.value.systems.trim())throw new Error('请填写维护保养内容')
- if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd)throw new Error('请先在项目工作台填写维保服务开始日期和结束日期')
- if(projectForm.value.plannedEnd<projectForm.value.plannedStart)throw new Error('维保服务结束日期不能早于开始日期')
-}
-async function previewCard(){
- cardBusy.value=true;cardError.value='';cardNotice.value=''
- try{validateCard(false);const blob=await fetchPdf('/maintenance/projects/'+selectedProject.value.id+'/preview',{method:'POST',body:JSON.stringify(cardForm.value)});clearPreview();previewUrl.value=URL.createObjectURL(blob);cardNotice.value='预览不会保存记录或占用编号'}
- catch(e){cardError.value=e.message}finally{cardBusy.value=false}
-}
-async function saveCard(){
- cardBusy.value=true;cardError.value=''
- try{
-  const keepManual=editingCardId.value&&editingManualCard.value&&!cardForm.value.systems.trim()
-  validateCard(keepManual)
-  const isEdit=!!editingCardId.value
-  const card=await api(isEdit?'/maintenance/cards/'+editingCardId.value:'/maintenance/projects/'+selectedProject.value.id+'/cards',{
-   method:isEdit?'PUT':'POST',
-   body:JSON.stringify(cardForm.value)
-  })
-  let extraNote=''
-  if(!isEdit&&attachRecommendedOnSave.value&&unarchivedRecommendedMaterials.value.length){
-   try{
-    for(const rm of unarchivedRecommendedMaterials.value){
-     await api('/maintenance/projects/'+selectedProject.value.id+'/materials',{method:'POST',body:JSON.stringify({materialId:rm.id})})
-    }
-    extraNote='，并已自动关联项目负责人附带资料'
-   }catch(me){extraNote='（自动关联附带资料失败：'+me.message+'）'}
-  }
-  cardOpen.value=false;editingCardId.value=null;editingManualCard.value=false;clearPreview()
-  await loadCardData();await loadList()
-  notice.value=(isEdit?'维保卡已修改，编号：':'维保卡已生成，编号：')+card.code+extraNote
- }catch(e){cardError.value=e.message}finally{cardBusy.value=false}
-}
-async function deleteCard(card){
- if(busy.value||!confirm('确认删除维保卡「'+card.code+'」？删除后将同步移除关联归档记录及 PDF 文件，且不可恢复。'))return
- busy.value=true;error.value='';notice.value=''
- try{
-  await api('/maintenance/cards/'+card.id,{method:'DELETE'})
-  clearPreview();await loadCardData();await loadList()
-  notice.value='已删除维保卡：'+card.code
- }catch(e){error.value=e.message}finally{busy.value=false}
-}
-async function uploadManualCard(event){
- const file=event.target.files?.[0]
- event.target.value=''
- if(!file)return
- error.value='';notice.value=''
- if(!file.name.toLowerCase().endsWith('.pdf')||(file.type&&file.type!=='application/pdf')){error.value='请选择有效的 PDF 文件';return}
- if(file.size>25*1024*1024){error.value='PDF 文件不能超过 25MB';return}
- if(!selectedProject.value?.contracts?.length){error.value='请先为项目关联维保合同';return}
- if(projectDirty.value){
-  await saveProject()
-  if(error.value||projectDirty.value)return
- }
- if(!projectForm.value.plannedStart||!projectForm.value.plannedEnd){error.value='请先在项目工作台填写维保服务开始日期和结束日期';return}
- if(projectForm.value.plannedEnd<projectForm.value.plannedStart){error.value='维保服务结束日期不能早于开始日期';return}
- try{await loadContacts()}catch{}
- uploadError.value=''
- uploadForm.value={file,code:'',company:'河南众基消防技术有限公司',phone:selectedProject.value?.manager_phone||''}
- attachRecommendedOnSave.value=unarchivedRecommendedMaterials.value.length>0
- uploadOpen.value=true
-}
-function closeUploadDialog(){if(!uploadBusy.value){uploadOpen.value=false;uploadForm.value={file:null,code:'',company:'河南众基消防技术有限公司',phone:''}}}
-async function submitUploadCard(){
- if(uploadBusy.value||!uploadForm.value.file)return
- if(!uploadForm.value.phone.trim()){uploadError.value='请填写或选用联系电话';return}
- uploadBusy.value=true;uploadError.value=''
- try{
-  const body=new FormData();body.append('file',uploadForm.value.file)
-  body.append('company',uploadForm.value.company)
-  body.append('leader','')
-  body.append('phone',uploadForm.value.phone.trim())
-  if(uploadForm.value.code.trim())body.append('code',uploadForm.value.code.trim())
-  const card=await api('/maintenance/projects/'+selectedProject.value.id+'/cards/upload',{method:'POST',body})
-  let extraNote=''
-  if(attachRecommendedOnSave.value&&unarchivedRecommendedMaterials.value.length){
-   try{
-    for(const rm of unarchivedRecommendedMaterials.value){
-     await api('/maintenance/projects/'+selectedProject.value.id+'/materials',{method:'POST',body:JSON.stringify({materialId:rm.id})})
-    }
-    extraNote='，并已自动关联项目负责人附带资料'
-   }catch(me){extraNote='（自动关联附带资料失败：'+me.message+'）'}
-  }
-  uploadOpen.value=false;uploadForm.value={file:null,code:'',company:'河南众基消防技术有限公司',phone:''}
-  await loadCardData();await loadList();notice.value='维保卡 PDF 已上传并归档，编号：'+card.code+extraNote
- }catch(e){uploadError.value=e.message}finally{uploadBusy.value=false}
-}
-async function previewExisting(card){
- try{const blob=await fetchPdf('/files/'+card.file_id+'/download');clearPreview();previewUrl.value=URL.createObjectURL(blob)}
- catch(e){error.value=e.message}
-}
-async function downloadCard(card){try{await downloadFile(card.file_id,(card.code||'维保卡')+'.pdf')}catch(e){error.value=e.message}}
-async function toggleCardStatus(card,key,label){
- busy.value=true;error.value=''
- try{await api('/maintenance/cards/'+card.id+'/status',{method:'PUT',body:JSON.stringify({[key]:!card[key]})});await loadCardData();await loadList();notice.value=card[key]?'已撤销'+label+'登记':'已登记'+label}
- catch(e){error.value=e.message}finally{busy.value=false}
+async function refreshCards(){
+ await loadCardData()
+ await loadList()
+ if(error.value)throw new Error(error.value)
 }
 function openMaterialLibrary(presetEmployeeId=''){
  libraryDefaultEmployeeId.value=presetEmployeeId?String(presetEmployeeId):''
@@ -330,7 +201,7 @@ async function downloadProjectMaterial(m){
  error.value=''
  try{await downloadFile(m.file_id,m.original_name||((m.title||'附带资料')+'.pdf'))}catch(e){error.value=e.message}
 }
-function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null;clearPreview();clearMaterialPreview()}
+function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null;clearMaterialPreview()}
 watch([canWrite,tab,reserving,busy],()=>{
  if(!setMobileTopbarAction)return
  if(canWrite.value&&tab.value==='projects'){
@@ -345,7 +216,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 </script>
 <template>
 <section class="maintenance-project-module">
- <div class="mp-tabs" role="tablist" aria-label="维保项目管理">
+ <div class="mp-tabs" role="group" aria-label="维保项目管理">
   <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">维保项目</button>
   <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
  </div>
@@ -358,8 +229,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{reserving?'正在预留编号…':'＋ 新建项目'}}</button>
    </div>
    <div class="m-only mp-mobile-pills">
-    <div class="m-filter-pills" role="tablist" aria-label="维保卡状态筛选">
-     <button v-for="f in filters" :key="'mf-'+f.value" type="button" class="m-filter-pill" :class="{active:cardStatus===f.value}" @click="cardStatus=f.value">{{f.label}}</button>
+    <div class="m-filter-pills" role="group" aria-label="维保卡状态筛选">
+     <button v-for="f in filters" :key="'mf-'+f.value" type="button" class="m-filter-pill" :aria-pressed="cardStatus===f.value" :class="{active:cardStatus===f.value}" @click="cardStatus=f.value">{{f.label}}</button>
     </div>
    </div>
   </div>
@@ -419,13 +290,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <div class="mp-contracts"><b>关联合同</b><span v-for="c in selectedProject.contracts||[]" :key="c.id">{{c.contract_no}} · {{c.title}}</span><span v-if="!selectedProject.contracts?.length" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span></div>
    </section>
    <section class="panel mp-panel">
-    <div class="mp-workspace-head"><div><h3>维保卡</h3><p>支持系统生成或上传单页 PDF（不超过 25MB），统一归档到当前项目；一般需彩色打印</p></div><div class="mp-actions"><input ref="uploadInput" type="file" accept=".pdf,application/pdf" hidden @change="uploadManualCard"><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy||uploadBusy||!selectedProject.contracts?.length" @click="uploadInput?.click()">{{uploadBusy ? "正在上传…" : "上传维保卡 PDF"}}</button><button v-if="canWrite" type="button" class="primary-button" :disabled="busy||uploadBusy||!selectedProject.contracts?.length" @click="openCardDialog">＋ 生成维保卡</button></div></div>
-    <p v-if="!selectedProject.contracts?.length" class="mp-hint">当前项目尚未关联合同，暂不能生成维保卡。</p>
-    <div v-if="previewUrl&&!cardOpen" class="mp-preview"><div><b>PDF 预览</b><button type="button" class="secondary-button" @click="clearPreview">关闭</button></div><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
-    <div v-if="cardData?.cards?.length" class="mp-cards"><article v-for="c in cardData.cards" :key="c.id" class="mp-card">
-     <div><b>{{c.code}} · {{c.project_name}}</b><small>{{date(c.starts_on)}} 至 {{date(c.ends_on)}} · 电话 {{c.phone}} · {{c.printed?'已打印':'未打印'}} · {{c.sent?'已邮寄':'未邮寄'}}</small></div>
-     <div class="mp-actions"><button v-if="can('file:read')" type="button" class="secondary-button" @click="previewExisting(c)">预览</button><button v-if="can('file:read')" type="button" class="secondary-button" @click="downloadCard(c)">下载</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="editCard(c)">修改</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'printed','打印')">{{c.printed?'撤销打印登记':'登记已打印'}}</button><button v-if="canWrite" type="button" class="secondary-button" :disabled="busy" @click="toggleCardStatus(c,'sent','邮寄')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button><button v-if="canWrite" type="button" class="secondary-button danger-button" :disabled="busy" @click="deleteCard(c)">删除</button></div>
-    </article></div><p v-else class="mp-hint">暂无维保卡生成记录。</p>
+    <MaintenanceCards :key="selectedProject.id" :project="selectedProject" :permissions="permissions" :data="cardData"
+      :prepare="prepareCard" :refresh="refreshCards" :recommended="unarchivedRecommendedMaterials" :disabled="busy"/>
    </section>
    <section class="panel mp-panel">
     <div class="mp-workspace-head">
@@ -494,65 +360,6 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    <label>维保服务开始日期<DatePicker v-model="newProject.plannedStart" aria-label="维保服务开始日期" /></label>
    <label><span class="mp-date-head"><span>维保服务结束日期</span><button type="button" class="mp-inline-link" :disabled="!newProject.plannedStart||busy" @click="fillOneYear(newProject)">填入开始日期一年后</button></span><DatePicker v-model="newProject.plannedEnd" aria-label="维保服务结束日期" :min="newProject.plannedStart||''" /></label>
    <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label><button type="submit" class="primary-button" :disabled="busy">创建项目</button>
-  </div>
- </form></template>
-</FormDialog>
-<FormDialog v-if="cardOpen" :title="editingCardId?'修改维保卡':'生成维保卡'" :steps="['维保机构及联系电话','维护保养内容']" :busy="cardBusy" :error="cardError" @clear-error="cardError=''" :save-label="editingCardId?(editingManualCard&&!cardForm.systems.trim()?'保存修改':'保存并重新生成'):'生成并归档'" auto-open @close="closeCardDialog">
- <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(saveCard)">
-  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
-   <label>维保卡编号<input v-model.trim="cardForm.code" maxlength="100" :placeholder="'自动编号 '+(cardData?.nextCode||'')"></label>
-   <label>维保机构（固定）<input :value="cardForm.company" disabled></label>
-   <div class="wide mp-readonly-box">
-    <b>项目名称：{{selectedProject?.name}}</b><br>
-    <span>维保日期：{{date(selectedProject?.planned_start)}} 至 {{date(selectedProject?.planned_end)}}（复用项目工作台资料；维保卡版面不印项目负责人）</span>
-   </div>
-   <MaintenancePhonePicker
-    class="wide"
-    v-model="cardForm.phone"
-    :contacts="contacts"
-    :manager-name="selectedProject?.manager_name || ''"
-    :manager-phone="selectedProject?.manager_phone || ''"
-    :can-write="canWrite"
-    :disabled="cardBusy"
-    @contacts-changed="loadContacts"
-   />
-  </div>
-  <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <p v-if="editingManualCard" class="wide mp-hint">当前记录为手动上传的 PDF：若不勾选维护系统将保留原 PDF 文件，仅更新编号与联系电话；若选择维护系统并保存，将重新生成系统版维保卡 PDF。</p>
-   <MaintenanceSystemPicker class="wide" v-model="cardForm.systems" :disabled="cardBusy" :required="!editingManualCard" />
-   <div class="wide mp-actions"><button type="button" class="secondary-button" :disabled="cardBusy||(!cardForm.systems.trim()&&editingManualCard)" @click="previewCard">预览 PDF</button><button type="submit" class="primary-button" :disabled="cardBusy">{{editingCardId?'保存修改':'生成并归档'}}</button></div>
-   <label v-if="!editingCardId&&unarchivedRecommendedMaterials.length" class="wide mp-inline-check">
-    <input v-model="attachRecommendedOnSave" type="checkbox" :disabled="cardBusy">
-    <span>同时关联项目负责人「{{selectedProject?.manager_name}}」的固定附带资料（黑白打印件，独立下载/打印）</span>
-   </label>
-   <p v-if="cardNotice" class="wide mp-hint">{{cardNotice}}</p><div v-if="previewUrl" class="wide mp-preview"><iframe :src="previewUrl" title="维保卡 PDF 预览"></iframe></div>
-  </div>
- </form></template>
-</FormDialog>
-<FormDialog v-if="uploadOpen" title="上传维保卡 PDF" :steps="['确认维保卡信息']" :busy="uploadBusy" :error="uploadError" @clear-error="uploadError=''" save-label="上传并归档" auto-open @close="closeUploadDialog">
- <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(submitUploadCard)">
-  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
-   <div class="wide mp-readonly-box">
-    <b>待上传文件：{{uploadForm.file?.name}}</b><br>
-    <span>项目名称：{{selectedProject?.name}} · 维保日期：{{date(selectedProject?.planned_start)}} 至 {{date(selectedProject?.planned_end)}}</span>
-   </div>
-   <label>维保卡编号<input v-model.trim="uploadForm.code" maxlength="100" :placeholder="'自动编号 '+(cardData?.nextCode||'')"></label>
-   <label>维保机构（固定）<input :value="uploadForm.company" disabled></label>
-   <MaintenancePhonePicker
-    class="wide"
-    v-model="uploadForm.phone"
-    :contacts="contacts"
-    :manager-name="selectedProject?.manager_name || ''"
-    :manager-phone="selectedProject?.manager_phone || ''"
-    :can-write="canWrite"
-    :disabled="uploadBusy"
-    @contacts-changed="loadContacts"
-   />
-   <label v-if="unarchivedRecommendedMaterials.length" class="wide mp-inline-check">
-    <input v-model="attachRecommendedOnSave" type="checkbox" :disabled="uploadBusy">
-    <span>同时关联项目负责人「{{selectedProject?.manager_name}}」的固定附带资料（黑白打印件，独立下载/打印）</span>
-   </label>
-   <button type="submit" class="primary-button" :disabled="uploadBusy">上传并归档</button>
   </div>
  </form></template>
 </FormDialog>

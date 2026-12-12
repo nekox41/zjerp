@@ -239,12 +239,12 @@ onMounted(async ()=>{
   <div v-if="tab==='maintenance'" class="pm-layout">
     <div class="pm-panel"><h3>选择维护保养项目</h3><div class="pm-list"><button v-for="p in maintenanceProjects" :key="p.id" @click="openMaintenance(p.id)" :class="{selected:String(maintenanceForm.projectId)===String(p.id)}"><b>{{p.name}}</b><small>{{p.project_no}} · {{p.customer_name}}</small></button></div></div>
     <div class="pm-panel" v-if="maintenance">
-      <h3>维保项目状态</h3><div class="pm-contract"><b>当前合同：{{maintenance.current_contract_no||'未指定'}}</b><small>合同上传：{{maintenance.honeybee_contract_uploaded?'已完成':'未完成'}} · 小蜜蜂项目：{{maintenance.honeybee_project_created?'已建立':'未建立'}}</small><small>项目资料：{{maintenance.project_materials_completed?'已完成':'未完成'}} · 公示卡：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[maintenance.public_card_status]||'未开始'}}</small><small v-if="maintenance.notes">{{maintenance.notes}}</small></div><button class="secondary-button" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId))">返回项目档案</button><FormDialog v-if="(can('maintenance:write'))" title="编辑维保状态" :steps="['维保状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
+      <h3>维保项目状态</h3><div class="pm-contract"><b>当前合同：{{maintenance.current_contract_no||'未指定'}}</b><small>合同上传：{{maintenance.honeybee_contract_uploaded?'已完成':'未完成'}} · 小蜜蜂项目：{{maintenance.honeybee_project_created?'已建立':'未建立'}}</small><small>项目资料：{{maintenance.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[maintenance.public_card_status]||'未开始'}}</small><small v-if="maintenance.notes">{{maintenance.notes}}</small></div><button class="secondary-button" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId))">返回项目档案</button><FormDialog v-if="(can('maintenance:write'))" title="编辑维保状态" :steps="['维保状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveMaintenance())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <fieldset :disabled="!can('maintenance:write')" class="wide" style="display:contents">
         <label>当前有效维护合同<select v-model="maintenanceForm.currentContractId" @change="selectAnnualState"><option value="">未指定</option><option v-for="c in maintenance.contractHistory||[]" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option></select></label>
-        <label>公示卡状态<select v-model="maintenanceForm.publicCardStatus"><option value="not_started">未开始</option><option value="preparing">制作中</option><option value="sent">已寄出</option><option value="delivered">已送达</option></select></label>
+        <label>公示卡状态（手工登记）<select v-model="maintenanceForm.publicCardStatus"><option value="not_started">未开始</option><option value="preparing">制作中</option><option value="sent">已寄出</option><option value="delivered">已送达</option></select></label>
         <label class="check"><input v-model="maintenanceForm.honeybeeContractUploaded" type="checkbox"> 合同已上传小蜜蜂</label>
         <label class="check"><input v-model="maintenanceForm.honeybeeProjectCreated" type="checkbox"> 小蜜蜂项目已建立</label>
         <label class="check"><input v-model="maintenanceForm.projectMaterialsCompleted" type="checkbox"> 项目资料已完成</label>
@@ -272,7 +272,7 @@ onMounted(async ()=>{
       <div class="pm-detail"><h4>历年维保合同与对应资料</h4>
         <div v-for="c in maintenance.contractHistory||[]" :key="c.id" class="pm-contract">
           <b>{{c.contract_no}} · {{c.title}}</b>
-          <small>关联维保项目 · {{c.relation_type||'服务'}}</small><small v-if="c.state_updated_at">小蜜蜂合同：{{c.honeybee_contract_uploaded?'已上传':'未上传'}} · 项目：{{c.honeybee_project_created?'已建立':'未建立'}} · 资料：{{c.project_materials_completed?'已完成':'未完成'}} · 公示卡：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[c.public_card_status]}}</small><small v-else>暂无该年度状态记录</small>
+          <small>关联维保项目 · {{c.relation_type||'服务'}}</small><small v-if="c.state_updated_at">小蜜蜂合同：{{c.honeybee_contract_uploaded?'已上传':'未上传'}} · 项目：{{c.honeybee_project_created?'已建立':'未建立'}} · 资料：{{c.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[c.public_card_status]}}</small><small v-else>暂无该年度状态记录</small>
           <button type="button" class="secondary-button" @click="documentContractId=documentContractId===c.id?null:c.id">{{documentContractId===c.id?'收起年度资料':'维保卡 / 附带资料'}}</button>
           <button v-if="can('contract:read')" type="button" class="secondary-button" @click="openRenewalHistory(c.id)">查看该合同附件</button>
         </div>

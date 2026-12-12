@@ -35,3 +35,12 @@ Ubuntu / WSL 或 Debian，普通 Linux 用户执行：bash deploy.sh
 - bash deploy.sh
 
 stop 会停止本工具管理的 Nginx、API 和 PostgreSQL 服务，但保留 PostgreSQL 集群文件；下次 start 只重建同名 erp_next 数据库。本包仅用于开发预览，不提供正式生产部署或生产数据迁移功能。
+
+### v2.2.3 已有 ERP Next 的维保卡升级
+
+在已有 ERP Next 实例切换 API 前，先备份并由数据库所有者在维护窗口执行
+`psql -v ON_ERROR_STOP=1 -d erp_next -f db/upgrade-v2.2.3.sql`。
+脚本仅增加登记历史表、文件变更触发器和本期视图，事务失败可重试。
+新装已包含这些对象。已有实例不要重跑初始化 schema 或预览安装程序。
+重新生成或替换会记录旧文件标识、摘要和打印邮寄状态，旧 PDF 按原清理规则处理。
+删除整张维保卡会连同其登记历史删除。本期按项目服务起止日期匹配，取同一期最新创建的卡。
