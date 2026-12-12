@@ -1,5 +1,7 @@
 <script setup>
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import MaintenanceDraft from './MaintenanceDraft.vue'
+const drafting=ref(false)
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -319,11 +321,13 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
   <div class="contract-detail-actions">
+   <button v-if="can('contract:write') && selected.serviceTypes?.includes('maintenance')" class="primary-button" type="button" @click="drafting=true">生成维保合同</button>
    <button v-if="can('contract:write')&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
   </div>
  </div>
 </ModalDialog>
+<MaintenanceDraft v-if="drafting && selected" :contract="selected" @close="drafting=false"/>
 <FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
  <template #default="{step,finish}"><form @submit.prevent="finish(saveEdit)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">

@@ -22,6 +22,7 @@
     "clipboard": "2.0.11",
     "echarts": "5.5.1",
     "element-plus": "2.7.6",
+    "fflate": "^0.8.2",
     "file-saver": "2.0.5",
     "fuse.js": "6.6.2",
     "jquery": "^3.7.1",
