@@ -43,7 +43,7 @@ public class MaintenanceDocumentController {
     private Map<String,Object> scope(long project,long contract,boolean lock){
         return one("""
             SELECT p.name project_name,p.manager_employee_id,e.full_name leader,e.phone,t.full_name technical_lead_name,
-                   p.planned_start starts_on,p.planned_end ends_on,c.contract_no
+                   p.planned_start starts_on,p.planned_end ends_on,c.contract_no,c.starts_on contract_start,c.ends_on contract_end
             FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id
             JOIN erp_contract c ON c.id=cp.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
             LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
@@ -71,6 +71,44 @@ public class MaintenanceDocumentController {
             ORDER BY CASE WHEN cp.contract_id=mp.current_contract_id THEN 0 ELSE 1 END,cp.contract_id DESC LIMIT 1
             """,Long.class,project).stream().findFirst().orElse(null);
     }
+    private long archiveContract(long project,Long choice){
+        Long target=choice==null?linkedContract(project):choice;
+        if(target==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"项目尚未关联维保合同");
+        scope(project,target,true);
+        return target;
+    }
+    private String resolveCode(String requested,String previous,boolean save){
+        String no=requested.trim();
+        if(no.isEmpty()&&previous!=null)no=previous;
+        if(no.equals(previous))return no;
+        long last=lastNumber(save);
+        if(no.isEmpty())no=nextCode(last);
+        if(no.length()>100||reservedCode(no))throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号无效或已使用");
+        if(save&&no.matches("[0-9]{1,18}"))
+            jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
+        return no;
+    }
+    private String previewCode(long project,Long contract,Map<String,Object>b){
+        String previous=null;
+        if(b.get("cardId")!=null){
+            var card=one("SELECT contract_id,code FROM erp_maintenance_card WHERE project_id=? AND id=?",project,number(b,"cardId"));
+            if(contract!=null&&!contract.equals(card.get("contract_id")))throw bad("维保卡不属于当前合同");
+            previous=card.get("code").toString();
+        }
+        return resolveCode(field(b,"code",100,false),previous,false);
+    }
+    private String phone(String raw){
+        String value=raw.trim().replaceFirst("^0371-53392119\\s*[/／]\\s*","");
+        if(value.length()>200||!value.replaceAll("[ ()（）]","").matches("(?i)\\+?[0-9]{2,15}(?:-[0-9]{1,12})*(?:(?:转|#|ext\\.?|x)[0-9]{1,8})?")
+                ||value.replaceAll("[^0-9]","").length()<5)throw bad("请输入有效的手机号、座机或分机");
+        return value;
+    }
+    private void cardHistory(Map<String,Object> result,long project,Long contract){
+        result.put("history",jdbc.queryForList("""
+            SELECT h.* FROM erp_card_registration_history h JOIN erp_maintenance_card c ON c.id=h.card_id
+            WHERE c.project_id=? AND (?::bigint IS NULL OR c.contract_id=?) ORDER BY replaced_at DESC
+            """,project,contract,contract));
+    }
     private CardInput projectInput(Map<String,Object>b,Map<String,Object>s,String code){
         Map<String,Object> values=new HashMap<>(b);
         values.put("startsOn",Objects.toString(s.get("starts_on"),""));
@@ -95,7 +133,7 @@ public class MaintenanceDocumentController {
         if(company.isBlank())company=FIXED_COMPANY;
         return new CardInput(new MaintenanceCardRenderer.Card(
             Objects.toString(scope.get("project_name"),""),company,
-            field(b,"leader",100,false),field(b,"phone",255,true),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
+            field(b,"leader",100,false),phone(field(b,"phone",255,true)),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
     }
     private List<Map<String,Object>> recommendedMaterialsForManager(Object managerIdObj){
         if(!(managerIdObj instanceof Number n))return List.of();
@@ -112,6 +150,7 @@ public class MaintenanceDocumentController {
     @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public Map<String,Object> projectDocuments(@PathVariable long project){
         Map<String,Object> result=new LinkedHashMap<>(projectScope(project,false));
+        cardHistory(result,project,null);
         result.put("contractId",linkedContract(project));result.put("nextCode",nextCode(lastNumber(false)));
         result.put("cards",jdbc.queryForList("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.project_id=? ORDER BY c.id DESC",project));
         result.put("materials",jdbc.queryForList("""
@@ -130,8 +169,8 @@ public class MaintenanceDocumentController {
     @PostMapping("/projects/{project}/preview")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     public ResponseEntity<byte[]> projectPreview(@PathVariable long project,@RequestBody Map<String,Object>b)throws IOException{
-        Map<String,Object> s=projectScope(project,false);String no=field(b,"code",100,false);
-        byte[] pdf=renderer.render(projectInput(b,s,no.isBlank()?nextCode(lastNumber(false)):no).card());
+        Map<String,Object> s=projectScope(project,false);String no=previewCode(project,null,b);
+        byte[] pdf=renderer.render(projectInput(b,s,no).card());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION,"inline; filename=maintenance-card.pdf").body(pdf);
     }
@@ -169,12 +208,10 @@ public class MaintenanceDocumentController {
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     @Transactional(rollbackFor=Exception.class)
     public Map<String,Object> createProjectCard(@PathVariable long project,@RequestBody Map<String,Object>b,Authentication a)throws IOException{
-        Map<String,Object> s=projectScope(project,true);Long contract=linkedContract(project);
-        if(contract==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"项目尚未关联合同，请先在合同管理中关联维保合同");
-        long last=lastNumber(true);String no=field(b,"code",100,false);if(no.isBlank())no=nextCode(last);
-        if(reservedCode(no))throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号已使用");
+        Map<String,Object> s=projectScope(project,true);
+        long contract=archiveContract(project,b.get("contractId")==null?null:number(b,"contractId"));
+        String no=resolveCode(field(b,"code",100,false),null,true);
         CardInput v=projectInput(b,s,no);var card=v.card();byte[] pdf=renderer.render(card);
-        if(no.matches("[0-9]{1,18}"))jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
         long file=persistCardPdf(pdf,a);
         jdbc.update("INSERT INTO erp_maintenance_card(project_id,contract_id,file_id,code,project_name,company,leader,phone,systems,starts_on,ends_on,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             project,contract,file,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),actor(a));
@@ -188,6 +225,9 @@ public class MaintenanceDocumentController {
     @Transactional(rollbackFor=Exception.class)
     public Map<String,Object> uploadProjectCard(@PathVariable long project,
             @RequestPart("file") MultipartFile file,
+            @RequestParam(required=false) Long contractId,
+            @RequestParam(required=false) Long replaceCardId,
+            @RequestParam(required=false) Long expectedFileId,
             @RequestParam(required=false) String code,
             @RequestParam(required=false,defaultValue="河南众基消防技术有限公司") String company,
             @RequestParam(required=false) String leader,
@@ -196,11 +236,14 @@ public class MaintenanceDocumentController {
         if(file==null||file.isEmpty()) throw bad("请选择维保卡 PDF 文件");
         if(file.getSize()>25L*1024*1024) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"PDF 文件不能超过 25MB");
         Map<String,Object> s=projectScope(project,true);
-        Long contract=linkedContract(project);
-        if(contract==null) throw new ResponseStatusException(HttpStatus.CONFLICT,"项目尚未关联合同，请先关联维保合同");
-        long last=lastNumber(true);
-        String no=code==null||code.isBlank()?nextCode(last):code.trim();
-        if(no.length()>100||reservedCode(no)) throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号无效或已使用");
+        long contract=archiveContract(project,contractId);
+        Map<String,Object> old=null;
+        if(replaceCardId!=null){
+            old=one("SELECT * FROM erp_maintenance_card WHERE id=? AND project_id=? AND contract_id=? FOR UPDATE",replaceCardId,project,contract);
+            if(!"手动上传的维保卡 PDF".equals(old.get("systems")))throw bad("仅支持替换手动上传的原件");
+            requireVersion(old,expectedFileId);
+        }
+        String no=resolveCode(Objects.toString(code,""),old==null?null:old.get("code").toString(),true);
         String contentType=Objects.toString(file.getContentType(),"").split(";")[0].trim().toLowerCase(Locale.ROOT);
         if(!"application/pdf".equals(contentType)) throw bad("仅支持 PDF 文件");
         var stored=storage.store(file);
@@ -223,15 +266,19 @@ public class MaintenanceDocumentController {
             String cardCompany=company==null||company.isBlank()?FIXED_COMPANY:company.trim();
             String cardLeader=leader==null?"":leader.trim();
             String cardPhone=phone==null||phone.isBlank()?Objects.toString(s.get("phone"),"").trim():phone.trim();
-            if(cardPhone.isBlank()) throw bad("请填写维保卡联系电话或先为项目负责人登记手机号");
+            cardPhone=phone(cardPhone);
+
             if(cardCompany.length()>255||cardLeader.length()>100||cardPhone.length()>255) throw bad("维保卡信息超出长度限制");
-            if(no.matches("[0-9]{1,18}")) jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
                 @Override public void afterCompletion(int status){if(status==STATUS_ROLLED_BACK)storage.deleteQuietly(stored.key());}
             });
             jdbc.update("INSERT INTO erp_file_object(storage_key,original_name,media_type,byte_size,sha256,uploaded_by) VALUES(?,?,?,?,?,?)",
                 stored.key(),stored.originalName(),"application/pdf",stored.size(),stored.sha256(),actor(a));
             long fileId=jdbc.queryForObject("SELECT lastval()",Long.class);
+            if(old!=null){
+                return replacePdf(old,fileId,no,s.get("project_name"),cardCompany,cardLeader,cardPhone,
+                        "手动上传的维保卡 PDF",start,end,a);
+            }
             jdbc.update("INSERT INTO erp_maintenance_card(project_id,contract_id,file_id,code,project_name,company,leader,phone,systems,starts_on,ends_on,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 project,contract,fileId,no,s.get("project_name"),cardCompany,cardLeader,cardPhone,"手动上传的维保卡 PDF",start,end,actor(a));
             long id=jdbc.queryForObject("SELECT lastval()",Long.class);
@@ -248,6 +295,7 @@ public class MaintenanceDocumentController {
     @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public Map<String,Object> documents(@PathVariable long project,@PathVariable long contract){
         Map<String,Object> result=new LinkedHashMap<>(scope(project,contract,false));
+        cardHistory(result,project,contract);
         result.put("nextCode",nextCode(lastNumber(false)));
         result.put("cards",jdbc.queryForList("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.project_id=? AND c.contract_id=? ORDER BY c.id DESC",project,contract));
         result.put("materials",jdbc.queryForList("""
@@ -265,8 +313,8 @@ public class MaintenanceDocumentController {
     @PostMapping("/projects/{project}/contracts/{contract}/preview")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     public ResponseEntity<byte[]> preview(@PathVariable long project,@PathVariable long contract,@RequestBody Map<String,Object>b)throws IOException{
-        Map<String,Object> s=scope(project,contract,false);String no=field(b,"code",100,false);
-        byte[] pdf=renderer.render(input(b,s,no.isBlank()?nextCode(lastNumber(false)):no).card());
+        Map<String,Object> s=scope(project,contract,false);String no=previewCode(project,contract,b);
+        byte[] pdf=renderer.render(input(b,s,no).card());
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF).cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION,"inline; filename=maintenance-card.pdf").body(pdf);
     }
@@ -275,73 +323,64 @@ public class MaintenanceDocumentController {
     @Transactional(rollbackFor=Exception.class)
     public Map<String,Object> create(@PathVariable long project,@PathVariable long contract,@RequestBody Map<String,Object>b,Authentication a)throws IOException{
         Map<String,Object> s=scope(project,contract,true);
-        long last=lastNumber(true);String no=field(b,"code",100,false);
-        if(no.isBlank())no=nextCode(last);
-        if(reservedCode(no))
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号已使用");
+        String no=resolveCode(field(b,"code",100,false),null,true);
         CardInput v=input(b,s,no);var card=v.card();
         byte[] pdf=renderer.render(card);
-        if(no.matches("[0-9]{1,18}"))jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
         long file=persistCardPdf(pdf,a);
         jdbc.update("INSERT INTO erp_maintenance_card(project_id,contract_id,file_id,code,project_name,company,leader,phone,systems,starts_on,ends_on,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             project,contract,file,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),actor(a));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",contract,file,"maintenance_card","维保公示卡 "+no,actor(a));
-        
+
         return one("SELECT * FROM erp_maintenance_card WHERE id=?",id);
     }
     @PutMapping("/cards/{id}")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     @Transactional(rollbackFor=Exception.class)
     public Map<String,Object> updateCard(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a)throws IOException{
-        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_card WHERE id=? FOR UPDATE",id);
-        long projectId=((Number)existing.get("project_id")).longValue();
+        // Use the same project -> card lock order as replacement uploads.
+        long projectId=((Number)one("SELECT project_id FROM erp_maintenance_card WHERE id=?",id).get("project_id")).longValue();
+        Map<String,Object> s=projectScope(projectId,true);
+        Map<String,Object> existing=one("SELECT * FROM erp_maintenance_card WHERE id=? AND project_id=? FOR UPDATE",id,projectId);
         long contractId=((Number)existing.get("contract_id")).longValue();
         long oldFileId=((Number)existing.get("file_id")).longValue();
         String oldCode=Objects.toString(existing.get("code"),"");
         String oldSystems=Objects.toString(existing.get("systems"),"");
-        Map<String,Object> s=projectScope(projectId,true);
-        String no=field(b,"code",100,false);
-        if(no.isBlank())no=oldCode;
-        if(!no.equals(oldCode)){
-            long last=lastNumber(true);
-            if(reservedCode(no))throw new ResponseStatusException(HttpStatus.CONFLICT,"维保卡编号已使用");
-            if(no.matches("[0-9]{1,18}"))jdbc.update("UPDATE erp_maintenance_card_sequence SET last_number=? WHERE id=1",Math.max(last,Long.parseLong(no)));
-        }
+        requireVersion(existing,b.get("fileId"));
+        String no=resolveCode(field(b,"code",100,false),oldCode,true);
         String requestedSystems=field(b,"systems",4000,false);
         boolean keepManualPdf="手动上传的维保卡 PDF".equals(oldSystems)&&(requestedSystems.isBlank()||"手动上传的维保卡 PDF".equals(requestedSystems));
         if(keepManualPdf){
-            LocalDate start,end;
-            try{
-                String rawStart=Objects.toString(s.get("starts_on"),"");
-                String rawEnd=Objects.toString(s.get("ends_on"),"");
-                if(rawStart.length()<10||rawEnd.length()<10)throw new java.time.DateTimeException("missing service dates");
-                start=LocalDate.parse(rawStart.substring(0,10));
-                end=LocalDate.parse(rawEnd.substring(0,10));
-            }catch(java.time.DateTimeException ex){throw bad("请先在项目工作台填写有效的维保服务开始日期和结束日期");}
-            if(end.isBefore(start))throw bad("结束日期不能早于开始日期");
-            String company=field(b,"company",255,false);if(company.isBlank())company=FIXED_COMPANY;
-            String leader=field(b,"leader",100,false);
-            String phone=field(b,"phone",255,true);
-            jdbc.update("UPDATE erp_maintenance_card SET code=?,project_name=?,company=?,leader=?,phone=?,starts_on=?,ends_on=? WHERE id=?",
-                no,s.get("project_name"),company,leader,phone,start,end,id);
+            // A registration correction must not move an unchanged PDF into a new service period.
+            String phone=phone(field(b,"phone",255,true));
+            jdbc.update("UPDATE erp_maintenance_card SET code=?,phone=? WHERE id=?",no,phone,id);
             jdbc.update("UPDATE erp_contract_file SET title=? WHERE contract_id=? AND file_id=? AND file_type='maintenance_card'",
                 "维保公示卡 "+no,contractId,oldFileId);
         }else{
             CardInput v=projectInput(b,s,no);var card=v.card();
             byte[] pdf=renderer.render(card);
             long newFileId=persistCardPdf(pdf,a);
-            jdbc.update("UPDATE erp_maintenance_card SET file_id=?,code=?,project_name=?,company=?,leader=?,phone=?,systems=?,starts_on=?,ends_on=? WHERE id=?",
-                newFileId,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),id);
-            int updated=jdbc.update("UPDATE erp_contract_file SET file_id=?,title=? WHERE contract_id=? AND file_id=? AND file_type='maintenance_card'",
-                newFileId,"维保公示卡 "+no,contractId,oldFileId);
-            if(updated==0){
-                jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?) ON CONFLICT (contract_id,file_id) DO NOTHING",
-                    contractId,newFileId,"maintenance_card","维保公示卡 "+no,actor(a));
-            }
-            deleteFileIfUnused(oldFileId);
+            return replacePdf(existing,newFileId,no,card.name(),card.company(),card.leader(),card.phone(),card.system1(),v.start(),v.end(),a);
         }
-        return one("SELECT c.*,f.original_name FROM erp_maintenance_card c JOIN erp_file_object f ON f.id=c.file_id WHERE c.id=?",id);
+        return one("SELECT * FROM erp_maintenance_card WHERE id=?",id);
+    }
+    private void requireVersion(Map<String,Object> card,Object expected){
+        if(!card.get("file_id").toString().equals(Objects.toString(expected,"")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"文件版本已变化，请刷新后重新操作");
+    }
+    private Map<String,Object> replacePdf(Map<String,Object> old,long file,String no,Object name,String company,
+            String leader,String phone,String systems,LocalDate start,LocalDate end,Authentication a){
+        long previous=((Number)old.get("file_id")).longValue();
+        Object contract=old.get("contract_id");
+        // trg_card_pdf_changed snapshots the old registration and resets both flags atomically.
+        jdbc.update("UPDATE erp_maintenance_card SET file_id=?,code=?,project_name=?,company=?,leader=?,phone=?,systems=?,starts_on=?,ends_on=? WHERE id=?",
+            file,no,name,company,leader,phone,systems,start,end,old.get("id"));
+        int updated=jdbc.update("UPDATE erp_contract_file SET file_id=?,title=? WHERE contract_id=? AND file_id=? AND file_type='maintenance_card'",
+            file,"维保公示卡 "+no,contract,previous);
+        if(updated==0)jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",
+            contract,file,"maintenance_card","维保公示卡 "+no,actor(a));
+        deleteFileIfUnused(previous);
+        return one("SELECT * FROM erp_maintenance_card WHERE id=?",old.get("id"));
     }
     @DeleteMapping("/cards/{id}")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
@@ -359,17 +398,17 @@ public class MaintenanceDocumentController {
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     @Transactional
     public Map<String,Object> status(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        one("SELECT id FROM erp_maintenance_card WHERE id=? FOR UPDATE",id);
+        requireVersion(one("SELECT file_id FROM erp_maintenance_card WHERE id=? FOR UPDATE",id),b.get("fileId"));
         for(String key:List.of("printed","sent"))if(b.containsKey(key)&&!(b.get(key) instanceof Boolean))throw bad("状态必须为布尔值");
         jdbc.update("UPDATE erp_maintenance_card SET printed=COALESCE(?,printed),sent=COALESCE(?,sent) WHERE id=?",b.get("printed"),b.get("sent"),id);
-        
+
         return one("SELECT * FROM erp_maintenance_card WHERE id=?",id);
     }
     @GetMapping("/contacts") @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public List<Map<String,Object>> contacts(){return jdbc.queryForList("SELECT * FROM erp_maintenance_contact ORDER BY active DESC,name,id");}
     @PostMapping("/contacts") @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')") @Transactional
     public Map<String,Object> addContact(@RequestBody Map<String,Object>b,Authentication a){
-        jdbc.update("INSERT INTO erp_maintenance_contact(name,phone) VALUES(?,?)",field(b,"name",100,true),field(b,"phone",50,true));
+        jdbc.update("INSERT INTO erp_maintenance_contact(name,phone) VALUES(?,?)",field(b,"name",100,true),phone(field(b,"phone",50,true)));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         return one("SELECT * FROM erp_maintenance_contact WHERE id=?",id);
     }
@@ -377,7 +416,7 @@ public class MaintenanceDocumentController {
     public Map<String,Object> editContact(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         one("SELECT id FROM erp_maintenance_contact WHERE id=? FOR UPDATE",id);
         if(b.containsKey("active")&&!(b.get("active") instanceof Boolean))throw bad("状态无效");
-        jdbc.update("UPDATE erp_maintenance_contact SET name=?,phone=?,active=COALESCE(?,active) WHERE id=?",field(b,"name",100,true),field(b,"phone",50,true),b.get("active"),id);
+        jdbc.update("UPDATE erp_maintenance_contact SET name=?,phone=?,active=COALESCE(?,active) WHERE id=?",field(b,"name",100,true),phone(field(b,"phone",50,true)),b.get("active"),id);
         return one("SELECT * FROM erp_maintenance_contact WHERE id=?",id);
     }
     private static final String MATERIAL_SELECT="""
@@ -504,7 +543,7 @@ public class MaintenanceDocumentController {
     @Transactional
     public Map<String,Object> archiveForProject(@PathVariable long project,@RequestBody Map<String,Object>b,Authentication a){
         projectScope(project,true);
-        return archiveMaterialRecord(project,linkedContract(project),number(b,"materialId"),a,true);
+        return archiveMaterialRecord(project,b.get("contractId")==null?linkedContract(project):Long.valueOf(archiveContract(project,number(b,"contractId"))),number(b,"materialId"),a,true);
     }
     @DeleteMapping("/projects/{project}/materials/{archiveId}")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")

@@ -92,18 +92,18 @@ public class BusinessController {
             stats.put("pendingMailMaintenanceProjects", count("""
                 SELECT COUNT(*) FROM erp_project p
                 WHERE p.service_type='maintenance'
-                  AND EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id)
-                  AND NOT EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)
+                  AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)
+                  AND NOT EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)
                 """));
             stats.put("missingCardMaintenanceProjects", count("""
                 SELECT COUNT(*) FROM erp_project p
                 WHERE p.service_type='maintenance'
-                  AND NOT EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id)
+                  AND NOT EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)
                 """));
             stats.put("mailedMaintenanceProjects", count("""
                 SELECT COUNT(*) FROM erp_project p
                 WHERE p.service_type='maintenance'
-                  AND EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)
+                  AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)
                 """));
         }
         if (hasAuthority(a, "project:read")) {

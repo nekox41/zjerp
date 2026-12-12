@@ -45,7 +45,7 @@ public class MaintenanceProjectController {
             WHERE p.id=? AND p.service_type='maintenance'
             """,id));
         result.put("contracts",jdbc.queryForList("""
-            SELECT c.id,c.contract_no,c.title,cp.relation_type FROM erp_contract_project cp
+            SELECT c.id,c.contract_no,c.title,c.starts_on,c.ends_on,cp.relation_type FROM erp_contract_project cp
             JOIN erp_contract c ON c.id=cp.contract_id WHERE cp.project_id=? AND (
               c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance')
             ) ORDER BY c.id DESC
@@ -54,9 +54,9 @@ public class MaintenanceProjectController {
     }
     private String cardFilterSql(String status){
         return switch(status){
-            case "not_generated" -> " AND NOT EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id)";
-            case "generated" -> " AND EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id)";
-            case "mailed" -> " AND EXISTS (SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)";
+            case "not_generated" -> " AND NOT EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)";
+            case "generated" -> " AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)";
+            case "mailed" -> " AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)";
             case "all" -> "";
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"维保卡筛选状态无效");
         };
@@ -68,8 +68,8 @@ public class MaintenanceProjectController {
             SELECT p.id,p.project_no,p.external_project_no,p.name,p.customer_id,c.name customer_name,p.service_type,p.planned_start,p.planned_end,p.status,
                    p.manager_employee_id,m.full_name manager_name,p.technical_lead_employee_id,t.full_name technical_lead_name,
                    (SELECT COUNT(*) FROM erp_maintenance_card mc WHERE mc.project_id=p.id) card_count,
-                   EXISTS(SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id) card_generated,
-                   EXISTS(SELECT 1 FROM erp_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE) card_mailed
+                   EXISTS(SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id) card_generated,
+                   EXISTS(SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE) card_mailed
             FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id
             LEFT JOIN erp_employee m ON m.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
             WHERE p.service_type='maintenance' AND (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)

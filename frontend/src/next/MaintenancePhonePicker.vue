@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { stripPrefix, printedPhone, validPhone } from './maintenance-card.js'
 import { api } from './api'
 
 const props = defineProps({
@@ -7,6 +8,7 @@ const props = defineProps({
  contacts: { type: Array, default: () => [] },
  managerName: { type: String, default: '' },
  managerPhone: { type: String, default: '' },
+ original: Boolean,
  canWrite: { type: Boolean, default: false },
  disabled: { type: Boolean, default: false }
 })
@@ -19,10 +21,6 @@ const contactError = ref('')
 const contactForm = ref({ id: null, name: '', phone: '', active: true })
 
 const activeContacts = computed(() => props.contacts.filter(c => c.active))
-
-function stripPrefix(value) {
- return String(value || '').trim().replace(/^0371-53392119\s*[/／]\s*/, '')
-}
 
 function pickContact() {
  const found = activeContacts.value.find(c => String(c.id) === String(selectedContactId.value))
@@ -49,8 +47,8 @@ async function saveContact() {
  if (saving.value) return
  const name = contactForm.value.name.trim()
  const phone = contactForm.value.phone.trim()
- if (!name || !phone) {
-  contactError.value = '请填写当地联系人姓名和电话'
+ if (!name || !validPhone(phone)) {
+  contactError.value = '请填写当地联系人姓名和有效电话'
   return
  }
  saving.value = true
@@ -107,20 +105,21 @@ async function saveContact() {
   </div>
 
   <label class="phone-input-label">
-   <span>维保卡联系电话（自动拼接固定座机前缀）</span>
+   <span>{{original?'登记电话（不改写原件）':'维保卡联系电话'}}</span>
    <div class="phone-input-wrap">
-    <span class="phone-prefix" aria-hidden="true">0371-53392119 /</span>
+    <span v-if="!original && stripPrefix(modelValue)!=='0371-53392119'" class="phone-prefix" aria-hidden="true">0371-53392119 /</span>
     <input
      :value="stripPrefix(modelValue)"
-     maxlength="200"
+     type="tel" maxlength="200"
      required
      placeholder="输入手机号或从上方选用当地联系人"
      :disabled="disabled"
-     @input="emit('update:modelValue', stripPrefix($event.target.value))"
+     @input="selectedContactId=''; emit('update:modelValue', stripPrefix($event.target.value))"
     >
    </div>
   </label>
 
+  <small role="status" v-if="modelValue">{{ validPhone(modelValue) ? (original?'登记电话：'+stripPrefix(modelValue):'将打印：'+printedPhone(modelValue)) : '请输入有效的手机号、座机或分机，如 0371-12345678 转 123' }}</small>
   <div v-if="managing && canWrite" class="phone-contact-drawer">
    <div class="phone-contact-head">
     <b>当地联系人资源库</b>
@@ -128,8 +127,8 @@ async function saveContact() {
    </div>
    <p v-if="contactError" class="phone-contact-err" role="alert">{{ contactError }}</p>
    <div class="phone-contact-form">
-    <input v-model="contactForm.name" maxlength="100" placeholder="联系人姓名" :disabled="saving">
-    <input v-model="contactForm.phone" maxlength="50" placeholder="联系电话" :disabled="saving">
+    <label>联系人姓名<input v-model="contactForm.name" maxlength="100" placeholder="联系人姓名" :disabled="saving"></label>
+    <label>联系电话<input type="tel" v-model="contactForm.phone" maxlength="50" placeholder="联系电话" :disabled="saving"></label>
     <label v-if="contactForm.id" class="phone-contact-active">
      <input v-model="contactForm.active" type="checkbox" :disabled="saving">
      <span>启用</span>
@@ -148,7 +147,7 @@ async function saveContact() {
 </template>
 
 <style scoped>
-.phone-picker{display:grid;gap:12px}
+.phone-picker,.phone-picker *{min-width:0;max-width:100%;overflow-wrap:anywhere}.phone-picker{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .phone-sources{display:grid;gap:10px}
 .phone-source-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .phone-quick-btn{padding:8px 11px;font-size:12px;border-radius:9px}

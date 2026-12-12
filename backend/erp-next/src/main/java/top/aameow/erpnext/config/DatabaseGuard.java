@@ -22,6 +22,7 @@ public class DatabaseGuard implements ApplicationRunner {
         "erp_contract",
         "erp_project",
         "erp_service_report",
+        "erp_card_registration_history", "erp_current_maintenance_card",
         "erp_number_reservation"
     );
 
@@ -54,7 +55,7 @@ public class DatabaseGuard implements ApplicationRunner {
             throw new IllegalStateException(
                 "The canonical ERP database schema is incomplete; missing tables: "
                     + String.join(", ", missing)
-                    + ". Recreate the preview database using the bundled db/schema.sql."
+                    + ". Check the packaged database upgrade instructions before starting the API."
             );
         }
     }

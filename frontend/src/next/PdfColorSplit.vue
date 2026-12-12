@@ -2,6 +2,22 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { api, fetchPdf } from './api'
 
+import { splitJob } from './split-job.js'
+const job = splitJob()
+function invalidate() {
+  job.invalidate()
+  result.value = null
+  notice.value = error.value = downloadingKind.value = ''
+  busy.value = false
+  clearPreview()
+}
+function setMode(mode) {
+  if (mode === sensitivity.value) return
+  invalidate()
+  sensitivity.value = mode
+  if (selectedFile.value) notice.value = '灵敏度已更改，请按当前模式重新分色'
+}
+
 const fileInput = ref(null)
 const dragging = ref(false)
 const selectedFile = ref(null)
@@ -58,8 +74,11 @@ function clearPreview() {
 }
 
 async function processFile(file = selectedFile.value) {
-  if (!file || busy.value) return
+  if (!file) return
+  invalidate()
+  const request = job.snapshot()
   if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+    selectedFile.value = null
     error.value = '请选择有效的 .pdf 文件'
     return
   }
@@ -73,13 +92,14 @@ async function processFile(file = selectedFile.value) {
     fd.append('file', file)
     fd.append('sensitivity', sensitivity.value)
     const res = await api('/tools/pdf-color-split', { method: 'POST', body: fd })
+    if (!request.current()) return
     result.value = res
     notice.value = `分色完成：共 ${res.totalPages} 页，黑白页 ${res.bwPageCount} 页，彩色页 ${res.colorPageCount} 页（耗时 ${res.durationMs} ms）`
   } catch (e) {
-    result.value = null
-    error.value = e.message
+    if (request.current()) result.value = null
+    if (request.current()) error.value = e.message
   } finally {
-    busy.value = false
+    if (request.current()) busy.value = false
   }
 }
 
@@ -97,38 +117,42 @@ function onPick(e) {
 
 async function downloadPart(kind) {
   if (!result.value?.jobId || downloadingKind.value) return
+  const request = job.snapshot(result.value, kind)
   downloadingKind.value = kind
   error.value = ''
   try {
-    const blob = await fetchPdf(`/tools/pdf-color-split/${encodeURIComponent(result.value.jobId)}/${kind}?download=true`)
+    const blob = await fetchPdf(request.path + '?download=true')
+    if (!request.current()) return
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = kind === 'bw' ? result.value.bwFileName : result.value.colorFileName
+    a.download = request.name
     document.body.appendChild(a)
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
   } catch (e) {
-    error.value = e.message
+    if (request.current()) error.value = e.message
   } finally {
-    downloadingKind.value = ''
+    if (request.current()) downloadingKind.value = ''
   }
 }
 
 async function previewPart(kind) {
   if (!result.value?.jobId || downloadingKind.value) return
+  const request = job.snapshot(result.value, kind)
   downloadingKind.value = kind + '_preview'
   error.value = ''
   try {
-    const blob = await fetchPdf(`/tools/pdf-color-split/${encodeURIComponent(result.value.jobId)}/${kind}`)
+    const blob = await fetchPdf(request.path)
+    if (!request.current()) return
     clearPreview()
     previewUrl.value = URL.createObjectURL(blob)
-    previewTitle.value = kind === 'bw' ? result.value.bwFileName : result.value.colorFileName
+    previewTitle.value = request.name
   } catch (e) {
-    error.value = e.message
+    if (request.current()) error.value = e.message
   } finally {
-    downloadingKind.value = ''
+    if (request.current()) downloadingKind.value = ''
   }
 }
 
@@ -142,6 +166,7 @@ function printPreview() {
 }
 
 function resetAll() {
+  invalidate()
   selectedFile.value = null
   result.value = null
   error.value = ''
@@ -150,7 +175,7 @@ function resetAll() {
   clearPreview()
 }
 
-onBeforeUnmount(clearPreview)
+onBeforeUnmount(invalidate)
 </script>
 
 <template>
@@ -160,7 +185,7 @@ onBeforeUnmount(clearPreview)
         <h2>PDF 分色打印</h2>
         <p>上传一个 PDF 文件，自动逐页识别黑白与彩色内容，按原有页序拆分为纯黑白 PDF 与含彩色 PDF，保留原始矢量文字和清晰度，便于分机打印。</p>
       </div>
-      <button v-if="selectedFile" type="button" class="secondary-button" :disabled="busy" @click="resetAll">清除重选</button>
+      <button v-if="selectedFile" type="button" class="secondary-button" @click="resetAll">清除重选</button>
     </div>
 
     <p v-if="error" role="alert" class="message error">{{ error }}</p>
@@ -173,6 +198,7 @@ onBeforeUnmount(clearPreview)
         tabindex="0"
         role="button"
         @click="fileInput?.click()"
+        @keydown.space.prevent="fileInput?.click()"
         @keydown.enter.prevent="fileInput?.click()"
         @dragenter.prevent="dragging = true"
         @dragover.prevent="dragging = true"
@@ -198,8 +224,7 @@ onBeforeUnmount(clearPreview)
             type="button"
             class="sens-btn"
             :class="{ active: sensitivity === opt.value }"
-            :disabled="busy"
-            @click="sensitivity = opt.value"
+            :aria-pressed="sensitivity === opt.value" @click="setMode(opt.value)"
           >
             <b>{{ opt.label }}</b>
             <small>{{ opt.desc }}</small>
