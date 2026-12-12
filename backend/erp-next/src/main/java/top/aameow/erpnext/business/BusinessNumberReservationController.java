@@ -25,8 +25,8 @@ public class BusinessNumberReservationController {
     public Map<String,Object> reserve(@RequestBody Map<String,Object> body, Authentication authentication) {
         String serviceType = required(body, "serviceType");
         String purpose = required(body, "purpose");
-        String numberFormat = BusinessNumberPool.normalizeFormat(
-            body.get("numberFormat") == null ? null : body.get("numberFormat").toString());
+        String numberFormat = body.get("numberFormat") == null
+            ? BusinessNumberPool.defaultFormat(serviceType, purpose) : body.get("numberFormat").toString();
         authorize(purpose, serviceType, authentication);
         BusinessNumberPool.Reservation reservation = BusinessNumberPool.reserve(
             jdbc, serviceType, purpose, numberFormat, actor(authentication));

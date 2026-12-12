@@ -57,12 +57,17 @@ public final class BusinessNumberPool {
         return f;
     }
 
+    static String defaultFormat(String serviceType, String purpose) {
+        return "project".equals(purpose) && !"maintenance".equals(serviceType) ? "legacy" : "new";
+    }
+
     static Reservation reserve(JdbcTemplate jdbc, String serviceType, String purpose, long actor) {
-        return reserve(jdbc, serviceType, purpose, "new", actor);
+        return reserve(jdbc, serviceType, purpose, null, actor);
     }
 
     static Reservation reserve(JdbcTemplate jdbc, String serviceType, String purpose, String numberFormat, long actor) {
-        String format = normalizeFormat(numberFormat);
+        String format = numberFormat == null || numberFormat.isBlank()
+            ? defaultFormat(serviceType, purpose) : normalizeFormat(numberFormat);
         requirePurpose(serviceType, purpose, format);
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
         int year = today.getYear();
@@ -229,15 +234,16 @@ public final class BusinessNumberPool {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该编号已被使用或释放，请重新打开新建窗口");
         if (!Boolean.TRUE.equals(row.get("not_expired")))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "编号预留已过期，请重新打开新建窗口");
-        return new Reservation(
-            id,
-            Objects.toString(row.get("reservation_no")),
-            serviceType,
-            purpose,
-            Objects.toString(row.get("number_format"), "new"),
-            ((Number) row.get("number_year")).intValue(),
-            ((Number) row.get("sequence_no")).intValue()
-        );
+        String format = Objects.toString(row.get("number_format"), "");
+        int year = ((Number) row.get("number_year")).intValue();
+        int sequence = ((Number) row.get("sequence_no")).intValue();
+        String number = Objects.toString(row.get("reservation_no"), "");
+        // Use the reserved month, even if the transaction completes in the following month.
+        if ("legacy".equals(defaultFormat(serviceType, purpose))
+                && (!"legacy".equals(format) || !number.matches("ZJXF" + year + "(0[1-9]|1[0-2])"
+                    + legacyShortCode(serviceType) + String.format(Locale.ROOT, "%03d", sequence))))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "项目编号格式已变更，请重新打开新建窗口");
+        return new Reservation(id, number, serviceType, purpose, format, year, sequence);
     }
 
     static void consume(JdbcTemplate jdbc, String rawId, long actor, Long contractId, Long projectId) {
@@ -288,6 +294,8 @@ public final class BusinessNumberPool {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只有维保业务可以预留续签编号");
         if ("comprehensive".equals(serviceType) && !"contract".equals(purpose))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "综合编号仅用于多服务合同");
+        if ("legacy".equals(defaultFormat(serviceType, purpose)) && !"legacy".equals(format))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非维保项目仅支持旧版编号格式");
         if ("legacy".equals(format) && "comprehensive".equals(serviceType))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "综合合同不支持旧版项目编号格式");
     }

@@ -41,7 +41,7 @@ final class ContractProjectCreation {
     if("maintenance".equals(t))j.update("INSERT INTO erp_maintenance_project(project_id,updated_by) VALUES(?,?) ON CONFLICT (project_id) DO NOTHING",linked.get(0),actor);
     ids.add(linked.get(0));continue;
    }
-   BusinessNumberPool.Reservation r=BusinessNumberPool.reserve(j,t,"project",actor);
+   BusinessNumberPool.Reservation r=BusinessNumberPool.reserve(j,t,"project",BusinessNumberPool.defaultFormat(t,"project"),actor);
    j.update("INSERT INTO erp_project(project_no,name,contract_id,customer_id,service_type,auto_from_contract,planned_start,planned_end) VALUES(?,?,?,?,?,TRUE,NULL,NULL)",
     r.number(),c.get("title")+"（"+label(t)+"）",cid,c.get("customer_id"),t);
    long pid=j.queryForObject("SELECT lastval()",Long.class);
