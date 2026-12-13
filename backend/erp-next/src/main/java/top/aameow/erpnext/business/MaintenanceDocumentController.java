@@ -131,9 +131,11 @@ public class MaintenanceDocumentController {
         if(end.isBefore(start))throw bad("结束日期不能早于开始日期");
         String company=field(b,"company",255,false);
         if(company.isBlank())company=FIXED_COMPANY;
+        String leader=field(scope,"leader",100,false);
+        if(leader.isBlank())leader=field(b,"leader",100,false);
         return new CardInput(new MaintenanceCardRenderer.Card(
             Objects.toString(scope.get("project_name"),""),company,
-            field(b,"leader",100,false),phone(field(b,"phone",255,true)),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
+            leader,phone(field(b,"phone",255,true)),code,start+" 至 "+end,field(b,"systems",4000,true)),start,end);
     }
     private List<Map<String,Object>> recommendedMaterialsForManager(Object managerIdObj){
         if(!(managerIdObj instanceof Number n))return List.of();

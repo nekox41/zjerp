@@ -79,7 +79,8 @@ async function open(card = null, upload = null) {
     form.value = {
       cardId: card?.id, fileId: card?.file_id, contractId: card?.contract_id || props.data?.contractId || contracts.value[0]?.id,
       code: card?.code || '', phone: stripPrefix(card?.phone || p.manager_phone),
-      company: '河南众基消防技术有限公司', leader: '', systems: manual(card) ? '' : card?.systems || ''
+      company: '河南众基消防技术有限公司', leader: p.manager_name?.trim() || props.data?.leader?.trim() || '',
+      systems: manual(card) ? '' : card?.systems || ''
     }
     attach.value = !card && !!props.recommended.length
     stale.value = false
@@ -226,6 +227,7 @@ async function change(card,key) {
           </div>
           <label>维保卡编号<input v-model.trim="form.code" maxlength="100" :disabled="busy" :placeholder="editing?'留空保留 '+editing.code:'自动编号 '+(data?.nextCode||'')"></label>
           <label>维保机构（固定）<input :value="form.company" disabled></label>
+          <label v-if="!file">项目负责人<input :value="form.leader" readonly placeholder="未分配，请在项目资料中指定负责人"></label>
           <div v-if="contactError" role="alert">{{contactError}} <button type="button" class="secondary-button" @click="loadContacts">重试读取联系人</button></div>
           <MaintenancePhonePicker class="wide" v-model="form.phone" :original="original" :contacts="contacts" :manager-name="project.manager_name"
             :manager-phone="project.manager_phone" :can-write="canWrite" :disabled="busy" @contacts-changed="loadContacts"/>

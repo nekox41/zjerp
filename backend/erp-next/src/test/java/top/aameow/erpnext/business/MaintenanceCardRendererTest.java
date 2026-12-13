@@ -5,6 +5,25 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
 class MaintenanceCardRendererTest {
+    @Test void previewOfExistingCardUsesProjectManagerEvenWhenRequestLeaderIsBlank() throws Exception {
+        var jdbc = new org.springframework.jdbc.core.JdbcTemplate() {
+            @Override public java.util.List<java.util.Map<String,Object>> queryForList(String sql,Object... args) {
+                if (sql.contains("FROM erp_maintenance_card "))
+                    return java.util.List.of(java.util.Map.of("code","0013498"));
+                return java.util.List.of(java.util.Map.of("project_name","测试酒店（维保）",
+                    "leader","李亚","technical_lead_name","技术负责人甲",
+                    "starts_on","2026-12-01","ends_on","2027-11-30"));
+            }
+        };
+        var controller = new MaintenanceDocumentController(jdbc,null,renderer);
+        var response = controller.projectPreview(1L,java.util.Map.of(
+            "cardId",2L,"leader","","phone","13800000000","systems","消火栓系统"));
+        try (var pdf = Loader.loadPDF(response.getBody())) {
+            String text = new PDFTextStripper().getText(pdf).replaceAll("\\s","");
+            assertTrue(text.contains("李亚"));
+            assertFalse(text.contains("技术负责人甲"));
+        }
+    }
     private final MaintenanceCardRenderer renderer=new MaintenanceCardRenderer();
     private MaintenanceCardRenderer.Card card(String name){
         return new MaintenanceCardRenderer.Card(name,"河南众基消防技术有限公司","张三","13800138000","0000001","2026-11-01 至 2027-10-31","火灾自动报警系统、自动喷水灭火系统、消防电话系统、消防广播系统、消火栓系统");
