@@ -14,7 +14,11 @@ import org.springframework.stereotype.Component;
 public class MaintenanceCardRenderer {
     public static final String FIXED_COMPANY="河南众基消防技术有限公司";
     private static final float SCALE=841.89f/1888f, HEIGHT=595.28f;
-    public record Card(String name,String company,String leader,String phone,String no,String time,String system1) {}
+    public record Card(String name,String company,String leader,String phone,String no,String time,String system1) {
+        public Card {
+            if (name != null) name = name.stripTrailing().replaceFirst("（维保）$", "").stripTrailing();
+        }
+    }
     private static org.springframework.web.server.ResponseStatusException invalid(String message){
         return new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,message);
     }

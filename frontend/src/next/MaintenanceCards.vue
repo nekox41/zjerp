@@ -24,15 +24,14 @@ const form = ref({}), editing = ref(null), opened = ref(false), dialogError = re
 const selected = computed(() => contracts.value.find(c => c.id === form.value.contractId))
 const picker = ref(null), replacing = ref(null), file = ref(null), attach = ref(false)
 const original = computed(() => !!file.value || (manual(editing.value) && !form.value.systems?.trim()))
-const preview = ref(''), stale = ref(false), localFile = ref('')
+const previewed = ref(false), stale = ref(false), localFile = ref('')
 let generation = 0
 function clearPreview() {
   generation++
-  if (preview.value) URL.revokeObjectURL(preview.value)
-  preview.value = ''
+  previewed.value = false
 }
 watch(form, () => {
-  if (opened.value && preview.value) stale.value = true
+  if (opened.value && previewed.value) stale.value = true
   clearPreview()
 }, {deep:true, flush:'sync'})
 function close() {
@@ -95,19 +94,31 @@ function validate() {
   if (!original.value && !form.value.systems.trim()) throw new Error('请填写维护保养内容')
 }
 async function show(card) {
+  let popup
   clearPreview()
   const ticket = generation
   busy.value = true
   error.value = dialogError.value = ''
   try {
     if (!card) validate()
+    popup = window.open('about:blank', '_blank')
+    if (!popup) throw new Error('请允许本站打开弹窗后重试。')
+    popup.opener = null
+    popup.document.title = '正在加载维保卡…'
     const blob = card ? await fetchPdf('/files/'+card.file_id+'/download')
       : await fetchPdf(endpoint.value+'/preview',{method:'POST',body:JSON.stringify(form.value)})
-    if (ticket === generation) {
-      preview.value = URL.createObjectURL(blob)
-      stale.value = false
-    }
+    if (ticket !== generation || popup.closed) return popup.close()
+    const url = URL.createObjectURL(blob)
+    const timer = setInterval(() => {
+      if (!popup.closed) return
+      clearInterval(timer)
+      URL.revokeObjectURL(url)
+    }, 2000)
+    popup.location.replace(url)
+    previewed.value = true
+    stale.value = false
   } catch (e) {
+    popup?.close()
     if (opened.value) dialogError.value = e.message
     else error.value = e.message
   } finally { busy.value = false }
@@ -185,11 +196,6 @@ async function change(card,key) {
   <p v-if="notice" class="message success" role="status">{{notice}}</p>
   <p v-if="error" class="message error" role="alert">{{error}}</p>
   <div v-if="refreshError" role="alert">{{refreshError}} <button type="button" class="secondary-button" :disabled="busy" @click="refresh">重新读取列表</button></div>
-  <div v-if="preview&&!opened">
-    <a :href="preview" target="_blank" rel="noopener">新窗口预览 / 打印</a>
-    <button class="secondary-button" type="button" @click="clearPreview">关闭预览</button>
-    <iframe :src="preview" title="归档 PDF 预览"></iframe>
-  </div>
   <p v-if="data&&!data.cards.length">暂无维保卡生成记录。</p>
   <article v-for="c in data?.cards" :key="c.id">
     <b>{{c.code}} · {{c.project_name}} · {{contracts.find(t=>t.id===c.contract_id)?.contract_no}}</b>
@@ -244,7 +250,6 @@ async function change(card,key) {
           <div v-if="!original">
             <button type="button" class="secondary-button" :disabled="busy" @click="show()">预览 PDF</button>
             <span role="status">{{stale?'表单已变更，请重新预览。':'预览不占用编号，自动编号以归档结果为准。'}}</span>
-            <iframe v-if="preview" :src="preview" title="维保卡 PDF 预览"></iframe>
           </div>
         </div>
         <label v-if="!editing&&recommended.length&&(file||step===1)"><input type="checkbox" v-model="attach" :disabled="busy"> 同时关联负责人附带资料（单独黑白打印）</label>
