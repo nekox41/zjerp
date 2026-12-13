@@ -191,7 +191,7 @@ async function removeProjectMaterial(m){
 }
 async function previewProjectMaterial(m){
  error.value=''
- try{await openPdfWindow('/files/'+m.file_id+'/download')}
+ try{await openPdfWindow('/files/'+m.file_id+'/download?preview=true')}
  catch(e){error.value=e.message}
 }
 async function downloadProjectMaterial(m){

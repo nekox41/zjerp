@@ -1,7 +1,35 @@
 <script setup>
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import MaintenanceDraft from './MaintenanceDraft.vue'
-const drafting=ref(false)
+const draftSource=ref(null), pickingDraft=ref(false), draftQuery=ref('')
+const matches=ref([]), draftLoading=ref(false), draftError=ref('')
+let draftRequest=0
+async function findSource(id){
+ const request=++draftRequest
+ draftLoading.value=true
+ draftError.value=''
+ try{
+  const result=await api(id?'/business/contracts/'+id:'/business/contracts?serviceType=maintenance&q='+encodeURIComponent(draftQuery.value))
+  if(request!==draftRequest)return
+  if(id){
+   if(!result.serviceTypes?.includes('maintenance'))throw new Error('请选择含维保服务的合同')
+   startDraft(result)
+  }else matches.value=result
+ }catch(e){if(request===draftRequest)draftError.value=e.message}
+ finally{if(request===draftRequest)draftLoading.value=false}
+}
+function startDraft(source){
+ draftRequest++
+ pickingDraft.value=false
+ draftLoading.value=false
+ draftSource.value=source
+}
+function pickDraft(){
+ draftQuery.value=q.value
+ matches.value=[]
+ pickingDraft.value=true
+ findSource()
+}
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -217,6 +245,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div class="contract-tools">
    <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load">
    <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
+   <button v-if="can('contract:write')" type="button" class="secondary-button quick-draft" @click="pickDraft">快速生成合同</button>
    <button v-if="can('contract:write')" type="button" class="primary-button m-desktop-only" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button>
   </div>
  </div>
@@ -321,13 +350,30 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
   <div class="contract-detail-actions">
-   <button v-if="can('contract:write') && selected.serviceTypes?.includes('maintenance')" class="primary-button" type="button" @click="drafting=true">生成维保合同</button>
    <button v-if="can('contract:write')&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
   </div>
  </div>
 </ModalDialog>
-<MaintenanceDraft v-if="drafting && selected" :contract="selected" @close="drafting=false"/>
+<ModalDialog v-if="pickingDraft" title="快速生成维保合同" @close="startDraft(null)">
+ <section class="draft-picker">
+  <button class="primary-button" type="button" @click="startDraft({serviceTypes:['maintenance'],title:'',contract_no:'',amount:''})">填写空白草稿</button>
+  <b>或从已有维保合同带入资料</b>
+  <form @submit.prevent="findSource()">
+   <input v-model.trim="draftQuery" aria-label="搜索维保合同" placeholder="合同名称、编号或甲方">
+   <button class="secondary-button">搜索</button>
+  </form>
+  <p v-if="draftError" role="alert">{{draftError}}</p>
+  <p v-else-if="draftLoading">正在加载…</p>
+  <p v-else-if="!matches.length">未找到匹配的维保合同</p>
+  <div v-else class="draft-results">
+   <button v-for="r in matches" :key="r.id" type="button" @click="findSource(r.id)">
+    <b>{{r.title}}</b><small>{{r.contract_no}} · {{r.customer_name||'甲方待确认'}}</small>
+   </button>
+  </div>
+ </section>
+</ModalDialog>
+<MaintenanceDraft v-if="draftSource" :contract="draftSource" @close="draftSource=null"/>
 <FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
  <template #default="{step,finish}"><form @submit.prevent="finish(saveEdit)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
@@ -345,6 +391,13 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 </template>
 <style scoped>
+.draft-picker{display:grid;gap:14px;padding:20px;grid-template-columns:minmax(0,1fr)}
+.draft-picker form{display:flex;gap:8px}
+.draft-picker input{min-width:0;flex:1;border:1px solid var(--erp-border);border-radius:8px;padding:10px}
+.draft-results{max-height:42dvh;overflow:auto}
+.draft-results button{display:grid;gap:6px;padding:12px;width:100%;border:0;border-bottom:1px solid var(--erp-border);background:transparent;color:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.draft-results button:hover{background:#2463eb12}
+.quick-draft{grid-column:1/-1;white-space:nowrap}
 .contract-directory{display:grid;gap:18px;min-width:0}
 .contract-select-with-action{display:flex;align-items:center;gap:9px}.contract-related-select{flex:1;min-width:0;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:11px 12px;font:inherit}
 .contract-pending-tag{display:inline-flex;align-items:center;border-radius:7px;padding:3px 8px;background:#fff4df;color:#9b6b13;font-size:11px;font-weight:650}

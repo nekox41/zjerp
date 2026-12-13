@@ -41,7 +41,7 @@ const project=computed(()=>({
   manager_name:data.value.leader,manager_phone:data.value.phone,
   contracts:[{id:props.contractId,contract_no:data.value.contract_no,starts_on:data.value.contract_start,ends_on:data.value.contract_end}]
 }))
-async function openPdf(id){await run(async()=>show(await fetchPdf('/files/'+id+'/download')))}
+async function openPdf(id){await run(async()=>show(await fetchPdf('/files/'+id+'/download?preview=true')))}
 function resetContact(){contact.value={id:null,name:'',phone:'',active:true}}
 async function saveContact(){await run(async()=>{const c=contact.value;await api('/maintenance/contacts'+(c.id?'/'+c.id:''),{method:c.id?'PUT':'POST',body:JSON.stringify(c)});resetContact();await loadContacts();notice.value='联系人已保存'})}
 async function archive(targetId=materialId.value){await run(async()=>{await api(endpoint.value+'/materials',{method:'POST',body:JSON.stringify({materialId:Number(targetId)})});materialId.value='';await refresh();notice.value='已归档到本项目及合同'})}

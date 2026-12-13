@@ -126,7 +126,7 @@ async function removeMaterial(m){
 async function previewMaterial(m){
  error.value=''
  try{
-  const blob=await fetchPdf('/files/'+m.file_id+'/download')
+  const blob=await fetchPdf('/files/'+m.file_id+'/download?preview=true')
   clearPreview()
   previewUrl.value=URL.createObjectURL(blob)
  }catch(e){error.value=e.message}

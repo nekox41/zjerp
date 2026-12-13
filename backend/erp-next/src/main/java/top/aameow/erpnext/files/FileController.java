@@ -10,6 +10,11 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import top.aameow.erpnext.auth.CurrentUser;
 import java.nio.file.Files;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Path;
+import org.apache.pdfbox.Loader;
 import java.util.*;
 
 @RestController
@@ -90,15 +95,31 @@ public class FileController {
     }
     @GetMapping("/{id}/download")
     @PreAuthorize("hasAuthority('file:read')")
-    public ResponseEntity<InputStreamResource> download(@PathVariable long id,Authentication a)throws Exception{
+    public ResponseEntity<InputStreamResource> download(@PathVariable long id,Authentication a, @RequestParam(defaultValue="false") boolean preview)throws Exception{
         Map<String,Object> f=one(id);assertReadable(f,a);
         var path=storage.resolve(f.get("storage_key").toString());
         if(Files.size(path)!=((Number)f.get("file_size")).longValue())throw new ResponseStatusException(HttpStatus.CONFLICT,"文件大小与归档记录不一致，请联系管理员核查原件");
-        var resource=new InputStreamResource(Files.newInputStream(path));
+
         String name=f.get("original_name").toString();
+        byte[] copy = preview && "application/pdf".equalsIgnoreCase(f.get("media_type").toString())
+            && Files.size(path) <= 25L*1024*1024 ? previewCopy(path,name) : null;
+        var resource = new InputStreamResource(copy == null ? Files.newInputStream(path) : new ByteArrayInputStream(copy));
         ContentDisposition disposition=ContentDisposition.attachment().filename(name,java.nio.charset.StandardCharsets.UTF_8).build();
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(f.get("media_type").toString()))
-            .contentLength(((Number)f.get("file_size")).longValue()).header(HttpHeaders.CONTENT_DISPOSITION,disposition.toString())
+            .contentLength(copy == null ? ((Number)f.get("file_size")).longValue() : copy.length).header(HttpHeaders.CONTENT_DISPOSITION,disposition.toString())
             .header("X-Content-Type-Options","nosniff").header(HttpHeaders.CACHE_CONTROL,"private, no-store").body(resource);
+    }
+
+    // Only the preview gets a display title. Preserve signed or unreadable PDFs verbatim.
+    static byte[] previewCopy(Path path,String name) {
+        try (var pdf = Loader.loadPDF(path.toFile())) {
+            if (pdf.isEncrypted() || !pdf.getSignatureDictionaries().isEmpty()) return null;
+            pdf.getDocumentInformation().setTitle(name);
+            var out = new ByteArrayOutputStream();
+            pdf.save(out);
+            return out.toByteArray();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 }
