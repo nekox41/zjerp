@@ -40,3 +40,28 @@ export async function downloadEmployeeDocument(employeeId,documentId,name){
   if(!response.ok){const payload=await response.json().catch(()=>({}));throw new Error(payload.detail||payload.message||'证件下载失败')}
   const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=name||'证件';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
 }
+
+export async function openPdfWindow(path, options, isCurrent = () => true) {
+  const popup = window.open('about:blank', '_blank')
+  if (!popup) throw new Error('请允许本站打开弹窗后重试。')
+  try {
+    popup.opener = null
+    popup.document.title = '正在加载 PDF…'
+    const blob = await fetchPdf(path, options)
+    if (!isCurrent() || popup.closed) {
+      popup.close()
+      return false
+    }
+    const url = URL.createObjectURL(blob)
+    const timer = setInterval(() => {
+      if (!popup.closed) return
+      clearInterval(timer)
+      URL.revokeObjectURL(url)
+    }, 2000)
+    popup.location.replace(url)
+    return true
+  } catch (e) {
+    popup.close()
+    throw e
+  }
+}

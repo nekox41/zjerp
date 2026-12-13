@@ -5,7 +5,7 @@ const path = require('node:path')
 const contracts = [1,2].map(id=>({id,contract_no:'C'+id,title:'合同'+id,starts_on:'2026-01-01',ends_on:'2026-12-31'}))
 const project = {id:1,project_no:'P1',name:'测试项目',service_type:'maintenance',contracts,
   planned_start:'2026-01-01',planned_end:'2026-12-31',manager_phone:'13800000000'}
-const cards = {contractId:1,nextCode:'0000001',cards:[],materials:[],recommendedMaterials:[]}
+const cards = {contractId:1,nextCode:'0000001',cards:[],materials:[{id:7,file_id:71,title:'工程师测试资料',original_name:'test.pdf'}],recommendedMaterials:[]}
 async function run() {
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   const page=await browser.newPage()
@@ -29,7 +29,7 @@ async function run() {
     if(p==='/maintenance/projects/1')return json(project)
     if(p==='/maintenance/projects'||p==='/business/projects')return json([project])
     if(p==='/maintenance/contacts')return ++contacts===1?fail():json([{id:9,name:'甲',active:true,phone:'13800000001'}])
-    if(p==='/maintenance/projects/1/preview')return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4'})
+    if(p==='/maintenance/projects/1/preview'||p==='/files/71/download')return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4'})
     if(p==='/maintenance/projects/1/cards'){
       if(req.method()==='POST'){
         writes++
@@ -54,6 +54,10 @@ async function run() {
   try {
     await page.setViewportSize({width:320,height:730})
     await visit('business/projects/maintenance/1')
+    const [material] = await Promise.all([page.waitForEvent('popup'), button('预览 / 打印').click()])
+    await material.waitForURL(/^blob:/, {waitUntil:'commit'})
+    assert.equal(await page.locator('iframe').count(),0)
+    await material.close()
     await button('＋ 生成维保卡').click()
     await button('重试读取联系人').click()
     await page.locator('.card-form select').first().selectOption('2')

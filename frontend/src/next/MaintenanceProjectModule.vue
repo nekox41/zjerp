@@ -7,7 +7,7 @@ import DatePicker from './DatePicker.vue'
 import MaintenanceCards from './MaintenanceCards.vue'
 import { currentCard } from './maintenance-card.js'
 import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
-import { api,downloadFile,fetchPdf } from './api'
+import { api,downloadFile,openPdfWindow } from './api'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
@@ -17,7 +17,6 @@ const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([]),materialsLibrary=ref([])
 const selectedMaterialId=ref(''),libraryOpen=ref(false),libraryDefaultEmployeeId=ref('')
-const materialPreviewUrl=ref(''),materialPreviewName=ref('')
 const projectForm=ref({name:'',description:'',customerId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
 const projectDirty=computed(()=>{
  if(!selectedProject.value)return false
@@ -57,9 +56,8 @@ const archivedMaterialIds=computed(()=>new Set((cardData.value?.materials||[]).m
 const recommendedMaterials=computed(()=>cardData.value?.recommendedMaterials||[])
 const unarchivedRecommendedMaterials=computed(()=>recommendedMaterials.value.filter(m=>!archivedMaterialIds.value.has(m.id)))
 const availableMaterials=computed(()=>materialsLibrary.value.filter(m=>m.active&&!archivedMaterialIds.value.has(m.id)))
-function clearMaterialPreview(){if(materialPreviewUrl.value)URL.revokeObjectURL(materialPreviewUrl.value);materialPreviewUrl.value='';materialPreviewName.value=''}
 async function releaseReservation(r=reservation.value){if(r?.id)try{await api('/business/number-reservations/'+encodeURIComponent(r.id),{method:'DELETE'})}catch{}}
-onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);clearMaterialPreview();void releaseReservation()})
+onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);void releaseReservation()})
 async function loadList(){
  if(!canRead.value)return
  loading.value=true;error.value=''
@@ -187,21 +185,20 @@ async function removeProjectMaterial(m){
  busy.value=true;error.value='';notice.value=''
  try{
   await api('/maintenance/projects/'+selectedProject.value.id+'/materials/'+m.id,{method:'DELETE'})
-  clearMaterialPreview()
   await loadCardData()
   notice.value='已移除项目附带资料：'+m.title
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function previewProjectMaterial(m){
  error.value=''
- try{const blob=await fetchPdf('/files/'+m.file_id+'/download');clearMaterialPreview();materialPreviewUrl.value=URL.createObjectURL(blob);materialPreviewName.value=m.title||m.original_name}
+ try{await openPdfWindow('/files/'+m.file_id+'/download')}
  catch(e){error.value=e.message}
 }
 async function downloadProjectMaterial(m){
  error.value=''
  try{await downloadFile(m.file_id,m.original_name||((m.title||'附带资料')+'.pdf'))}catch(e){error.value=e.message}
 }
-function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null;clearMaterialPreview()}
+function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null}
 watch([canWrite,tab,reserving,busy],()=>{
  if(!setMobileTopbarAction)return
  if(canWrite.value&&tab.value==='projects'){
@@ -321,10 +318,6 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
      </select>
      <button type="button" class="secondary-button" :disabled="busy||!selectedMaterialId" @click="archiveProjectMaterial()">关联到本项目</button>
     </div>
-    <div v-if="materialPreviewUrl" class="mp-preview">
-     <div><b>附带资料预览（黑白打印件）：{{materialPreviewName}}</b><div class="mp-actions"><a :href="materialPreviewUrl" target="_blank" rel="noopener" class="secondary-button">新窗口打开 / 打印</a><button type="button" class="secondary-button" @click="clearMaterialPreview">关闭</button></div></div>
-     <iframe :src="materialPreviewUrl" title="附带资料 PDF 预览"></iframe>
-    </div>
     <div v-if="cardData?.materials?.length" class="mp-cards">
      <article v-for="m in cardData.materials" :key="m.id" class="mp-card">
       <div>
@@ -391,7 +384,6 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mp-form label{display:grid;gap:6px;font-size:12px;color:var(--erp-muted)}.mp-form .wide{grid-column:1/-1}.mp-form textarea{resize:vertical}
 .mp-actions{display:flex;justify-content:flex-end;gap:8px}.mp-contracts{display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--erp-border);padding-top:12px;font-size:12px}.mp-contracts span,.mp-hint{color:var(--erp-muted);font-size:12px;margin:0}
 .mp-cards{display:grid;gap:9px}.mp-card{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--erp-border);border-radius:10px;padding:12px}.mp-card b{display:block;font-size:12px}.mp-card small{display:block;margin-top:5px;color:var(--erp-muted);font-size:11px}
-.mp-preview{display:grid;gap:8px}.mp-preview>div{display:flex;justify-content:space-between;align-items:center}.mp-preview iframe{width:100%;height:460px;border:1px solid var(--erp-border);border-radius:8px}
 .mp-date-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .mp-inline-link{border:0;background:transparent;color:var(--erp-accent);padding:0;font:inherit;font-size:11px;cursor:pointer}
 .mp-inline-link:disabled{opacity:.45;cursor:not-allowed}
@@ -425,7 +417,6 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  .mp-actions{flex-wrap:wrap;width:100%;min-width:0}
  .mp-actions button,.mp-actions a{flex:1 1 auto;justify-content:center}
  .mp-material-pick select{min-width:0;width:100%}
- .mp-preview iframe{height:280px}
  .mp-back{min-height:36px;display:inline-flex;align-items:center}
 }
 </style>

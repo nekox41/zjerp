@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { api, downloadFile, fetchPdf } from './api'
+import { api, downloadFile, openPdfWindow } from './api'
 import FormDialog from './FormDialog.vue'
 import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
 import MaintenanceSystemPicker from './MaintenanceSystemPicker.vue'
@@ -94,31 +94,18 @@ function validate() {
   if (!original.value && !form.value.systems.trim()) throw new Error('请填写维护保养内容')
 }
 async function show(card) {
-  let popup
   clearPreview()
   const ticket = generation
   busy.value = true
   error.value = dialogError.value = ''
   try {
     if (!card) validate()
-    popup = window.open('about:blank', '_blank')
-    if (!popup) throw new Error('请允许本站打开弹窗后重试。')
-    popup.opener = null
-    popup.document.title = '正在加载维保卡…'
-    const blob = card ? await fetchPdf('/files/'+card.file_id+'/download')
-      : await fetchPdf(endpoint.value+'/preview',{method:'POST',body:JSON.stringify(form.value)})
-    if (ticket !== generation || popup.closed) return popup.close()
-    const url = URL.createObjectURL(blob)
-    const timer = setInterval(() => {
-      if (!popup.closed) return
-      clearInterval(timer)
-      URL.revokeObjectURL(url)
-    }, 2000)
-    popup.location.replace(url)
+    const path = card ? '/files/'+card.file_id+'/download' : endpoint.value+'/preview'
+    const options = card ? undefined : {method:'POST',body:JSON.stringify(form.value)}
+    if (!await openPdfWindow(path, options, () => ticket === generation)) return
     previewed.value = true
     stale.value = false
   } catch (e) {
-    popup?.close()
     if (opened.value) dialogError.value = e.message
     else error.value = e.message
   } finally { busy.value = false }
