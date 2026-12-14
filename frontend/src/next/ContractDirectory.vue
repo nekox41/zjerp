@@ -34,7 +34,7 @@ import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
-import {api,downloadFile} from './api'
+import {api,downloadFile,openContractPreview} from './api'
 
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const emit=defineEmits(['navigate'])
@@ -219,6 +219,14 @@ async function saveEdit(){
   notice.value='合同资料已更新'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
+const previewError=ref('')
+watch(selected,()=>{previewError.value=''})
+async function previewAttachment(file){
+ const contract=selected.value
+ previewError.value=''
+ try{await openContractPreview(file)}
+ catch(e){if(selected.value===contract)previewError.value=e.message}
+}
 async function download(file){
  try{await downloadFile(file.file_id,file.original_name)}catch(e){error.value=e.message}
 }
@@ -341,7 +349,14 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </dl>
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>合同附件</h4><span>{{selected.files?.length||0}} 个</span></div>
    <div v-if="selected.files?.length" class="contract-file-list">
-    <div v-for="f in selected.files" :key="f.id" class="contract-file-row"><span>{{f.original_name}}</span><button v-if="can('file:read')" type="button" class="secondary-button" @click="download(f)">下载</button></div>
+    <p v-if="previewError" class="message error" role="alert">{{previewError}}</p>
+    <div v-for="f in selected.files" :key="f.id" class="contract-file-row">
+     <span>{{f.original_name}}</span>
+     <div v-if="can('file:read')" class="contract-file-actions">
+      <button v-if="/\.(pdf|png|jpe?g)$/i.test(f.original_name)" type="button" class="secondary-button" @click="previewAttachment(f)">新窗口预览</button>
+      <button type="button" class="secondary-button" @click="download(f)">下载</button>
+     </div>
+    </div>
    </div><p v-else class="muted">暂无合同附件。</p>
   </section>
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>关联合同项目</h4><span>{{selected.projects?.length||0}} 个</span></div>
@@ -432,6 +447,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .contract-file-list,.contract-project-list{display:grid;gap:7px}
 .contract-file-row,.contract-project-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);min-width:0}
 .contract-file-row span{font-size:12px;overflow-wrap:anywhere;min-width:0}
+.contract-file-actions{display:flex;gap:8px;flex-shrink:0;white-space:nowrap}
+@media(max-width:600px){
+ .contract-file-row{flex-direction:column;align-items:stretch}
+ .contract-file-actions{flex-wrap:wrap;justify-content:flex-end}
+}
 .contract-project-row{text-align:left;color:var(--erp-text);cursor:pointer}.contract-project-row:hover{border-color:var(--erp-accent)}
 .contract-project-row b{font-size:12px;color:var(--erp-accent);white-space:nowrap}.contract-project-row span{flex:1;font-size:12px}.contract-project-row small{font-size:10px;color:var(--erp-muted)}
 .contract-detail-actions{display:flex;justify-content:flex-end;margin-top:20px}

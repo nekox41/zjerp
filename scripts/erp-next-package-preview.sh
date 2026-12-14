@@ -9,6 +9,7 @@ rm -f "$out/web/index.html"
 # Package the one canonical, complete database schema.
 cp erp-next/db/schema.sql "$out/db/schema.sql"
 cp erp-next/db/upgrade-v2.2.3.sql "$out/db/"
+cp erp-next/db/upgrade-project-delivery.sql "$out/db/"
 cp scripts/release-preview/deploy.sh scripts/release-preview/preview-deploy.py "$out/"
 cp scripts/release-preview/README.md "$out/README.md"
 git rev-parse HEAD > "$out/COMMIT"

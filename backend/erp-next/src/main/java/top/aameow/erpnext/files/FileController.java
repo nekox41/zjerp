@@ -58,6 +58,8 @@ public class FileController {
         }
         boolean projectRead=a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("project:read"));
         if(projectRead&&reportRead){
+            if(photoRead && Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM erp_project_delivery_photo WHERE file_id=?)",Boolean.class,f.get("id"))))return;
             Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_legacy_project_document_file WHERE file_id=?",Integer.class,f.get("id"));
             if(linked!=null&&linked>0)return;
         }

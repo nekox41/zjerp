@@ -22,6 +22,7 @@ public class DatabaseGuard implements ApplicationRunner {
         "erp_contract",
         "erp_project",
         "erp_service_report",
+        "erp_project_delivery", "erp_project_delivery_photo",
         "erp_card_registration_history", "erp_current_maintenance_card",
         "erp_number_reservation"
     );

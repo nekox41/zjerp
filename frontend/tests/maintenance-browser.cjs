@@ -26,6 +26,11 @@ async function run() {
     if(p==='/business/contracts')return json(contracts)
     if(p==='/business/contracts/1')return json({...contracts[0],files:attachments,serviceTypes:['maintenance'],customer_name:'测试甲方',amount:12000})
     if(p==='/files'&&req.method()==='POST')return json({id:77})
+    if(p==='/files/77/download'){
+      assert.equal(url.searchParams.get('preview'),'true')
+      assert.equal(req.headers().authorization,'Bearer fixture')
+      return route.fulfill({contentType:'application/pdf',body:'%PDF-1.4'})
+    }
     if(p==='/business/contracts/1/files'&&req.method()==='POST'){
       assert.deepEqual(req.postDataJSON(),{fileId:77,fileType:'contract'})
       attachments.push({id:42,file_id:77,original_name:'测试合同.pdf',file_type:'contract'})
@@ -86,6 +91,21 @@ async function run() {
     await remove.click()
     await remove.waitFor({state:'detached'})
     assert.equal(attachments.length,0)
+    attachments.push({id:42,file_id:77,original_name:'测试合同扫描件'.repeat(12)+'.PDF',file_type:'contract'})
+    await visit('business/contracts')
+    await button('查看详情').click()
+    const row=page.locator('.contract-file-row')
+    await row.waitFor()
+    for(const width of [1280,320]){
+      await page.setViewportSize({width,height:740})
+      assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    }
+    const [pdf]=await Promise.all([page.waitForEvent('popup'),button('新窗口预览').click()])
+    await pdf.waitForURL(/^blob:/,{waitUntil:'commit'})
+    assert.ok(await row.getByText('下载').isVisible())
+    await pdf.close()
+    attachments.pop()
+    await page.setViewportSize({width:1280,height:740})
     await visit('business/contracts')
     await button('快速生成合同').click()
     await page.locator('.draft-results button').first().click()

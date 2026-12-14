@@ -1,7 +1,7 @@
 <script setup>
 import {ref,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {useViewport} from './useViewport'
-const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,origin:Object,stepped:Boolean})
+const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,origin:Object,stepped:Boolean,beforeClose:Function})
 const emit=defineEmits(['close'])
 const {isMobile}=useViewport()
 const dialog=ref(null),panel=ref(null),closing=ref(false)
@@ -10,6 +10,7 @@ const reduced=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches
 // Handle only the dialog's own cancel event (Escape), not a file input's bubbling cancel.
 function close(){
  if(props.busy||closing.value)return
+ if(props.beforeClose && !props.beforeClose())return
  if(reduced()){emit('close');return}
  closing.value=true;timer=setTimeout(()=>emit('close'),180)
 }

@@ -383,8 +383,13 @@ public class BusinessController {
         if(!excludeServiceType.isBlank()) ContractProjectCreation.requireType(excludeServiceType);
         String term="%"+q.trim()+"%";
         return jdbc.queryForList("""
-          SELECT p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name
+          SELECT p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
+                 delivery.total delivery_count,delivery.done delivery_completed,delivery.mailed delivery_mailed
           FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
+          LEFT JOIN LATERAL (
+            SELECT count(*) total,count(completed_on) done,count(mailed_on) mailed
+            FROM erp_project_delivery WHERE project_id=p.id
+          ) delivery ON true
           LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
           LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
           WHERE (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)

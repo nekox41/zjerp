@@ -41,13 +41,30 @@ export async function downloadEmployeeDocument(employeeId,documentId,name){
   const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=name||'证件';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
 }
 
-export async function openPdfWindow(path, options, isCurrent = () => true) {
+export function openPdfWindow(path, options, isCurrent = () => true) {
+  return openPreviewWindow(() => fetchPdf(path, options), isCurrent)
+}
+
+export function openContractPreview(file) {
+  const path = '/files/' + file.file_id + '/download'
+  if (/\.pdf$/i.test(file.original_name)) return openPdfWindow(path + '?preview=true')
+  return openPreviewWindow(async () => {
+    const token = sessionStorage.getItem('erp-next-token')
+    const response = await fetch(API_BASE + path, {headers:token ? {Authorization:'Bearer '+token} : {}})
+    if (!response.ok) throw new Error('附件读取失败，请重试。')
+    const blob = await response.blob()
+    if (!['image/jpeg','image/png'].includes(blob.type)) throw new Error('无法预览该文件，请下载查看。')
+    return blob
+  })
+}
+
+async function openPreviewWindow(load, isCurrent = () => true) {
   const popup = window.open('about:blank', '_blank')
   if (!popup) throw new Error('请允许本站打开弹窗后重试。')
   try {
     popup.opener = null
-    popup.document.title = '正在加载 PDF…'
-    const blob = await fetchPdf(path, options)
+    popup.document.title = '正在加载预览…'
+    const blob = await load()
     if (!isCurrent() || popup.closed) {
       popup.close()
       return false

@@ -3,6 +3,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
+import ProjectDelivery from './ProjectDelivery.vue'
 import LegacyProjectDocuments from './LegacyProjectDocuments.vue'
 import { api } from './api'
 
@@ -54,6 +55,9 @@ const error = ref('')
 const notice = ref('')
 
 const selectedProject = ref(null)
+const deliveryProject = ref(null)
+const deliveryLabel = p => !Number(p.delivery_count) ? '交付登记' :
+  '已完成 '+p.delivery_completed+'/'+p.delivery_count+' · 已寄出 '+p.delivery_mailed+'/'+p.delivery_count
 const workPackages = ref([])
 const issues = ref([])
 const engineers = ref([])
@@ -419,6 +423,8 @@ onMounted(async () => {
 
 <template>
   <section class="other-project-module">
+    <ProjectDelivery v-if="deliveryProject" :project="deliveryProject" :permissions="permissions"
+      @close="deliveryProject=null" @saved="loadList()"/>
     <div class="mp-tabs" role="tablist" aria-label="其他技术服务项目管理">
       <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">其他技术服务</button>
       <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
@@ -497,7 +503,8 @@ onMounted(async () => {
               <td>{{ p.manager_name || '未分配' }}</td>
               <td>{{ p.technical_lead_name || '未分配' }}</td>
               <td><span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span></td>
-              <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
+              <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button>
+              <button v-if="can('report:read')" type="button" class="secondary-button" title="交付登记" @click="deliveryProject=p">{{deliveryLabel(p)}}</button></td>
             </tr>
           </tbody>
         </table>
@@ -533,6 +540,7 @@ onMounted(async () => {
             </div>
             <div class="m-card-actions">
               <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button v-if="can('report:read')" type="button" class="secondary-button" title="交付登记" @click="deliveryProject=p">{{deliveryLabel(p)}}</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
           </article>
@@ -568,6 +576,7 @@ onMounted(async () => {
             </div>
             <div class="mp-head-actions">
               <span class="mp-status" :class="selectedProject.status">{{ statusLabel(selectedProject.status) }}</span>
+              <button v-if="can('report:read')" type="button" class="secondary-button" title="交付登记" @click="deliveryProject=selectedProject">交付登记</button>
               <button v-if="can('customer:read')&&selectedProject.customer_id" type="button" class="secondary-button" @click="emit('navigate','business','customers',selectedProject.customer_id)">甲方档案</button>
               <button v-if="can('project:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','leadership',selectedProject.id)">项目人员</button>
               <button v-if="can('service:read')" type="button" class="primary-button" @click="emit('navigate','service-workflow',null,selectedProject.id)">技术服务交付</button>
