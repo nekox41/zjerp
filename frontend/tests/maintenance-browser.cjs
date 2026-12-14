@@ -14,6 +14,7 @@ async function run() {
   page.setDefaultTimeout(5000)
   let writes=0,reads=0,contacts=0,canWrite=true
   let release
+  const attachments=[]
   const slow=new Promise(resolve=>{release=resolve})
   await page.route('**/*', async route=>{
     const req=route.request(),url=new URL(req.url())
@@ -23,9 +24,19 @@ async function run() {
     const json=value=>route.fulfill({json:value})
     const fail=()=>route.fulfill({status:503,json:{detail:'模拟断线'}})
     if(p==='/business/contracts')return json(contracts)
-    if(p==='/business/contracts/1')return json({...contracts[0],serviceTypes:['maintenance'],customer_name:'测试甲方',amount:12000})
+    if(p==='/business/contracts/1')return json({...contracts[0],files:attachments,serviceTypes:['maintenance'],customer_name:'测试甲方',amount:12000})
+    if(p==='/files'&&req.method()==='POST')return json({id:77})
+    if(p==='/business/contracts/1/files'&&req.method()==='POST'){
+      assert.deepEqual(req.postDataJSON(),{fileId:77,fileType:'contract'})
+      attachments.push({id:42,file_id:77,original_name:'测试合同.pdf',file_type:'contract'})
+      return json(attachments[0])
+    }
+    if(p==='/business/contracts/1/files/42'&&req.method()==='DELETE'){
+      attachments.pop()
+      return json({deleted:true})
+    }
     if(p==='/bootstrap/status')return json({initialized:true})
-    if(p==='/auth/me')return json({displayName:'测试',permissions:['workspace:read','contract:read','contract:write','maintenance:read','project:read','file:read',...(canWrite?['project:write']:[])]})
+    if(p==='/auth/me')return json({displayName:'测试',permissions:['workspace:read','contract:read','contract:write','maintenance:read','project:read','file:read','file:upload','partner:read',...(canWrite?['project:write']:[])]})
     if(p==='/business/projects/1/maintenance')return json({contractHistory:contracts})
     if(p==='/maintenance/projects/1/contracts/1')return json({...cards,project_name:project.name,starts_on:project.planned_start,ends_on:project.planned_end,contract_no:'C1'})
     if(p==='/maintenance/projects/1')return json(project)
@@ -57,6 +68,24 @@ async function run() {
   const button=name=>page.getByRole('button',{name,exact:true}).first()
   const fits=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.wizard-fields')].every(e=>e.scrollWidth<=e.clientWidth+1)))
   try {
+    await visit('partner-maintenance/links/1')
+    const zone=page.locator('.pm-attachments .file-dropzone')
+    await zone.waitFor()
+    await zone.evaluate(el=>{
+      const dataTransfer=new DataTransfer()
+      dataTransfer.items.add(new File(['%PDF-1.4'],'测试合同.pdf',{type:'application/pdf'}))
+      el.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}))
+    })
+    await button('上传 1 个附件').click()
+    const remove=page.locator('.pm-delete')
+    await remove.waitFor()
+    page.once('dialog',d=>d.dismiss())
+    await remove.click()
+    assert.equal(attachments.length,1)
+    page.once('dialog',d=>d.accept())
+    await remove.click()
+    await remove.waitFor({state:'detached'})
+    assert.equal(attachments.length,0)
     await visit('business/contracts')
     await button('快速生成合同').click()
     await page.locator('.draft-results button').first().click()

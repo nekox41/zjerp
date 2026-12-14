@@ -96,9 +96,26 @@ async function load(){
     partners.value=p;contracts.value=c;projects.value=pr;employees.value=e
   }catch(e){error.value=e.message}
 }
+const pendingFiles=ref([])
+const uploadedIds=new WeakMap()
+let detailRequest=0
 async function openContractDetail(id){
-  if(!id){contractDetail.value=null;return}
-  try{contractDetail.value=await api('/business/contracts/'+id)}catch(e){error.value=e.message}
+  const request=++detailRequest
+  if(contractDetail.value?.id!==id){
+    pendingFiles.value=[]
+    contractDetail.value=null
+    notice.value=''
+  }
+  linkForm.value.contractId=projectLink.value.contractId=id||''
+  if(!id)return
+  try{
+    const detail=await api('/business/contracts/'+id)
+    if(request===detailRequest)contractDetail.value=detail
+  }catch(e){if(request===detailRequest)error.value=e.message}
+}
+async function refreshPage(){
+  await load()
+  if(tab.value==='links'&&contractDetail.value)await openContractDetail(contractDetail.value.id)
 }
 async function linkPartner(){
   try{await api('/business/contracts/'+linkForm.value.contractId+'/partners',{method:'POST',body:JSON.stringify({partnerId:linkForm.value.partnerId,sharePercent:linkForm.value.sharePercent,notes:linkForm.value.notes})});notice.value='合同合作方及分成比例已保存';await load();await openContractDetail(Number(linkForm.value.contractId))}
@@ -172,10 +189,43 @@ async function addMaintenanceVisit(){
   try{await api('/business/projects/'+maintenanceForm.value.projectId+'/maintenance-visits',{method:'POST',body:JSON.stringify(visitForm.value)});await openMaintenance(Number(maintenanceForm.value.projectId));notice.value='维护日期及现场人员已登记'}
   catch(e){error.value=e.message}
 }
-async function uploadContractFile(event){
-  const file=event.target.files?.[0];event.target.value='';if(!file||!linkForm.value.contractId)return
-  try{const fd=new FormData();fd.append('file',file);const uploaded=await api('/files',{method:'POST',body:fd});await api('/business/contracts/'+linkForm.value.contractId+'/files',{method:'POST',body:JSON.stringify({fileId:uploaded.id,fileType:linkForm.value.fileType})});notice.value='合同附件已保存';await openContractDetail(Number(linkForm.value.contractId))}
-  catch(e){error.value=e.message}
+async function uploadContractFiles(){
+  const id=contractDetail.value?.id
+  if(!id||busy.value||!pendingFiles.value.length)return
+  const fileType=linkForm.value.fileType
+  busy.value=true;error.value=notice.value=''
+  let saved=0
+  try{
+    for(const file of [...pendingFiles.value]){
+      if(!uploadedIds.has(file)){
+        const fd=new FormData()
+        fd.append('file',file)
+        const uploaded=await api('/files',{method:'POST',body:fd})
+        uploadedIds.set(file,uploaded.id)
+      }
+      await api('/business/contracts/'+id+'/files',{method:'POST',body:JSON.stringify({fileId:uploadedIds.get(file),fileType})})
+      pendingFiles.value=pendingFiles.value.filter(f=>f!==file)
+      saved++
+    }
+  }catch(e){error.value='上传失败，未完成的文件可重试。'+e.message}
+  finally{
+    if(saved&&contractDetail.value?.id===id){
+      notice.value='已保存 '+saved+' 个合同附件'
+      await openContractDetail(id)
+    }
+    busy.value=false
+  }
+}
+async function deleteAttachment(file){
+  const contract=contractDetail.value
+  if(!contract||busy.value||!confirm('从合同 '+contract.contract_no+' 删除附件「'+file.original_name+'」？仅解除本合同关联，保留原文件。'))return
+  busy.value=true;error.value=notice.value=''
+  try{
+    await api('/business/contracts/'+contract.id+'/files/'+file.id,{method:'DELETE'})
+    contract.files=contract.files.filter(f=>f.id!==file.id)
+    notice.value='已从合同删除附件'
+  }catch(e){error.value=e.message}
+  finally{busy.value=false}
 }
 onBeforeUnmount(()=>{disposed=true;if(renewalReservation.value?.id)void releaseRenewalReservation(renewalReservation.value)})
 onMounted(async ()=>{
@@ -191,7 +241,7 @@ onMounted(async ()=>{
 
 <template>
 <section class="pm-module">
-  <div v-if="tab!=='partners'" class="pm-head"><div><h2>{{({links:"合同关联与附件",leadership:"项目人员",maintenance:"维保项目详情"})[tab]}}</h2></div><button @click="load">刷新</button></div>
+  <div v-if="tab!=='partners'" class="pm-head"><div><h2>{{({links:"合同关联与附件",leadership:"项目人员",maintenance:"维保项目详情"})[tab]}}</h2></div><button :disabled="busy" @click="refreshPage">刷新</button></div>
   <p v-if="error" class="pm-msg error">{{error}}</p><p v-if="notice" class="pm-msg success">{{notice}}</p>
 
   <PartnerDirectory v-if="tab==='partners'" :permissions="props.permissions" @navigate="id=>emit('navigate','business','contracts',id)" />
@@ -207,8 +257,9 @@ onMounted(async ()=>{
 <button v-if="can('contract:write')&&can('partner:read')" class="primary">保存合作关系</button>
 </div>
 </form></template></FormDialog><p class="pm-note">一个合作方可以关联多份合同；每份合同可记录多个合作方，分成比例合计不得超过 100%。这里只记录约定比例，不登记实际付款。</p>
-    <label>附件类型<select v-model="linkForm.fileType"><option value="contract">合同原件</option><option value="maintenance_card">维保公示卡</option><option value="project_material">项目资料</option><option value="other">其他</option></select></label><label v-if="can('contract:write')&&can('file:upload')" class="pm-upload">上传合同/维保资料<input type="file" hidden accept=".pdf,.docx" @change="uploadContractFile"></label></div>
-    <div class="pm-panel"><h3>合同与项目关联</h3><FormDialog v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
+        <div v-if="contractDetail?.partners?.length" class="pm-contract"><b>合作方与分成</b><div v-for="p in contractDetail.partners" :key="p.id" class="pm-file"><span>{{p.name}} · {{p.share_percent}}%</span><button v-if="can('contract:write')" type="button" :disabled="busy" @click="unlinkPartner(p.id)">解除关联</button></div></div>
+    <div class="pm-divider"></div>
+    <h3>合同与项目关联</h3><FormDialog v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同<select v-model="projectLink.contractId" @change="openContractDetail(Number(projectLink.contractId))" required><option value="">选择合同</option><option v-for="c in contracts" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option></select></label>
@@ -217,12 +268,37 @@ onMounted(async ()=>{
 <button v-if="can('contract:write')&&can('project:read')" class="primary">关联项目</button>
 </div>
 </form></template></FormDialog><p class="pm-note">项目可以先建立，后续再关联合同；一份合同可以覆盖多个项目，一个项目也可以保留多份年度合同历史。</p>
-      <div v-if="contractDetail" class="pm-detail"><h4>{{contractDetail.contract_no}} · 合同关联资料</h4><button class="secondary-button" @click="emit('navigate','business','contracts',contractDetail.id)">返回合同档案</button>
-        <div v-if="contractDetail.partners?.length" class="pm-contract"><b>合作方与分成</b><div v-for="p in contractDetail.partners" :key="p.id" class="pm-file"><span>{{p.name}} · {{p.share_percent}}%</span><button v-if="can('contract:write')" type="button" :disabled="busy" @click="unlinkPartner(p.id)">解除关联</button></div></div>
-        <div v-if="contractDetail.projects?.length" class="pm-contract"><b>关联合同项目</b><div v-for="p in contractDetail.projects" :key="p.id" class="pm-file"><span>{{p.project_no}} · {{p.name}} · {{p.relation_type}}</span><button v-if="can('project:read')" type="button" @click="emit('navigate','business','projects',p.id)">项目档案</button><button v-if="can('contract:write')&&['draft','pending'].includes(contractDetail.status)" type="button" :disabled="busy" @click="unlinkProject(p.id)">解除关联</button></div></div>
-        <div v-if="contractDetail.files?.length" class="pm-contract"><b>合同及项目附件</b><div v-for="f in contractDetail.files" :key="f.id" class="pm-file"><span>{{f.title||f.original_name}} · {{f.file_type}}</span><button v-if="can('file:read')" type="button" @click="downloadFile(f.file_id,f.original_name)">下载</button></div></div>
-        <p v-if="!contractDetail.partners?.length&&!contractDetail.projects?.length&&!contractDetail.files?.length" class="pm-empty">暂无关联合作方、项目或附件</p>
-      </div>
+        <div v-if="contractDetail?.projects?.length" class="pm-contract"><b>关联合同项目</b><div v-for="p in contractDetail.projects" :key="p.id" class="pm-file"><span>{{p.project_no}} · {{p.name}} · {{p.relation_type}}</span><button v-if="can('project:read')" type="button" @click="emit('navigate','business','projects',p.id)">项目档案</button><button v-if="can('contract:write')&&['draft','pending'].includes(contractDetail.status)" type="button" :disabled="busy" @click="unlinkProject(p.id)">解除关联</button></div></div>
+    </div>
+    <div class="pm-panel pm-attachments">
+      <h3>合同附件</h3>
+      <label>当前合同
+        <select :value="linkForm.contractId" :disabled="busy" @change="openContractDetail(Number($event.target.value))">
+          <option value="">选择合同</option>
+          <option v-for="c in contracts" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option>
+        </select>
+      </label>
+      <template v-if="contractDetail">
+        <template v-if="can('contract:write')&&can('file:upload')">
+          <label>附件类型
+            <select v-model="linkForm.fileType" :disabled="busy"><option value="contract">合同原件</option><option value="other">其他合同附件</option></select>
+          </label>
+          <FileDropzone v-model="pendingFiles" label="上传合同附件" multiple :max-files="10"
+            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多 10 个文件，单个文件 25 MB 以内，DOCX 支持 100 MB"
+            :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy"/>
+          <button v-if="pendingFiles.length" class="primary-button" :disabled="busy" @click="uploadContractFiles">上传 {{pendingFiles.length}} 个附件</button>
+        </template>
+        <div class="pm-detail">
+          <b>已上传附件（{{contractDetail.files?.length||0}}）</b>
+          <div v-for="f in contractDetail.files" :key="f.id" class="pm-file pm-attachment">
+            <span>{{f.original_name}}<small>{{f.file_type==='contract'?'合同原件':'其他合同附件'}}</small></span>
+            <button v-if="can('file:read')" type="button" @click="downloadFile(f.file_id,f.original_name)">下载</button>
+            <button v-if="can('contract:write')" type="button" class="pm-delete" :disabled="busy" @click="deleteAttachment(f)">删除</button>
+          </div>
+          <p v-if="!contractDetail.files?.length" class="pm-empty">暂无合同附件</p>
+        </div>
+        <button class="secondary-button" @click="emit('navigate','business','contracts',contractDetail.id)">返回合同档案</button>
+      </template>
     </div>
   </div>
 
@@ -304,5 +380,13 @@ onMounted(async ()=>{
 </template>
 
 <style scoped>
+.pm-attachments>label{display:grid;gap:6px;font-size:13px}
+.pm-attachments select{width:100%;min-width:0;padding:10px;border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-bg-fff);color:inherit}
+.pm-attachments .pm-attachment{font-size:14px;padding:10px 0}
+.pm-attachment span{flex:1;min-width:100px;overflow-wrap:anywhere}
+.pm-attachment small{display:block;margin-top:4px}
+.pm-attachments .pm-attachment button{font-size:13px;padding:8px 12px}
+.pm-attachments .pm-attachment .pm-delete{color:#bd3434;border-color:#f1c9c9}
+
 .pm-module{display:grid;gap:16px;color:var(--erp-fg-293b55)}.pm-head{display:flex;justify-content:space-between;align-items:flex-start}.pm-head h2{margin:4px 0;font-size:23px}.pm-head p{font-size:12px;color:var(--erp-fg-8390a2);margin:0}.pm-kicker{font-size:10px;letter-spacing:.14em;color:var(--erp-fg-587bb8);font-weight:700}.pm-head button,.pm-tabs button{border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:8px 12px;background:var(--erp-bg-fff);color:var(--erp-fg-60718a);font-size:12px}.pm-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--erp-border-e6ebf2);padding-bottom:10px}.pm-tabs button.active{background:var(--erp-bg-edf3ff);border-color:var(--erp-border-c8d7fa);color:var(--erp-fg-315bb3)}.pm-layout{display:grid;grid-template-columns:1fr 1fr;gap:14px}.pm-panel{background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:12px;padding:17px;display:grid;gap:14px;align-content:start}.pm-panel h3{font-size:15px;margin:0;color:var(--erp-fg-405675)}.pm-form{display:grid;grid-template-columns:1fr 1fr;gap:11px}.pm-form label{display:grid;gap:5px;font-size:11px;color:var(--erp-fg-75849a)}.pm-form .wide{grid-column:1/-1}.pm-form input,.pm-form select,.pm-form textarea{border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:9px;font:inherit;font-size:12px;color:var(--erp-fg-34465e);background:var(--erp-bg-fff);min-width:0}.pm-form select[multiple]{min-height:80px}.pm-form .check{display:flex;align-items:center;gap:8px}.pm-form .check input{width:auto}.primary{background:var(--erp-bg-315fca);color:white;border:0;border-radius:8px;padding:10px 14px;font-size:12px}.pm-list{display:grid;gap:7px;max-height:360px;overflow:auto}.pm-list button{display:grid;text-align:left;gap:4px;border:1px solid var(--erp-border-e8edf4);background:var(--erp-bg-fff);border-radius:9px;padding:11px}.pm-list button.selected{border-color:var(--erp-border-8da9e3);background:var(--erp-bg-f5f8ff)}.pm-list b,.pm-contract b{font-size:12px}.pm-list small,.pm-contract small{font-size:10px;color:var(--erp-fg-8491a3)}.pm-file{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--erp-fg-667891)}.pm-file button{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);border-radius:6px;padding:5px 8px;color:var(--erp-fg-4166aa);font-size:10px}.pm-detail{border-top:1px solid var(--erp-border-edf0f5);padding-top:12px;display:grid;gap:9px}.pm-detail h4{margin:0;font-size:12px}.pm-contract{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--erp-border-edf0f5);border-radius:8px}.pm-note{font-size:11px;color:var(--erp-fg-8290a3);line-height:1.7}.pm-upload{justify-self:start;background:var(--erp-bg-eef3fc);color:var(--erp-fg-4166aa);padding:9px 12px;border-radius:8px;font-size:11px;cursor:pointer}.pm-msg{padding:10px 13px;border-radius:8px;font-size:12px}.pm-msg.error{background:var(--erp-bg-fff0ed);color:var(--erp-fg-a33)}.pm-msg.success{background:var(--erp-bg-eaf7ef);color:var(--erp-fg-287449)}.pm-empty{font-size:11px;color:var(--erp-fg-9aa5b4);text-align:center;padding:18px}.pm-divider{height:1px;background:var(--erp-bg-edf0f5)}@media(max-width:767.98px){.pm-module,.pm-panel{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.pm-layout{grid-template-columns:minmax(0,1fr)}.pm-form{grid-template-columns:minmax(0,1fr)}.pm-form .wide{grid-column:auto}.pm-head{flex-direction:column;gap:10px}.pm-head button,.pm-panel>button{min-height:44px;width:100%;justify-content:center}.pm-file{flex-wrap:wrap}}
 </style>

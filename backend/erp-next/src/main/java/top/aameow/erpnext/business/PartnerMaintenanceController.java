@@ -258,11 +258,20 @@ public class PartnerMaintenanceController {
         
         return one("SELECT * FROM erp_maintenance_visit WHERE id=?",visit);
     }
+    @DeleteMapping("/contracts/{id}/files/{linkId}")
+    @PreAuthorize("hasAuthority('contract:write')") @Transactional
+    public Map<String,Object> removeContractFile(@PathVariable long id,@PathVariable long linkId){
+        int removed=jdbc.update("DELETE FROM erp_contract_file cf WHERE cf.contract_id=? AND cf.id=? AND "+
+            BusinessController.CONTRACT_ATTACHMENT,id,linkId);
+        if(removed==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"合同附件不存在或已移除");
+        return Map.of("deleted",true);
+    }
+
     @PostMapping("/contracts/{id}/files") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> addContractFile(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         one("SELECT id FROM erp_contract WHERE id=? FOR UPDATE",id);long file=Long.parseLong(req(b,"fileId"));
         Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=?",file);
-        if(((Number)f.get("uploaded_by")).longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能关联自己上传的文件");
+        if(!(f.get("uploaded_by") instanceof Number uploader)||uploader.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能关联自己上传的文件");
         String type=b.get("fileType")==null?"contract":b.get("fileType").toString();
         if(!Set.of("contract","maintenance_card","project_material","other").contains(type))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效合同文件类型");
         jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",id,file,type,b.get("title"),actor(a));

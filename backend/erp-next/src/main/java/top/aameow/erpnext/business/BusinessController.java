@@ -246,7 +246,7 @@ public class BusinessController {
                  COALESCE((SELECT string_agg(p.name,'、' ORDER BY p.name)
                            FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id
                            WHERE cp.contract_id=ct.id),'公司自主签订') intermediary_names,
-                 (SELECT COUNT(*) FROM erp_contract_file cf WHERE cf.contract_id=ct.id) file_count,
+                 (SELECT COUNT(*) FROM erp_contract_file cf WHERE cf.contract_id=ct.id AND %s) file_count,
                  (SELECT string_agg(cs.service_type, ',' ORDER BY cs.service_type) FROM erp_contract_service cs WHERE cs.contract_id=ct.id) service_types
           FROM erp_contract ct
           LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id
@@ -257,7 +257,7 @@ public class BusinessController {
             AND (CAST(? AS TEXT)='' OR ct.status=CAST(? AS TEXT))
             AND (CAST(? AS TEXT)='' OR EXISTS (SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=ct.id AND cs.service_type=CAST(? AS TEXT)))
           ORDER BY ct.id DESC LIMIT 500
-          """,keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
+          """.replace("%s", CONTRACT_ATTACHMENT),keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
     }
     private void validateContractFields(Map<String,Object> b,Map<String,Object> current){
         try{
@@ -474,13 +474,17 @@ public class BusinessController {
         return project(id);
     }
 
+    // The legacy import tagged card supplements as "other" with this reserved title prefix.
+    static final String CONTRACT_ATTACHMENT =
+        "(cf.file_type='contract' OR (cf.file_type='other' AND COALESCE(cf.title,'') NOT LIKE '旧版维保卡 %'))";
+
     @GetMapping("/contracts/{id}") @PreAuthorize("hasAuthority('contract:read')")
     public Map<String,Object> contract(@PathVariable long id) {
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name,e.full_name owner_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id WHERE ct.id=?",id));
         result.put("serviceTypes",jdbc.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,id));
         result.put("partners",jdbc.queryForList("SELECT p.id,p.name,cp.share_percent,cp.notes FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id WHERE cp.contract_id=? ORDER BY p.name",id));
         result.put("projects",jdbc.queryForList("SELECT p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id WHERE cp.contract_id=? ORDER BY p.id DESC",id));
-        result.put("files",jdbc.queryForList("SELECT cf.id,cf.file_id,cf.file_type,cf.title,f.original_name,f.byte_size,f.sha256 FROM erp_contract_file cf JOIN erp_file_object f ON f.id=cf.file_id WHERE cf.contract_id=? ORDER BY cf.id DESC",id));
+        result.put("files",jdbc.queryForList("SELECT cf.id,cf.file_id,cf.file_type,cf.title,f.original_name,f.byte_size,f.sha256 FROM erp_contract_file cf JOIN erp_file_object f ON f.id=cf.file_id WHERE cf.contract_id=? AND "+CONTRACT_ATTACHMENT+" ORDER BY cf.id DESC",id));
         return result;
     }
 
