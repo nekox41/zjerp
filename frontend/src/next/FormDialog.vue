@@ -48,7 +48,7 @@ async function finish(action){
  if(waiting.value)return
  if(!last.value){go(step.value+1);return}
  saving.value=true;localError.value='';emit('clear-error')
- try{await action();await nextTick();if(!props.error){saving.value=false;close()}}
+ try{if(await action()===false)return;await nextTick();if(!props.error){saving.value=false;close()}}
  catch(e){localError.value=e?.message||String(e)}
  finally{saving.value=false}
 }

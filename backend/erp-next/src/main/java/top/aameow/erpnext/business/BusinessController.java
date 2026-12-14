@@ -319,15 +319,31 @@ public class BusinessController {
                 jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,created_by) VALUES(?,?,'contract',?)",id,fileId,actor(a));
             }
         }
-        List<Long> projectIds=new ArrayList<>();Long existing=optionalLong(b,"existingProjectId");
-        if(existing!=null&&customer==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"甲方待确认时不能关联项目");
-        if(existing!=null&&serviceTypes.size()!=1)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"综合服务合同需要为每种服务分别创建项目，不能只关联一个已有项目");
-        if(existing!=null){String singleType=serviceTypes.get(0);Map<String,Object> project=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",existing);
-         Long projectCustomer=optionalLong(project,"customer_id");
-         if((projectCustomer!=null&&!projectCustomer.equals(customer))||!Objects.equals(project.get("service_type"),singleType))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"已有项目必须与合同的甲方及服务类型一致");
-         if(projectCustomer==null&&customer!=null)jdbc.update("UPDATE erp_project SET customer_id=? WHERE id=?",customer,existing);
-         String relation="maintenance".equals(singleType)?"renewal":"service";jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,?)",id,existing,relation);jdbc.update("UPDATE erp_project SET contract_id=? WHERE id=? AND contract_id IS NULL",id,existing);projectIds.add(existing);
-        }else projectIds.addAll(ContractProjectCreation.createForContract(jdbc,id,actor(a)));
+        Set<Long> links=new TreeSet<>();
+        Long legacy=optionalLong(b,"existingProjectId");
+        if(legacy!=null) links.add(legacy);
+        if(b.get("existingProjectIds") instanceof Collection<?> values){
+            for(Object value:values) links.add(Long.valueOf(String.valueOf(value)));
+        }
+        Set<String> linkedTypes=new HashSet<>();
+        for(Long existing:links){
+            Map<String,Object> project=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",existing);
+            String type=(String)project.get("service_type");
+            Long projectCustomer=optionalLong(project,"customer_id");
+            boolean maintenance="maintenance".equals(type);
+            if(!serviceTypes.contains(type)||!linkedTypes.add(type)||(maintenance&&customer==null)
+                    ||(projectCustomer!=null&&!projectCustomer.equals(customer)))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"每种服务只能关联一个甲方及服务类型相符的项目");
+            if(!maintenance && (project.get("contract_id")!=null || Boolean.TRUE.equals(jdbc.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM erp_contract_project WHERE project_id=?)",Boolean.class,existing))))
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"项目已关联合同，请重新选择");
+            if(projectCustomer==null&&customer!=null)
+                jdbc.update("UPDATE erp_project SET customer_id=? WHERE id=?",customer,existing);
+            jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,?)",id,existing,maintenance?"renewal":"service");
+            jdbc.update("UPDATE erp_project SET contract_id=? WHERE id=? AND contract_id IS NULL",id,existing);
+        }
+        // Existing links are reused, only missing service types need a new number.
+        List<Long> projectIds=ContractProjectCreation.createForContract(jdbc,id,actor(a));
         BusinessNumberPool.consume(jdbc,reservationId,actor(a),id,projectIds.isEmpty()?null:projectIds.get(0));
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id));
         if(!projectIds.isEmpty()){result.put("projectIds",projectIds);result.put("projectId",projectIds.get(0));}
@@ -372,6 +388,18 @@ public class BusinessController {
         one("SELECT id FROM erp_contract WHERE id=? FOR UPDATE",id);
         List<Long> ids=ContractProjectCreation.createForContract(jdbc,id,actor(a));
         Map<String,Object> result=new LinkedHashMap<>();result.put("projectIds",ids);result.put("projectCount",ids.size());return result;
+    }
+
+    @GetMapping("/project-candidates") @PreAuthorize("hasAuthority('project:read')")
+    public List<Map<String,Object>> projectCandidates(){
+        return jdbc.queryForList("""
+            SELECT p.id,p.name,p.project_no,p.service_type,p.customer_id,c.name customer_name,
+                   p.contract_id IS NOT NULL OR EXISTS(
+                       SELECT 1 FROM erp_contract_project cp WHERE cp.project_id=p.id
+                   ) AS linked
+            FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id
+            ORDER BY p.id DESC
+            """);
     }
 
     @GetMapping("/projects") @PreAuthorize("hasAuthority('project:read')")

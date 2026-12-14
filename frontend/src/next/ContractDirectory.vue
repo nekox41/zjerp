@@ -1,4 +1,5 @@
 <script setup>
+import { similarProjects, matchSummary } from './project-match.mjs'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import MaintenanceDraft from './MaintenanceDraft.vue'
 const draftSource=ref(null), pickingDraft=ref(false), draftQuery=ref('')
@@ -73,25 +74,35 @@ async function editFromRow(row,event){
  await show(row.id,event)
  if(selected.value&&can('contract:write'))beginEdit()
 }
-const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',existingProjectId:''})
+const blank=()=>({title:'',externalContractNo:'',customerId:'',partnerId:'',amount:'0',links:{}})
 const form=ref(blank())
 const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0'})
 const category=computed(()=>categories.find(x=>x.id===activeType.value)||categories[0])
 const generatedHint=computed(()=>numberReservation.value?.number||'')
 const contractNumberType=computed(()=>selectedServiceTypes.value.length>1?'comprehensive':selectedServiceTypes.value[0]||'maintenance')
-const availableProjects=computed(()=>projects.value.filter(p=>String(p.customer_id)===String(form.value.customerId)&&p.service_type===selectedServiceTypes.value[0]))
+const choices=computed(()=>selectedServiceTypes.value.map(type=>{
+ const eligible=projects.value.filter(p=>p.service_type===type && (type==='maintenance'
+   ? form.value.customerId && String(p.customer_id)===String(form.value.customerId)
+   : !p.linked && (!p.customer_id || !form.value.customerId || String(p.customer_id)===String(form.value.customerId))))
+ const similar=type==='maintenance'?[]:similarProjects(form.value.title,eligible,type)
+ return {type,eligible,similar}
+}))
+function chooseProject(type,id){
+ const project=projects.value.find(p=>String(p.id)===id)
+ if(project?.customer_id && !form.value.customerId)form.value.customerId=String(project.customer_id)
+ form.value.links[type]=id
+}
 const serviceNames={maintenance:'维护保养',fire_inspection:'消防检测',fire_assessment:'消防评定',fire_evaluation:'消防评估',other:'其他服务'}
 const serviceLabels=row=>String(row.service_types||row.service_type||'').split(',').filter(Boolean).map(x=>serviceNames[x]||x)
 const reserveNumber=serviceType=>api('/business/number-reservations',{method:'POST',body:JSON.stringify({serviceType,purpose:'contract'})})
 const money=v=>'¥'+Number(v||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
 const date=v=>v?String(v).slice(0,10):'—'
 async function loadAux(){
- const [c,p,pr]=await Promise.all([
+ const [c,p]=await Promise.all([
   can('customer:read')?api('/business/customers'):Promise.resolve([]),
-  can('partner:read')?api('/business/partners'):Promise.resolve([]),
-  can('project:read')?api('/business/projects'):Promise.resolve([])
+  can('partner:read')?api('/business/partners'):Promise.resolve([])
  ])
- customers.value=c;partners.value=p;projects.value=pr
+ customers.value=c;partners.value=p
 }
 async function load(){
  loading.value=true;error.value=''
@@ -118,7 +129,9 @@ async function beginCreate(){
  error.value='';notice.value='';form.value=blank();files.value=[];uploadedFileIds.value=[]
  selectedServiceTypes.value=[serviceCategories.some(x=>x.id===activeType.value)?activeType.value:'maintenance']
  reservingNumber.value=true
- try{const reservation=await reserveNumber(contractNumberType.value);if(disposed){await releaseNumberReservation(reservation);return}numberReservation.value=reservation;createOpen.value=true}
+ try{
+  projects.value=can('project:read')?await api('/business/project-candidates'):[]
+  const reservation=await reserveNumber(contractNumberType.value);if(disposed){await releaseNumberReservation(reservation);return}numberReservation.value=reservation;createOpen.value=true}
  catch(e){if(!disposed)error.value=e.message}
  finally{reservingNumber.value=false}
 }
@@ -127,8 +140,8 @@ async function toggleServiceType(type){
  const previous=[...selectedServiceTypes.value],next=previous.includes(type)?previous.filter(x=>x!==type):[...previous,type]
  if(!next.length)return
  const nextNumberType=next.length>1?'comprehensive':next[0]
- if(nextNumberType===numberReservation.value?.serviceType){selectedServiceTypes.value=next;if(next.length>1)form.value.existingProjectId='';return}
- selectedServiceTypes.value=next;if(next.length>1)form.value.existingProjectId=''
+ if(nextNumberType===numberReservation.value?.serviceType){selectedServiceTypes.value=next;return}
+ selectedServiceTypes.value=next
  changingServiceSelection.value=true
  try{const replacement=await reserveNumber(nextNumberType);if(disposed){await releaseNumberReservation(replacement);return}const old=numberReservation.value;numberReservation.value=replacement;await releaseNumberReservation(old)}
  catch(e){selectedServiceTypes.value=previous;error.value=e.message}
@@ -166,9 +179,20 @@ async function createPartner(){
  }catch(e){relatedError.value=e.message}finally{creatingRelated.value=false}
 }
 async function save(){
+ if(choices.value.some(c=>c.similar.length && form.value.links[c.type]===undefined))
+  throw new Error('发现相似项目，请先选择关联已有项目或新建项目')
  if(busy.value)return
  busy.value=true;error.value=''
  try{
+  if(!numberReservation.value?.id)throw new Error('编号预留已失效，请关闭窗口后重新新建合同')
+  const actions=choices.value.map(({type,eligible,similar})=>{
+   const linked=eligible.find(p=>String(p.id)===form.value.links[type])
+   const label=serviceNames[type]
+   if(linked)return label+'将关联已有项目，沿用编号 '+linked.project_no+' · '+linked.name
+   const summary=type==='maintenance'?'':'\n'+matchSummary(similar,can('project:read'))
+   return label+'将新建项目并分配编号'+summary
+  })
+  if(!window.confirm(['确认保存合同《'+form.value.title+'》？',...actions,'如需修改关联，请取消并返回核对。'].join('\n\n')))return false
   const fileIds=[]
   if(uploadedFileIds.value.length===files.value.length)fileIds.push(...uploadedFileIds.value)
   else{
@@ -178,15 +202,16 @@ async function save(){
    }
    uploadedFileIds.value=[...fileIds]
   }
-  if(!numberReservation.value?.id)throw new Error('编号预留已失效，请关闭窗口后重新新建合同')
-  const body={...form.value,serviceTypes:selectedServiceTypes.value,serviceType:contractNumberType.value,fileIds,createProject:!form.value.existingProjectId,numberReservationId:numberReservation.value.id}
+  const {links,...fields}=form.value
+  const existingProjectIds=selectedServiceTypes.value.map(t=>links[t]).filter(Boolean)
+  const body={...fields,existingProjectIds,serviceTypes:selectedServiceTypes.value,serviceType:contractNumberType.value,fileIds,numberReservationId:numberReservation.value.id}
   for(const key of Object.keys(body))if(body[key]==='')body[key]=null
   const awaitingCustomer=!form.value.customerId
   const created=await api('/business/contracts',{method:'POST',body:JSON.stringify(body)})
   numberReservation.value=null
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
-  notice.value=awaitingCustomer?'合同已创建，项目已自动建立；补充甲方后会同步到项目':(created.projectIds?.length>1?'综合合同已创建，已分别建立'+created.projectIds.length+'个服务项目':created.projectId?'合同已创建，项目已同步建立':'合同已创建并关联已有项目')
+  notice.value='合同已创建，关联已有项目 '+existingProjectIds.length+' 个，新建项目 '+(selectedServiceTypes.value.length-existingProjectIds.length)+' 个'+(awaitingCustomer?'，补充甲方后会同步到项目':'')
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function beginEdit(){
@@ -232,7 +257,12 @@ async function download(file){
 }
 function openProject(project){emit('navigate','business','projects',project.id,project.service_type)}
 watch(activeType,()=>{q.value='';if(selected.value&&activeType.value!=='all'&&!selected.value.serviceTypes?.includes(activeType.value))selected.value=null;load()})
-watch(()=>form.value.customerId,()=>{if(form.value.existingProjectId&&!availableProjects.value.some(p=>String(p.id)===String(form.value.existingProjectId)))form.value.existingProjectId=''})
+watch([()=>form.value.title,()=>selectedServiceTypes.value],()=>{form.value.links={}})
+watch(()=>form.value.customerId,()=>{
+ for(const {type,eligible} of choices.value){
+  if(!eligible.some(p=>String(p.id)===form.value.links[type]))delete form.value.links[type]
+ }
+})
 watch([reservingNumber,()=>props.permissions],()=>{
  if(!setMobileTopbarAction)return
  if(can('contract:write')){
@@ -315,7 +345,25 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p></div><div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <FileDropzone v-if="can('file:upload')" class="wide" label="合同附件" :model-value="files" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="updateFiles"/>
-   <label v-if="can('project:read')&&selectedServiceTypes.length===1" class="wide">关联已有项目（选填）<select v-model="form.existingProjectId" :disabled="!form.customerId"><option value="">不选择，自动创建对应项目</option><option v-for="p in availableProjects" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}}</option></select></label><p class="wide muted">{{selectedServiceTypes.length>1?'综合服务合同将为每一种服务分别创建独立项目，各项目使用自己的业务编号。':form.customerId?'将自动创建对应服务项目；维保续签可以选择原有维保项目。':'即使暂不指定甲方，也会立即创建对应项目，之后可在合同或项目资料中补充甲方。'}}</p>
+   <template v-if="can('project:read')">
+    <div v-for="{type,eligible,similar} in choices" :key="type" class="wide">
+     <template v-if="similar.length">
+      <p class="muted">关联后保留原项目和编号。合同未填甲方时，将沿用所选项目的甲方。</p>
+      <strong>发现相似的{{serviceNames[type]}}项目，是否关联并沿用编号？</strong>
+      <button v-for="p in similar" :key="p.id" type="button" class="contract-project-row" @click="chooseProject(type,String(p.id))">
+       <b>{{p.project_no}} · 相似度 {{p.matchScore}}%</b><span>{{p.name}} · {{p.customer_name||'甲方待定'}}</span>
+       <small>{{form.links[type]===String(p.id)?'已选择':'选择关联'}}</small>
+      </button>
+     </template>
+     <label>{{serviceNames[type]}} · 关联已有项目
+      <select :value="form.links[type]??(similar.length?'pending':'')" :disabled="type==='maintenance'&&!form.customerId" @change="chooseProject(type,$event.target.value)">
+       <option v-if="similar.length" disabled value="pending">请选择关联项目或新建</option>
+       <option value="">新建项目并分配编号</option>
+       <option v-for="p in eligible" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}} · {{p.customer_name||'甲方待定'}}</option>
+      </select>
+     </label>
+    </div>
+   </template>
    <button type="submit" class="primary-button" :disabled="busy">保存合同</button>
   </div>
  </form></template>

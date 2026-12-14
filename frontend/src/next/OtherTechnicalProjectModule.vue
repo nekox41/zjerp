@@ -1,4 +1,5 @@
 <script setup>
+import { similarProjects, matchSummary } from './project-match.mjs'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
@@ -265,6 +266,14 @@ async function saveProject() {
   }
 }
 
+const candidates = ref([])
+const similar = computed(()=>similarProjects(newProject.value.name,candidates.value,newProject.value.serviceType))
+async function reuseProject(id) {
+  if (busy.value || changingType.value) return
+  await closeCreate()
+  await openWorkspace(id)
+}
+
 async function beginCreate() {
   if (!canWrite.value || reserving.value || busy.value || createOpen.value) return
   error.value = ''
@@ -283,6 +292,7 @@ async function beginCreate() {
   }
   reserving.value = true
   try {
+    candidates.value = canRead.value ? await api('/business/project-candidates') : []
     const [, r] = await Promise.all([
       loadAux(),
       api('/business/number-reservations', {
@@ -350,6 +360,12 @@ async function createProject() {
   error.value = ''
   try {
     if (!reservation.value?.id) throw new Error('项目编号预留已失效，请关闭窗口后重新新建')
+    const message = [
+      '确认新建'+serviceTypeLabel(newProject.value.serviceType)+'项目《'+newProject.value.name+'》并申请编号 '+reservation.value.number+'？',
+      matchSummary(similar.value,canRead.value),
+      '如需沿用已有编号，请取消并返回选择项目。'
+    ].join('\n\n')
+    if (!window.confirm(message)) return false
     const p = await api('/business/projects', {
       method: 'POST',
       body: JSON.stringify({
@@ -879,6 +895,12 @@ onMounted(async () => {
           </label>
           <label>项目编号<input :value="changingType ? '正在分配编号…' : (reservation?.number||'')" disabled></label>
           <label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
+          <div v-if="similar.length" class="wide" aria-live="polite">
+            <strong>项目可能已创建，打开已有项目可沿用编号并释放本次预留。</strong>
+            <button v-for="p in similar" :key="p.id" class="contract-project-row" type="button" :disabled="busy||changingType" @click="reuseProject(p.id)">
+              <b>{{p.project_no}} · 相似度 {{p.matchScore}}%</b><span>{{p.name}} · {{p.customer_name||'甲方待定'}} · {{p.linked?'已关联合同':'暂无合同'}}</span><small>打开项目</small>
+            </button>
+          </div>
           <label>其他编号（选填）<input v-model.trim="newProject.externalProjectNo" maxlength="160" placeholder="如有外部或历史参考编号可填写"></label>
           <label v-if="can('customer:read')" class="wide">
             所属甲方
@@ -917,6 +939,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.contract-project-row{display:flex;flex-wrap:wrap;gap:8px;width:100%;margin-top:6px;padding:10px;text-align:left;cursor:pointer;background:transparent;color:var(--erp-text);border:1px solid var(--erp-border);border-radius:8px}
+.contract-project-row span{flex:1;min-width:12em;overflow-wrap:anywhere}
+.contract-project-row b,.contract-project-row small{color:var(--erp-accent)}
 .other-project-module{display:grid;gap:16px;min-width:0}
 .mp-tabs{display:flex;gap:8px;border-bottom:1px solid var(--erp-border);padding-bottom:9px}
 .mp-tabs button{border:1px solid transparent;border-radius:10px;background:transparent;color:var(--erp-muted);padding:10px 17px;font:inherit;font-size:13px;font-weight:650;cursor:pointer}
