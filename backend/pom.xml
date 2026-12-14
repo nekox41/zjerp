@@ -27,7 +27,7 @@
         <commons.io.version>2.13.0</commons.io.version>
         <poi.version>6.0.0</poi.version>
         <velocity.version>2.5</velocity.version>
-        <jwt.version>0.9.1</jwt.version>
+        <jwt.version>0.13.0</jwt.version>
         <mysql.version>8.2.0</mysql.version>
         <jaxb-api.version>2.3.1</jaxb-api.version>
         <jakarta.version>6.0.0</jakarta.version>
