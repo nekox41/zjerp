@@ -41,6 +41,34 @@ public class EmployeeArchiveController {
         String term="%"+q.trim()+"%";
         return jdbc.queryForList("SELECT "+BASIC+",phone,certificate_no FROM erp_employee WHERE (?='' OR employee_type=?) AND (full_name ILIKE ? OR phone ILIKE ? OR certificate_no ILIKE ?) ORDER BY id DESC LIMIT 500",type,type,term,term,term);
     }
+    @DeleteMapping("/{id}") @PreAuthorize("hasAuthority('employee:write')") @Transactional
+    public Map<String,Long> delete(@PathVariable long id){
+        one("SELECT id FROM erp_employee WHERE id=? FOR UPDATE",id);
+        // Guard SET NULL references too, so deletion never silently unassigns work.
+        List<String> uses=jdbc.queryForList("""
+            WITH target AS (SELECT CAST(? AS bigint) AS id)
+            SELECT '客户' FROM target WHERE EXISTS(SELECT FROM erp_customer WHERE owner_employee_id=target.id)
+            UNION ALL SELECT '合同' FROM target WHERE EXISTS(SELECT FROM erp_contract WHERE owner_employee_id=target.id)
+            UNION ALL SELECT '项目负责人或技术负责人' FROM target WHERE EXISTS(
+                SELECT FROM erp_project WHERE manager_employee_id=target.id OR technical_lead_employee_id=target.id)
+            UNION ALL SELECT '项目成员' FROM target WHERE EXISTS(SELECT FROM erp_project_member WHERE employee_id=target.id)
+            UNION ALL SELECT '项目问题' FROM target WHERE EXISTS(SELECT FROM erp_project_issue WHERE owner_employee_id=target.id)
+            UNION ALL SELECT '服务任务' FROM target WHERE EXISTS(SELECT FROM erp_service_work_package WHERE assignee_employee_id=target.id)
+            UNION ALL SELECT '服务记录' FROM target WHERE EXISTS(SELECT FROM erp_service_visit_staff WHERE employee_id=target.id)
+            UNION ALL SELECT '维保记录' FROM target WHERE EXISTS(SELECT FROM erp_maintenance_visit_staff WHERE employee_id=target.id)
+            UNION ALL SELECT '维修记录' FROM target WHERE EXISTS(SELECT FROM erp_repair_staff WHERE employee_id=target.id)
+            UNION ALL SELECT '维保附带资料' FROM target WHERE EXISTS(SELECT FROM erp_maintenance_material WHERE employee_id=target.id)
+            """,String.class,id);
+        if(!uses.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,
+            "该员工仍关联"+String.join("、",uses)+"，请先处理关联后再删除。");
+        List<String> keys=jdbc.queryForList("DELETE FROM erp_employee_document WHERE employee_id=? RETURNING storage_key",String.class,id);
+        jdbc.update("DELETE FROM erp_employee WHERE id=?",id);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+            @Override public void afterCommit(){keys.forEach(storage::deleteQuietly);}
+        });
+        return Map.of("id",id);
+    }
+
     @GetMapping("/{id}") @PreAuthorize("hasAuthority('employee:read')")
     public Map<String,Object> detail(@PathVariable long id,HttpServletResponse response){
         privateResponse(response);return loadDetail(id);
