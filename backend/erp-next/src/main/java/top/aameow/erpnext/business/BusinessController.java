@@ -384,10 +384,10 @@ public class BusinessController {
         String term="%"+q.trim()+"%";
         return jdbc.queryForList("""
           SELECT p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
-                 delivery.total delivery_count,delivery.done delivery_completed,delivery.mailed delivery_mailed
+                 delivery.total delivery_count
           FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
           LEFT JOIN LATERAL (
-            SELECT count(*) total,count(completed_on) done,count(mailed_on) mailed
+            SELECT count(*) total
             FROM erp_project_delivery WHERE project_id=p.id
           ) delivery ON true
           LEFT JOIN erp_employee e ON e.id=p.manager_employee_id

@@ -14,7 +14,6 @@ const kinds={report:'报告照片',signature:'签字页照片'}
 const rows=ref([]), form=ref(null), files=ref({report:[],signature:[]})
 const busy=ref(false),error=ref(''),notice=ref(''),loaded=ref(false)
 const previews=ref({report:[],signature:[]})
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
 function release(){
   Object.values(previews.value).flat().forEach(url=>URL.revokeObjectURL(url))
 }
@@ -40,11 +39,9 @@ function edit(row,copy=false){
     id:copy?null:row?.id, revision:copy?null:row?.revision,
     title:row?.title||props.project.name,
     reportNo:row?.report_no||props.project.external_project_no||props.project.project_no,
-    signers:row?.signers||'', completedOn:copy?'':row?.completed_on||'',
-    mailedOn:copy?'':row?.mailed_on||'',tracking:copy?'':row?.tracking||'',
     notes:copy?'':row?.notes||''
   }
-  if(copy)notice.value='已沿用原报告名称、编号和签字人。请在名称中注明版本，重新登记日期和照片。'
+  if(copy)notice.value='已沿用原报告名称和编号。请注明版本，重新上传照片。'
 }
 function beforeClose(){
   return !form.value || confirm('放弃本次未保存的登记和照片？')
@@ -83,9 +80,8 @@ async function save(){
   const f=form.value
   error.value=''
   if(!f.title.trim()){error.value='请填写报告名称';return}
-  if(f.mailedOn&&(!f.completedOn||f.mailedOn<f.completedOn)){error.value='请先登记完成日期，寄出日期不能早于完成日期';return}
   const data=new FormData()
-  data.append('entry',new Blob([JSON.stringify({...f,completedOn:f.completedOn||null,mailedOn:f.mailedOn||null})],{type:'application/json'}))
+  data.append('entry',new Blob([JSON.stringify(f)],{type:'application/json'}))
   let size=0
   for(const kind in kinds)for(const file of files.value[kind]){
     size+=file.size
@@ -119,13 +115,9 @@ async function view(photo,download=false){
     <fieldset :disabled="busy">
      <label>报告名称 / 版本<input v-model.trim="form.title" required maxlength="240"></label>
      <label>报告编号<input v-model.trim="form.reportNo" maxlength="120"></label>
-     <label>完成日期<input v-model="form.completedOn" type="date" :max="today()"></label>
-     <label>寄出日期<input v-model="form.mailedOn" type="date" :min="form.completedOn" :max="today()"></label>
-     <label>实际签字人<input v-model.trim="form.signers" maxlength="500" placeholder="可填写多人，如审核人、批准人"></label>
-     <label>快递公司及单号<input v-model.trim="form.tracking" maxlength="200"></label>
+     <p class="full">登记日期：{{form.id ? (rows.find(r=>r.id===form.id)?.registered_on || '历史日期未知') : '首次保存时自动记录'}}</p>
      <label class="full">备注<input v-model.trim="form.notes" maxlength="1000" placeholder="如收件人、修改说明"></label>
     </fieldset>
-    <p>未填日期为制作中，填写完成日期后为待寄出。寄出后可补录运单和照片。</p>
     <div v-if="upload" class="groups">
      <section v-for="(label,k) in kinds" :key="k">
       <FileDropzone v-model="files[k]" :label="label" multiple camera :max-files="10" :disabled="busy"
@@ -146,12 +138,10 @@ async function view(photo,download=false){
      <button v-if="!loaded&&!busy" class="secondary-button" @click="load">重试</button>
     </div>
     <p v-if="busy">正在读取登记…</p>
-    <p v-else-if="loaded&&!rows.length">暂无交付登记。每份报告可单独登记完成、寄出和签字情况。</p>
+    <p v-else-if="loaded&&!rows.length">暂无交付登记。</p>
     <article v-for="r in rows" :key="r.id">
-     <div class="bar"><b>{{r.title}}</b><strong :class="{sent:r.mailed_on}">{{r.mailed_on?'已寄出':r.completed_on?'已完成 · 待寄出':'制作中'}}</strong></div>
-     <p>{{r.report_no||'未填写报告编号'}} · 完成 {{r.completed_on||'—'}} · 寄出 {{r.mailed_on||'—'}}</p>
-     <div>签字人　{{r.signers||'未登记'}}</div>
-     <div v-if="r.tracking">快递　{{r.tracking}}</div>
+     <div class="bar"><b>{{r.title}}</b><strong>登记日期：{{r.registered_on || '历史日期未知'}}</strong></div>
+     <p>{{r.report_no||'未填写报告编号'}}</p>
      <div v-if="r.notes">{{r.notes}}</div>
      <div v-if="r.photos" class="groups">
       <section v-for="(label,k) in kinds" :key="k">
@@ -186,7 +176,6 @@ input{width:100%;min-width:0;box-sizing:border-box;border-radius:8px;background:
 .full{grid-column:1/-1}
 p,small{margin:0;color:var(--erp-muted);font-size:13px;line-height:1.65}
 strong{background:#fff3d7;color:#854b00;padding:5px 10px;border-radius:16px;font-size:12px}
-.sent{background:#dcf6e9;color:#086241}
 .groups section{min-width:0}
 article section{background:var(--erp-subtle);border-radius:8px;padding:10px;font-size:13px}
 .photo button{background:none;border:0;color:var(--erp-primary,#2563eb);padding:7px 0;cursor:pointer}

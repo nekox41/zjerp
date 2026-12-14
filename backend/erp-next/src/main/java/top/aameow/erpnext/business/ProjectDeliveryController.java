@@ -1,7 +1,5 @@
 package top.aameow.erpnext.business;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,7 +41,7 @@ public class ProjectDeliveryController {
     public List<Map<String,Object>> list(@PathVariable long project,Authentication user) {
         checkProject(project);
         var rows=db.queryForList("""
-            SELECT d.*,u.display_name updated_name FROM erp_project_delivery d
+            SELECT d.id,d.project_id,d.title,d.report_no,d.registered_on,d.notes,d.revision,d.updated_at,d.updated_by,u.display_name updated_name FROM erp_project_delivery d
             JOIN erp_identity u ON u.id=d.updated_by WHERE d.project_id=? ORDER BY d.id DESC
             """,project);
         if (can(user,"file:read") && can(user,"report:photo:read")) {
@@ -60,8 +58,7 @@ public class ProjectDeliveryController {
         return rows;
     }
 
-    public record Entry(Long id,Integer revision,String title,String reportNo,LocalDate completedOn,
-                        LocalDate mailedOn,String signers,String tracking,String notes) {}
+    public record Entry(Long id,Integer revision,String title,String reportNo,String notes) {}
 
     private static String text(String value,int max) {
         String s=Objects.toString(value,"").strip();
@@ -81,14 +78,8 @@ public class ProjectDeliveryController {
         @RequestPart(value="signature",required=false) List<MultipartFile> signature,Authentication user) {
         checkProject(project);
         long actor=((CurrentUser)user.getPrincipal()).id();
-        String title=text(b.title(),240),no=text(b.reportNo(),120),signers=text(b.signers(),500);
-        String tracking=text(b.tracking(),200),notes=text(b.notes(),1000);
+        String title=text(b.title(),240),no=text(b.reportNo(),120),notes=text(b.notes(),1000);
         if(title.isEmpty()) throw bad("请填写报告名称");
-        LocalDate today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
-        if(b.mailedOn()!=null && (b.completedOn()==null || b.mailedOn().isBefore(b.completedOn())))
-            throw bad("请先登记完成日期，寄出日期不能早于完成日期");
-        if((b.mailedOn()!=null && b.mailedOn().isAfter(today)) ||
-           (b.completedOn()!=null && b.completedOn().isAfter(today))) throw bad("实际日期不能晚于今天");
         if(report!=null || signature!=null) {
             if(!can(user,"file:upload") || !can(user,"report:photo:write"))
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,"没有上传报告照片的权限");
@@ -96,22 +87,21 @@ public class ProjectDeliveryController {
         long id;
         if(b.id()==null) {
             id=db.queryForObject("""
-                INSERT INTO erp_project_delivery(project_id,title,report_no,completed_on,mailed_on,signers,tracking,notes,updated_by)
-                VALUES(?,?,?,?,?,?,?,?,?) RETURNING id
-                """,Long.class,project,title,no,b.completedOn(),b.mailedOn(),signers,tracking,notes,actor);
+                INSERT INTO erp_project_delivery(project_id,title,report_no,notes,updated_by)
+                VALUES(?,?,?,?,?) RETURNING id
+                """,Long.class,project,title,no,notes,actor);
         } else {
             id=b.id();
             if(db.update("""
-                UPDATE erp_project_delivery SET title=?,report_no=?,completed_on=?,mailed_on=?,signers=?,tracking=?,
+                UPDATE erp_project_delivery SET title=?,report_no=?,
                 notes=?,updated_by=?,updated_at=localtimestamp,revision=revision+1 WHERE id=? AND project_id=? AND revision=?
-                """,title,no,b.completedOn(),b.mailedOn(),signers,tracking,notes,actor,id,project,b.revision())!=1)
+                """,title,no,notes,actor,id,project,b.revision())!=1)
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"登记已变更，请重新打开后核对");
         }
         attach(id,actor,"report",report);
         attach(id,actor,"signature",signature);
-        String status=b.mailedOn()!=null?"已寄出":b.completedOn()!=null?"已完成，待寄出":"制作中";
         db.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'delivery',?)",
-            project,actor,"交付登记 · "+title+" · "+status);
+            project,actor,(b.id()==null?"交付登记 · ":"更新交付登记 · ")+title);
         return Map.of("id",id);
     }
 

@@ -76,7 +76,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
  .erp-dialog-header h2{font-size:17px}
  .erp-dialog-close{width:44px;height:44px;border-radius:12px}
  .erp-dialog-body-wrap,.erp-dialog-scroll{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
- .erp-dialog-panel>:last-child{flex-shrink:0}
+ .erp-dialog-panel>:last-child:not(.erp-dialog-body-wrap):not(.erp-dialog-scroll){flex-shrink:0}
  .erp-dialog.entered .erp-dialog-panel{animation:erp-sheet-in .26s cubic-bezier(.2,.8,.2,1) both}
  .erp-dialog.closing .erp-dialog-panel{animation:erp-sheet-out .18s ease-in both}
 }

@@ -56,8 +56,7 @@ const notice = ref('')
 
 const selectedProject = ref(null)
 const deliveryProject = ref(null)
-const deliveryLabel = p => !Number(p.delivery_count) ? '交付登记' :
-  '已完成 '+p.delivery_completed+'/'+p.delivery_count+' · 已寄出 '+p.delivery_mailed+'/'+p.delivery_count
+const deliveryLabel = p => Number(p.delivery_count) ? '已登记 '+p.delivery_count+' 份' : '交付登记'
 const workPackages = ref([])
 const issues = ref([])
 const engineers = ref([])
@@ -931,8 +930,12 @@ onMounted(async () => {
 .mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
 .mp-tools input{min-width:220px}
 .mp-table-wrap{overflow:auto}
+.mp-table :is(th,td):last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 var(--erp-border);text-align:center}
+.mp-table td:last-child{background:var(--erp-surface)}
+.mp-table tbody tr:hover td:last-child{background:var(--erp-subtle)}
+.mp-table td:last-child button+button{margin-left:6px}
 .mp-table{width:100%;min-width:1080px;border-collapse:separate;border-spacing:0}
-.mp-table th,.mp-table td{padding:13px 11px;border-bottom:1px solid var(--erp-border);text-align:left;font-size:12px;white-space:nowrap}
+.mp-table th,.mp-table td{padding:13px 7px;border-bottom:1px solid var(--erp-border);text-align:left;font-size:12px;white-space:nowrap}
 .mp-table th{background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650}
 .mp-table tbody tr:hover{background:var(--erp-subtle)}
 .mp-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums}

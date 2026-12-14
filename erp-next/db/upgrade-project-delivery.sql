@@ -6,15 +6,11 @@ CREATE TABLE IF NOT EXISTS erp_project_delivery (
   project_id BIGINT NOT NULL REFERENCES erp_project(id),
   title VARCHAR(240) NOT NULL,
   report_no VARCHAR(120) NOT NULL DEFAULT '',
-  completed_on DATE,
-  mailed_on DATE,
-  signers VARCHAR(500) NOT NULL DEFAULT '',
-  tracking VARCHAR(200) NOT NULL DEFAULT '',
+  registered_on DATE NOT NULL DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date),
   notes VARCHAR(1000) NOT NULL DEFAULT '',
   revision INT NOT NULL DEFAULT 1,
   updated_by BIGINT NOT NULL REFERENCES erp_identity(id),
-  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CHECK (mailed_on IS NULL OR (completed_on IS NOT NULL AND mailed_on >= completed_on))
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_project_delivery_project ON erp_project_delivery(project_id,id DESC);
 CREATE TABLE IF NOT EXISTS erp_project_delivery_photo (
@@ -23,4 +19,8 @@ CREATE TABLE IF NOT EXISTS erp_project_delivery_photo (
   file_id BIGINT PRIMARY KEY REFERENCES erp_file_object(id)
 );
 CREATE INDEX IF NOT EXISTS idx_project_delivery_photo ON erp_project_delivery_photo(delivery_id);
+-- Preserve legacy columns for rollback. Only unedited rows have a known creation timestamp.
+ALTER TABLE erp_project_delivery ADD COLUMN IF NOT EXISTS registered_on DATE;
+UPDATE erp_project_delivery SET registered_on=updated_at::date WHERE registered_on IS NULL AND revision=1;
+ALTER TABLE erp_project_delivery ALTER COLUMN registered_on SET DEFAULT ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date);
 COMMIT;
