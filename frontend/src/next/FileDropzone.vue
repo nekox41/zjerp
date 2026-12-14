@@ -1,5 +1,4 @@
 <script setup>
-import PhotoCamera from './PhotoCamera.vue'
 import {computed,ref} from 'vue'
 import {collectUploadFiles,formatUploadSize} from './upload-files.js'
 const props=defineProps({
@@ -13,12 +12,6 @@ const input=ref(null),cameraInput=ref(null),depth=ref(0),errors=ref([])
 const dragging=computed(()=>depth.value>0)
 const capacity=computed(()=>props.multiple?Math.max(0,props.maxFiles-props.existingCount-props.modelValue.length):1)
 const unavailable=computed(()=>props.disabled||capacity.value===0)
-const shooting=ref(false)
-function capture(){
- if(unavailable.value)return
- if(navigator.mediaDevices?.getUserMedia)shooting.value=true
- else cameraInput.value.click()
-}
 function pick(){if(!unavailable.value)input.value?.click()}
 function receive(files){
  if(props.disabled||!files.length)return
@@ -39,9 +32,8 @@ const size=formatUploadSize
  <section class="file-dropzone" :aria-label="label" @dragenter.prevent.stop="enter" @dragover.prevent.stop="over" @dragleave.prevent.stop="leave" @drop.prevent.stop="drop">
   <div class="file-zone-title"><b>{{label}}</b><small v-if="multiple">{{existingCount+modelValue.length}} / {{maxFiles}}</small></div>
   <template v-if="camera">
-   <input ref="cameraInput" hidden type="file" accept="image/*" capture="environment" :disabled="unavailable" @change="change" @cancel.stop="cancel">
-   <button class="secondary-button camera-action" type="button" :disabled="unavailable" @click="capture">拍摄{{label}}</button>
-   <PhotoCamera v-if="shooting" :label="label" @photo="receive([$event])" @close="shooting=false"/>
+   <input ref="cameraInput" hidden type="file" accept="image/jpeg,image/png" capture="environment" :disabled="unavailable" @change="change" @cancel.stop="cancel">
+   <button class="secondary-button camera-action" type="button" :disabled="unavailable" @click="cameraInput.click()">拍摄{{label}}</button>
   </template>
   <input ref="input" class="file-zone-native" type="file" :accept="accept" :multiple="multiple" :disabled="disabled" tabindex="-1" @change="change" @cancel.stop="cancel">
   <button type="button" class="file-zone-target" :class="{dragging}" :disabled="unavailable" :aria-label="'选择'+label" @click="pick">
