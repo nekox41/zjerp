@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import { computed,onMounted,ref,watch } from 'vue'
 import { api,downloadFile } from './api'
 const props=defineProps({reportId:{type:Number,required:true},versionNo:{type:Number,required:true},templateId:{type:Number,required:true},baseTemplateId:{type:Number,default:null},sectionTemplateIds:{type:Array,default:()=>[]},photoQuality:{type:String,default:'print'},batchIds:{type:Array,default:()=>[]},photoMode:{type:String,default:'append'},canDownload:{type:Boolean,default:false}})
@@ -78,7 +79,7 @@ onMounted(inspect)
  <div v-if="inspection.inspection.suggestedBindings?.length" class="binding-actions"><span>识别到 {{inspection.inspection.suggestedBindings.length}} 项工程信息与建筑字段候选；使用前请检查原文与数据对应关系。</span><button :disabled="busy" @click="applySuggestions">加入建议绑定（不自动覆盖手动绑定）</button></div>
  <div class="binding-select">
   <label>搜索模板原文或段落位置<input v-model="search" @input="candidatePage=1" placeholder="输入工程名称、地址、单元格位置…"></label>
-  <label>选择资料字段<select v-model="field"><option value="">请选择字段</option><option v-for="f in inspection.inspection.fields" :key="f.key" :value="f.key">{{labels[f.key.split('.')[0]]}} / {{f.key}}：{{f.value.slice(0,80)}}</option></select></label>
+  <label>选择资料字段<SearchSelect v-model="field" empty-label="请选择字段" aria-label="请选择字段" preserve-type placeholder="请选择字段" :options="inspection.inspection.fields.map(f=>({id:f.key,name:`${labels[f.key.split('.')[0]]} / ${f.key}：${f.value.slice(0,80)}`}))"/></label>
  </div>
  <div class="binding-candidates"><button v-for="c in page" :key="c.target" type="button" :class="{picked:target===c.target}" @click="chooseCandidate(c)"><small>{{c.target}}</small><span>{{c.text||'（空白单元格）'}}</span></button></div>
  <div class="binding-actions"><button :disabled="candidatePage<=1" @click="candidatePage--">上一页</button><span>{{candidatePage}} / {{maxPages}} 页</span><button :disabled="candidatePage>=maxPages" @click="candidatePage++">下一页</button><button class="primary-button" :disabled="busy||!target||!field" @click="addBinding">绑定选中段落</button></div>

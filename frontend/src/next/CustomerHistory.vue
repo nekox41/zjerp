@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import { computed,ref,watch } from 'vue'
 import { api } from './api'
@@ -74,14 +75,14 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
       <FormDialog v-if="editor" title="登记 / 编辑维修记录" :steps="['维修基本信息','维修内容与人员']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editor=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveRepair())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>项目<select v-model="form.projectId" :disabled="!!editingId" required><option value="">选择本甲方项目</option><option v-for="p in ownProjects" :key="p.id" :value="p.id">{{p.project_no}} · {{p.name}}</option></select></label>
+<label>项目<SearchSelect v-model="form.projectId" :disabled="!!editingId" required empty-label="选择本甲方项目" aria-label="选择项目" preserve-type placeholder="选择本甲方项目" :options="ownProjects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
 <label>维修日期<input v-model="form.repairDate" type="date" required></label>
 <label class="ch-wide">维修标题<input v-model="form.title" required maxlength="240"></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label class="ch-wide">维修内容<textarea v-model="form.description" required maxlength="10000" rows="3"></textarea></label>
 <label class="ch-wide">维修结果<textarea v-model="form.resultSummary" maxlength="10000" rows="2"></textarea></label>
-<label class="ch-wide">维修人员<select multiple v-model="form.employeeIds" required><option v-for="e in employees.filter(x=>x.status==='active'||form.employeeIds.includes(x.id))" :key="e.id" :value="e.id">{{e.full_name}}</option></select></label>
+<label class="ch-wide">维修人员<SearchSelect multiple v-model="form.employeeIds" required empty-label="清空已选人员" aria-label="选择员工" preserve-type placeholder="输入关键词搜索" :options="(employees.filter(x=>x.status==='active'||form.employeeIds.includes(x.id))).map(e=>({id:e.id,name:e.full_name}))"/></label>
 <div class="report-actions"><button class="primary-button" :disabled="busy">保存维修记录</button><button type="button" class="secondary-button" @click="editor=false">取消</button></div>
 </div>
 </form></template></FormDialog>

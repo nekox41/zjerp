@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import { computed,onMounted,ref } from 'vue'
 import { api } from './api'
 const props=defineProps({workPackageId:{type:Number,required:true},projectName:{type:String,default:''},permissions:{type:Array,default:()=>[]}})
@@ -39,16 +40,16 @@ onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')
  <div class="ip-head"><div><h3>消防检测资料档案</h3><p>依据两份真实报告的业务字段录入。资料版本与正式报告版本独立；所有判定由人工填写，不自动签章、不推导结论。</p></div><div><button class="secondary-button" :disabled="busy" @click="load()">刷新当前版本</button> <button v-if="canWrite&&!historical" class="primary-button" :disabled="busy||!dirty" @click="save">保存新版本</button></div></div>
  <p v-if="error" role="alert" class="ip-error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
  <template v-if="profile">
- <div class="ip-history"><b>{{historical?'历史只读版本 '+historical:'当前版本 '+version}}</b><span v-if="dirty"> · 有未保存修改</span><label>历史版本<select :value="historical||''" :disabled="busy" @change="$event.target.value?openVersion(Number($event.target.value)):load()"><option value="">当前</option><option v-for="h in history" :key="h.version_no" :value="h.version_no">版本 {{h.version_no}} · {{h.created_at}}</option></select></label></div>
+ <div class="ip-history"><b>{{historical?'历史只读版本 '+historical:'当前版本 '+version}}</b><span v-if="dirty"> · 有未保存修改</span><label>历史版本<SearchSelect :model-value="historical||''" :disabled="busy" @change="$event?openVersion(Number($event)):load()" empty-label="当前" aria-label="当前" preserve-type placeholder="当前" :options="history.map(h=>({id:h.version_no,name:`版本 ${h.version_no} · ${h.created_at}`}))"/></label></div>
  <nav class="ip-tabs"><button v-for="s in [{key:'general',name:'工程基本信息'},{key:'basis',name:'检测依据'},...sections,{key:'conclusion',name:'最终结论'}]" :key="s.key" :class="{active:active===s.key}" @click="active=s.key">{{s.name}}<template v-if="Array.isArray(profile[s.key])"> · {{profile[s.key].length}}</template></button></nav>
  <fieldset :disabled="!editing">
  <div v-if="active==='general'" class="ip-grid"><label v-for="[key,label] in general" :key="key" :class="{wide:['overview','introduction','scope','basis'].includes(key)}">{{label}}<textarea v-if="['overview','introduction','scope','basis'].includes(key)" v-model="profile.general[key]" rows="3" maxlength="12000"></textarea><input v-else v-model="profile.general[key]" :type="key.endsWith('Date')?'date':'text'" maxlength="12000"></label></div>
  <div v-else-if="active==='basis'"><label>检测依据<textarea v-model="profile.general.basis" rows="5" maxlength="12000"></textarea></label></div>
  <div v-else-if="active==='conclusion'"><label>最终检测结论（人工填写，须按正式流程审核）<textarea v-model="profile.conclusion.text" rows="5" maxlength="12000"></textarea></label></div>
  <template v-else-if="section">
- <div class="ip-head"><label v-if="active==='records'">筛选消防系统<select v-model="recordFilter"><option value="">全部</option><option v-for="s in systems" :key="s">{{s}}</option></select></label><button v-if="editing" class="secondary-button" @click="addRow(section)">新增{{section.name}}记录</button></div>
+ <div class="ip-head"><label v-if="active==='records'">筛选消防系统<SearchSelect v-model="recordFilter" empty-label="全部" aria-label="选择系统" preserve-type placeholder="全部" :options="systems.map(s=>({id:s,name:s}))"/></label><button v-if="editing" class="secondary-button" @click="addRow(section)">新增{{section.name}}记录</button></div>
  <p v-if="!visibleRows.length">暂无记录</p>
- <article v-for="{row,index} in visibleRows" :key="index" class="ip-record"><div class="ip-head"><b>#{{index+1}}</b><button v-if="editing" class="secondary-button" @click="profile[section.key].splice(index,1)">移除</button></div><div class="ip-grid"><label v-for="[key,label] in section.fields" :key="key">{{label}}<select v-if="key==='system'" v-model="row[key]"><option value="">待填写</option><option v-for="s in systems" :key="s">{{s}}</option></select><input v-else-if="key.endsWith('Date')" type="date" v-model="row[key]"><textarea v-else v-model="row[key]" rows="2" maxlength="12000"></textarea></label></div></article>
+ <article v-for="{row,index} in visibleRows" :key="index" class="ip-record"><div class="ip-head"><b>#{{index+1}}</b><button v-if="editing" class="secondary-button" @click="profile[section.key].splice(index,1)">移除</button></div><div class="ip-grid"><label v-for="[key,label] in section.fields" :key="key">{{label}}<SearchSelect v-if="key==='system'" v-model="row[key]" empty-label="待填写" aria-label="选择系统" preserve-type placeholder="待填写" :options="systems.map(s=>({id:s,name:s}))"/><input v-else-if="key.endsWith('Date')" type="date" v-model="row[key]"><textarea v-else v-model="row[key]" rows="2" maxlength="12000"></textarea></label></div></article>
  </template>
  </fieldset>
  </template>

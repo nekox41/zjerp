@@ -296,7 +296,7 @@ onMounted(async ()=>{
 <label>客户类型<select v-model="forms.customer.value.customerType"><option value="enterprise">企业</option><option value="government">政府/事业单位</option><option value="individual">个人</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>负责人<select v-model="forms.customer.value.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
+<label>负责人<SearchSelect v-model="forms.customer.value.ownerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>联系电话<input v-model="forms.customer.value.phone"></label>
 <label>地址<input v-model="forms.customer.value.address"></label>
 <label>备注<input v-model="forms.customer.value.notes"></label>
@@ -359,7 +359,7 @@ onMounted(async ()=>{
 <label>客户类型<select v-model="customerEditForm.customerType"><option value="enterprise">企业</option><option value="government">政府/事业单位</option><option value="individual">个人</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>负责人<select v-model="customerEditForm.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
+<label>负责人<SearchSelect v-model="customerEditForm.ownerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>联系电话<input v-model="customerEditForm.phone"></label>
 <label>地址<input v-model="customerEditForm.address"></label>
 <label>状态<select v-model="customerEditForm.status"><option value="active">正常</option><option value="disabled">停用</option></select></label>
@@ -423,7 +423,7 @@ onMounted(async ()=>{
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同编号<input v-model="forms.contract.value.contractNo" required></label>
 <label>合同名称<input v-model="forms.contract.value.title" required></label>
-<label>客户<select v-model="forms.contract.value.customerId" required><option value="">请选择客户</option><option v-for="x in customers" :value="x.id">{{x.name}}</option></select></label>
+<label>客户<SearchSelect v-model="forms.contract.value.customerId" required empty-label="请选择客户" aria-label="请选择客户" preserve-type placeholder="请选择客户" :options="customers.map(x=>({id:x.id,name:x.name}))"/></label>
 <label>合同类型<input v-model="forms.contract.value.contractType"></label>
 <label>服务类型<select v-model="forms.contract.value.serviceType"><option value="maintenance">维护保养</option><option value="fire_inspection">消防检测</option><option value="fire_assessment">消防评定</option><option value="fire_evaluation">消防评估</option><option value="other">其他技术服务</option></select></label>
 </div>
@@ -432,8 +432,8 @@ onMounted(async ()=>{
 <label>币种<input v-model="forms.contract.value.currency" maxlength="3"></label>
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
-<label>负责人<select v-model="forms.contract.value.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
-<label v-if="can('project:read')">对应项目<select v-model="forms.contract.value.existingProjectId"><option value="">自动创建新项目</option><option v-for="p in projects.filter(p=>String(p.customer_id)===String(forms.contract.value.customerId)&&p.service_type===forms.contract.value.serviceType)" :key="p.id" :value="p.id">{{p.name}} · {{p.project_no}}</option></select></label>
+<label>负责人<SearchSelect v-model="forms.contract.value.ownerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
+<label v-if="can('project:read')">对应项目<SearchSelect v-model="forms.contract.value.existingProjectId" empty-label="自动创建新项目" aria-label="选择项目" preserve-type placeholder="自动创建新项目" :options="(projects.filter(p=>String(p.customer_id)===String(forms.contract.value.customerId)&&p.service_type===forms.contract.value.serviceType)).map(p=>({id:p.id,name:`${p.name} · ${p.project_no}`}))"/></label>
 <FileDropzone v-if="can('file:upload')" class="wide" :key="fileKey" label="合同原件" :model-value="contractFile?[contractFile]:[]" accept=".pdf,.doc,.docx" hint="PDF / DOC / DOCX · DOCX 最大100 MB，其余25 MB" :max-bytes="100*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="chooseContractFile"/>
 <p class="muted">默认按合同名称、服务类型及日期自动创建项目；已有项目可直接关联，维保年度续签请从原项目办理。</p>
 <button class="primary-button" :disabled="busy">{{busy?'正在保存…':'保存合同并建立项目'}}</button>
@@ -452,7 +452,7 @@ onMounted(async ()=>{
 <label>币种<input v-model="contractEditForm.currency" maxlength="3"></label>
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
-<label>负责人<select v-model="contractEditForm.ownerEmployeeId"><option value="">未分配</option><option v-for="x in employees" :value="x.id">{{x.full_name}}</option></select></label>
+<label>负责人<SearchSelect v-model="contractEditForm.ownerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>备注<input v-model="contractEditForm.notes"></label>
 <button class="primary-button" :disabled="busy">保存合同资料</button>
 </div>
@@ -479,11 +479,11 @@ onMounted(async ()=>{
 <label>项目编号<input :value="projectReservation?.number||''" disabled></label>
 <label>项目名称<input v-model="forms.project.value.name" required></label>
 <label>所属甲方<SearchSelect v-model="forms.project.value.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
-<label>初始关联合同（可选）<select v-model="forms.project.value.contractId"><option value="">无合同项目</option><option v-for="x in contracts.filter(c=>c.service_type===serviceType)" :value="x.id">{{x.contract_no}} · {{x.title}}</option></select></label>
+<label>初始关联合同（可选）<SearchSelect v-model="forms.project.value.contractId" empty-label="无合同项目" aria-label="选择合同" preserve-type placeholder="无合同项目" :options="(contracts.filter(c=>c.service_type===serviceType)).map(x=>({id:x.id,name:`${x.contract_no} · ${x.title}`}))"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>项目负责人<select v-model="forms.project.value.managerEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
-<label>技术负责人<select v-model="forms.project.value.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
+<label>项目负责人<SearchSelect v-model="forms.project.value.managerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="(employees.filter(e=>e.employee_type==='engineer')).map(x=>({id:x.id,name:x.full_name}))"/></label>
+<label>技术负责人<SearchSelect v-model="forms.project.value.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="(employees.filter(e=>e.employee_type==='engineer')).map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>计划开始<input v-model="forms.project.value.plannedStart" type="date"></label>
 <label>计划结束<input v-model="forms.project.value.plannedEnd" type="date"></label>
 <label>项目说明<input v-model="forms.project.value.description"></label>
@@ -496,8 +496,8 @@ onMounted(async ()=>{
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目名称<input v-model="projectEditForm.name" required></label>
-<label>项目负责人<select v-model="projectEditForm.managerEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
-<label>技术负责人<select v-model="projectEditForm.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="x in employees.filter(e=>e.employee_type==='engineer')" :value="x.id">{{x.full_name}}</option></select></label>
+<label>项目负责人<SearchSelect v-model="projectEditForm.managerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="(employees.filter(e=>e.employee_type==='engineer')).map(x=>({id:x.id,name:x.full_name}))"/></label>
+<label>技术负责人<SearchSelect v-model="projectEditForm.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="(employees.filter(e=>e.employee_type==='engineer')).map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>所属甲方<SearchSelect v-model="projectEditForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">

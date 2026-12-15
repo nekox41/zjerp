@@ -1,4 +1,6 @@
 <script setup>
+import ModalDialog from './ModalDialog.vue'
+import SearchSelect from './SearchSelect.vue'
 import { computed, ref } from 'vue'
 import { stripPrefix, printedPhone, validPhone } from './maintenance-card.js'
 import { api } from './api'
@@ -20,6 +22,8 @@ const saving = ref(false)
 const contactError = ref('')
 const contactForm = ref({ id: null, name: '', phone: '', active: true })
 
+const search = ref('')
+const visibleContacts = computed(()=>props.contacts.filter(c=>(c.name+' '+c.phone).includes(search.value.trim())))
 const activeContacts = computed(() => props.contacts.filter(c => c.active))
 
 function pickContact() {
@@ -63,6 +67,7 @@ async function saveContact() {
   if (saved?.active && saved?.phone) {
    selectedContactId.value = String(saved.id)
    emit('update:modelValue', saved.phone)
+   managing.value = false
   }
  } catch (e) {
   contactError.value = e.message
@@ -76,32 +81,20 @@ async function saveContact() {
  <div class="phone-picker">
   <div class="phone-sources">
    <div class="phone-source-row">
-    <button
-     type="button"
-     class="secondary-button phone-quick-btn"
-     :disabled="disabled || !managerPhone"
-     @click="useManagerPhone"
-    >
-     {{ managerPhone ? `使用项目负责人电话（${managerName || '负责人'} · ${managerPhone}）` : (managerName ? `项目负责人（${managerName}）未登记电话` : '项目未分配负责人') }}
-    </button>
-    <button
-     v-if="canWrite"
-     type="button"
-     class="secondary-button phone-quick-btn"
-     :disabled="disabled"
-     @click="managing = !managing"
-    >
-     {{ managing ? '收起当地联系人管理' : '管理当地联系人' }}
+    <label>项目负责人<input :value="managerName" readonly placeholder="未分配"></label>
+    <button type="button" class="secondary-button phone-quick-btn" :disabled="disabled || !managerPhone" @click="useManagerPhone">
+     {{managerPhone ? '使用项目负责人电话 '+managerPhone : '负责人未登记电话'}}
     </button>
    </div>
-
-   <label class="phone-select-label">
+   <div class="phone-select-label">
     <span>选用当地联系人电话（不影响项目资料）</span>
-    <select v-model="selectedContactId" :disabled="disabled" @change="pickContact">
-     <option value="">{{ activeContacts.length ? '选择已保存的当地联系人…' : '暂无当地联系人，可右侧管理新增或手动输入' }}</option>
-     <option v-for="c in activeContacts" :key="c.id" :value="String(c.id)">{{ c.name }} · {{ c.phone }}</option>
-    </select>
-   </label>
+    <div class="phone-source-row">
+     <SearchSelect v-model="selectedContactId" :options="activeContacts.map(c=>({id:c.id,name:c.name+' · '+c.phone}))"
+       placeholder="输入姓名或电话搜索" aria-label="选择当地联系人" empty-label="取消选择，保留当前电话" :disabled="disabled" @change="pickContact"/>
+     <button v-if="canWrite" type="button" class="secondary-button phone-quick-btn" :disabled="disabled"
+       @click="search=''; resetContactForm(); managing=true">管理当地联系人</button>
+    </div>
+   </div>
   </div>
 
   <label class="phone-input-label">
@@ -120,7 +113,8 @@ async function saveContact() {
   </label>
 
   <small role="status" v-if="modelValue">{{ validPhone(modelValue) ? (original?'登记电话：'+stripPrefix(modelValue):'将打印：'+printedPhone(modelValue)) : '请输入有效的手机号、座机或分机，如 0371-12345678 转 123' }}</small>
-  <div v-if="managing && canWrite" class="phone-contact-drawer">
+  <ModalDialog v-if="managing && canWrite" side title="管理当地联系人" :busy="saving" @close="managing=false">
+  <div class="phone-contact-drawer">
    <div class="phone-contact-head">
     <b>当地联系人资源库</b>
     <small>新增后会自动填入当前联系电话</small>
@@ -136,20 +130,28 @@ async function saveContact() {
     <button type="button" class="primary-button phone-save-btn" :disabled="saving" @click="saveContact">{{ contactForm.id ? '保存修改' : '新增联系人' }}</button>
     <button v-if="contactForm.id" type="button" class="secondary-button phone-quick-btn" :disabled="saving" @click="resetContactForm">取消编辑</button>
    </div>
-   <div v-if="contacts.length" class="phone-contact-list">
-    <div v-for="c in contacts" :key="c.id" class="phone-contact-item">
+   <input v-model="search" type="search" placeholder="搜索姓名或电话" aria-label="搜索联系人档案">
+   <div v-if="visibleContacts.length" class="phone-contact-list">
+    <div v-for="c in visibleContacts" :key="c.id" class="phone-contact-item">
      <span>{{ c.name }} · {{ c.phone }} <small>{{ c.active ? '启用' : '停用' }}</small></span>
      <button type="button" class="secondary-button phone-mini-btn" :disabled="saving" @click="editContact(c)">编辑</button>
     </div>
    </div>
+   <small v-else>暂无匹配的联系人</small>
   </div>
+  </ModalDialog>
  </div>
 </template>
 
 <style scoped>
 .phone-picker,.phone-picker *{min-width:0;max-width:100%;overflow-wrap:anywhere}.phone-picker{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .phone-sources{display:grid;gap:10px}
-.phone-source-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.phone-source-row{display:flex;gap:8px;align-items:end}
+.phone-source-row>label,.phone-source-row>.search-select{flex:1;display:grid;gap:6px}
+.phone-source-row>label input,.phone-contact-drawer input:not([type=checkbox]){box-sizing:border-box;width:100%;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--erp-border);color:var(--erp-text);background:var(--erp-surface)}
+.phone-source-row .phone-quick-btn{max-width:51%;min-height:42px;white-space:normal}
+.phone-contact-drawer label{display:grid;gap:5px;font-size:12px}
+.phone-input-wrap input{padding:11px;color:var(--erp-text);background:transparent}
 .phone-quick-btn{padding:8px 11px;font-size:12px;border-radius:9px}
 .phone-select-label,.phone-input-label{display:grid;gap:6px;font-size:12px;color:var(--erp-muted);font-weight:600}
 .phone-input-wrap{display:flex;align-items:center;border:1px solid var(--erp-border);border-radius:12px;background:var(--erp-surface);overflow:hidden}
@@ -165,7 +167,7 @@ async function saveContact() {
 .phone-contact-form input:not([type=checkbox]){flex:1;min-width:130px;padding:8px 10px !important;font-size:12px !important;border-radius:9px !important}
 .phone-contact-active{display:flex !important;align-items:center;gap:5px;font-size:12px}
 .phone-save-btn{padding:8px 12px;font-size:12px;border-radius:9px}
-.phone-contact-list{display:grid;gap:6px;max-height:150px;overflow-y:auto}
+.phone-contact-list{display:grid;gap:6px;max-height:40dvh;overflow-y:auto}
 .phone-contact-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:var(--erp-surface);border:1px solid var(--erp-border);font-size:12px;color:var(--erp-text)}
 .phone-contact-item small{margin-left:6px;color:var(--erp-muted)}
 .phone-mini-btn{padding:4px 9px;font-size:11px;border-radius:7px}

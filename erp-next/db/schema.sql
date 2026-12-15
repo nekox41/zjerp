@@ -1119,3 +1119,7 @@ CREATE TABLE IF NOT EXISTS erp_project_delivery_photo (
   file_id BIGINT PRIMARY KEY REFERENCES erp_file_object(id)
 );
 CREATE INDEX IF NOT EXISTS idx_project_delivery_photo ON erp_project_delivery_photo(delivery_id);
+
+ALTER TABLE erp_project ADD COLUMN area_sqm NUMERIC(14,2) CHECK (area_sqm >= 0);
+ALTER TABLE erp_project ADD COLUMN partner_id BIGINT REFERENCES erp_partner(id);
+CREATE INDEX idx_project_partner ON erp_project(partner_id) WHERE partner_id IS NOT NULL;

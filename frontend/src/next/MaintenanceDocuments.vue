@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import MaintenanceCards from './MaintenanceCards.vue'
 import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
@@ -65,7 +66,7 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
     <FormDialog v-if="can('maintenance:write')" title="归档附带资料" :steps="['选择资料']" :busy="busy" :error="error" @clear-error="error=''" save-label="归档">
 <template #default="{step,finish}"><form class="md-actions" @submit.prevent="finish(()=>archive())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<select aria-label="选择资料库原件" v-model="materialId" required><option value="">选择资料库原件</option><option v-for="m in materials.filter(x=>x.active&&!archivedMaterialIds.has(x.id))" :key="m.id" :value="m.id">{{m.employee_name?`[${m.employee_name}] `:'[通用] '}}{{m.name}}</option></select>
+<SearchSelect aria-label="选择资料库原件" v-model="materialId" required empty-label="选择资料库原件" preserve-type placeholder="选择资料库原件" :options="(materials.filter(x=>x.active&&!archivedMaterialIds.has(x.id))).map(m=>({id:m.id,name:`${m.employee_name?`[${m.employee_name}] `:'[通用] '}${m.name}`}))"/>
 <button class="primary-button" :disabled="busy">归档</button>
 </div>
 </form></template></FormDialog>

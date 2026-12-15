@@ -1,7 +1,7 @@
 <script setup>
 import {ref,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {useViewport} from './useViewport'
-const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,origin:Object,stepped:Boolean,beforeClose:Function})
+const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,side:Boolean,origin:Object,stepped:Boolean,beforeClose:Function})
 const emit=defineEmits(['close'])
 const {isMobile}=useViewport()
 const dialog=ref(null),panel=ref(null),closing=ref(false)
@@ -30,7 +30,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
 </script>
 <template>
  <Teleport to="body">
-  <dialog ref="dialog" class="erp-dialog" :class="{wide,closing}" :aria-label="title" @cancel.self.prevent="close" @click.self="close">
+  <dialog ref="dialog" class="erp-dialog" :class="{wide,closing,side}" :aria-label="title" @cancel.self.prevent="close" @click.self="close">
    <div class="erp-dialog-layout" :class="{'with-dock':stepped}" @click.self="close">
     <section ref="panel" class="erp-dialog-panel">
      <div class="erp-sheet-handle" aria-hidden="true"></div>
@@ -67,6 +67,10 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
 @keyframes erp-sheet-in{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:translateY(0)}}
 @keyframes erp-sheet-out{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(100%)}}
 @keyframes erp-fade{from{opacity:0}to{opacity:1}}
+@media(min-width:768px){
+ .erp-dialog.side{width:min(460px,46vw);margin:auto 0 auto auto;padding:14px}
+ .erp-dialog.side::backdrop{background:#101a3026;backdrop-filter:none}
+}
 @media(max-width:767.98px){
  .erp-dialog{margin:0;padding:0;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;inset:0}
  .erp-dialog-layout,.erp-dialog-layout.with-dock{width:100%;height:100%;max-height:100%;align-items:flex-end;justify-content:flex-end;gap:0}

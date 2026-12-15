@@ -402,11 +402,24 @@ public class BusinessController {
             """);
     }
 
+    @GetMapping("/project-partners") @PreAuthorize("hasAuthority('partner:read')")
+    public List<Map<String,Object>> projectPartners(){
+        return jdbc.queryForList("SELECT id,name FROM erp_partner ORDER BY name,id");
+    }
+
     @GetMapping("/projects") @PreAuthorize("hasAuthority('project:read')")
     public List<Map<String,Object>> projects(@RequestParam(defaultValue="") String q,
                                               @RequestParam(defaultValue="") String status,
                                               @RequestParam(defaultValue="") String serviceType,
-                                              @RequestParam(defaultValue="") String excludeServiceType) {
+                                              @RequestParam(defaultValue="") String excludeServiceType,
+                                              @RequestParam(defaultValue="") String delivery,
+                                              @RequestParam(defaultValue="") String partnerId, Authentication a) {
+        if(!Set.of("","registered","unregistered").contains(delivery))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"交付登记筛选无效");
+        if(!partnerId.isEmpty()&&!hasAuthority(a,"partner:read"))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无权按中间人筛选");
+        if(!partnerId.isEmpty()&&!"none".equals(partnerId)&&!partnerId.matches("[1-9][0-9]{0,18}"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"中间人筛选无效");
         if(!serviceType.isBlank()) ContractProjectCreation.requireType(serviceType);
         if(!excludeServiceType.isBlank()) ContractProjectCreation.requireType(excludeServiceType);
         String term="%"+q.trim()+"%";
@@ -424,9 +437,30 @@ public class BusinessController {
             AND (?='' OR p.status=?)
             AND (?='' OR p.service_type=?)
             AND (?='' OR p.service_type<>?)
+            AND (?='' OR (delivery.total>0)=(?='registered'))
+            AND (?='' OR COALESCE(p.partner_id::text,'none')=?)
           ORDER BY p.id DESC LIMIT 500
-          """,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType);
+          """,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,
+          delivery,delivery,partnerId,partnerId);
     }
+    private void saveTechnicalFields(long id,String service,Map<String,Object> body,Authentication a){
+        if("maintenance".equals(service))return;
+        if(body.containsKey("areaSqm")){
+            String raw=optionalText(body,"areaSqm");
+            if(raw!=null&&!raw.matches("[0-9]{1,12}([.][0-9]{1,2})?"))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"面积应为非负数，最多12位整数、2位小数");
+            jdbc.update("UPDATE erp_project SET area_sqm=? WHERE id=?",raw==null?null:new BigDecimal(raw),id);
+        }
+        if(body.containsKey("partnerId")){
+            if(!hasAuthority(a,"partner:read"))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无权选择中间人");
+            Long partner;
+            try{partner=optionalLong(body,"partnerId");}
+            catch(NumberFormatException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"中间人编号无效");}
+            if(partner!=null)one("SELECT id FROM erp_partner WHERE id=?",partner);
+            jdbc.update("UPDATE erp_project SET partner_id=? WHERE id=?",partner,id);
+        }
+    }
+
     @PostMapping("/projects") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> createProject(@RequestBody Map<String,Object>b,Authentication a) {
         String name=required(b,"name");
@@ -463,6 +497,7 @@ public class BusinessController {
         jdbc.update("INSERT INTO erp_project(project_no,external_project_no,name,contract_id,customer_id,description,manager_employee_id,technical_lead_employee_id,planned_start,planned_end,service_type,progress,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,'planned')",
             reservation.number(),externalProjectNo,name,contract,customer,b.get("description"),manager,technical,start,end,service);
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
+        saveTechnicalFields(id,service,b,a);
         if(contract!=null) jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,'service')",contract,id);
         jdbc.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'created',?)",id,actor(a),"项目已创建");
         BusinessNumberPool.consume(jdbc,reservation.id().toString(),actor(a),contract,id);
@@ -472,6 +507,7 @@ public class BusinessController {
     @PutMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> updateProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
         Map<String,Object> existing=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",id);
+        saveTechnicalFields(id,existing.get("service_type").toString(),b,a);
         String name=b.containsKey("name")?required(b,"name"):Objects.toString(existing.get("name"),"");
         Object description=b.containsKey("description")?optionalText(b,"description"):existing.get("description");
         String status=b.get("status")==null?null:b.get("status").toString().trim();

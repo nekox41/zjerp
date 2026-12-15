@@ -100,7 +100,7 @@ const date=v=>v?String(v).slice(0,10):'—'
 async function loadAux(){
  const [c,p]=await Promise.all([
   can('customer:read')?api('/business/customers'):Promise.resolve([]),
-  can('partner:read')?api('/business/partners'):Promise.resolve([])
+  can('partner:read')?api('/business/project-partners'):Promise.resolve([])
  ])
  customers.value=c;partners.value=p
 }
@@ -340,7 +340,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label class="wide">合同名称<input v-model.trim="form.title" required maxlength="240" autocomplete="off"></label>
     <div class="wide"><label>消防服务类型（可多选）</label><div class="contract-service-picker"><button v-for="t in serviceCategories" :key="t.id" type="button" class="contract-service-option" :class="{selected:selectedServiceTypes.includes(t.id)}" :disabled="changingServiceSelection||reservingNumber" @click="toggleServiceType(t.id)">{{t.name}}<span>{{selectedServiceTypes.includes(t.id)?'✓':'＋'}}</span></button></div><p class="muted">选择一种服务使用对应业务编号；选择多种服务时自动使用综合合同编号 ZJZH。</p></div>
    <div class="wide"><label>甲方</label><div class="contract-select-with-action"><SearchSelect v-model="form.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
-   <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><select v-model="form.partnerId" class="contract-related-select"><option value="">无（公司自主签订）</option><option v-for="x in partners" :key="x.id" :value="String(x.id)">{{x.name}}</option></select><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
+   <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><SearchSelect v-model="form.partnerId" :options="partners" placeholder="输入中间人姓名搜索…" empty-label="无（公司自主签订）" aria-label="搜索并选择中间人"/><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
    <p class="wide muted">甲方可以暂不指定，合同及对应项目仍会立即创建；之后补充或修改甲方时，关联项目会自动同步。中间人不选择时，合同记录为公司自主签订。</p>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p></div><div v-show="step===1" class="wizard-fields" data-wizard-step="1">
@@ -356,11 +356,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
       </button>
      </template>
      <label>{{serviceNames[type]}} · 关联已有项目
-      <select :value="form.links[type]??(similar.length?'pending':'')" :disabled="type==='maintenance'&&!form.customerId" @change="chooseProject(type,$event.target.value)">
-       <option v-if="similar.length" disabled value="pending">请选择关联项目或新建</option>
-       <option value="">新建项目并分配编号</option>
-       <option v-for="p in eligible" :key="p.id" :value="String(p.id)">{{p.project_no}} · {{p.name}} · {{p.customer_name||'甲方待定'}}</option>
-      </select>
+      <SearchSelect :model-value="form.links[type]??(similar.length?'pending':'')" :disabled="type==='maintenance'&&!form.customerId" @change="chooseProject(type,$event)" empty-label="新建项目并分配编号" aria-label="新建项目并分配编号" preserve-type placeholder="新建项目并分配编号" :options="[...(similar.length?[{id:'pending',name:'请选择关联项目或新建',disabled:true}]:[]),...(eligible).map(p=>({id:String(p.id),name:`${p.project_no} · ${p.name} · ${p.customer_name||'甲方待定'}`}))]"/>
      </label>
     </div>
    </template>
@@ -462,7 +458,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .draft-results button:hover{background:#2463eb12}
 .quick-draft{grid-column:1/-1;white-space:nowrap}
 .contract-directory{display:grid;gap:18px;min-width:0}
-.contract-select-with-action{display:flex;align-items:center;gap:9px}.contract-related-select{flex:1;min-width:0;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:11px 12px;font:inherit}
+.contract-select-with-action{display:flex;align-items:center;gap:9px}
 .contract-pending-tag{display:inline-flex;align-items:center;border-radius:7px;padding:3px 8px;background:#fff4df;color:#9b6b13;font-size:11px;font-weight:650}
 .contract-service-picker,.contract-service-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .contract-service-option{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:9px 13px;font:inherit;font-size:12px;cursor:pointer}

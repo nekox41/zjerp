@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import FileDropzone from './FileDropzone.vue'
 import DatePicker from './DatePicker.vue'
@@ -250,8 +251,8 @@ onMounted(async ()=>{
     <div class="pm-panel"><h3>合同介绍来源与分成</h3><FormDialog v-if="(can('contract:write')&&can('partner:read'))" title="关联合同中间人" :steps="['合同与分成']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkPartner())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>合同<select v-model="linkForm.contractId" @change="openContractDetail(Number(linkForm.contractId))" required><option value="">选择合同</option><option v-for="c in contracts" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option></select></label>
-<label>合作方<select v-model="linkForm.partnerId" required><option value="">选择合作方</option><option v-for="p in partners" :key="p.id" :value="p.id">{{p.name}}</option></select></label>
+<label>合同<SearchSelect v-model="linkForm.contractId" @change="openContractDetail(Number(linkForm.contractId))" required empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
+<label>合作方<SearchSelect v-model="linkForm.partnerId" required empty-label="选择合作方" aria-label="选择中间人" preserve-type placeholder="选择合作方" :options="partners.map(p=>({id:p.id,name:p.name}))"/></label>
 <label>合同分成比例（%）<input v-model="linkForm.sharePercent" type="number" min="0" max="100" step="0.01" required></label>
 <label>备注<input v-model="linkForm.notes"></label>
 <button v-if="can('contract:write')&&can('partner:read')" class="primary">保存合作关系</button>
@@ -262,8 +263,8 @@ onMounted(async ()=>{
     <h3>合同与项目关联</h3><FormDialog v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>合同<select v-model="projectLink.contractId" @change="openContractDetail(Number(projectLink.contractId))" required><option value="">选择合同</option><option v-for="c in contracts" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option></select></label>
-<label>项目<select v-model="projectLink.projectId" required><option value="">选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{p.project_no}} · {{p.name}}</option></select></label>
+<label>合同<SearchSelect v-model="projectLink.contractId" @change="openContractDetail(Number(projectLink.contractId))" required empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
+<label>项目<SearchSelect v-model="projectLink.projectId" required empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
 <label>关联类型<select v-model="projectLink.relationType"><option value="service">服务合同</option><option value="renewal">年度续签</option><option value="supplement">补充合同</option><option value="other">其他</option></select></label>
 <button v-if="can('contract:write')&&can('project:read')" class="primary">关联项目</button>
 </div>
@@ -273,10 +274,7 @@ onMounted(async ()=>{
     <div class="pm-panel pm-attachments">
       <h3>合同附件</h3>
       <label>当前合同
-        <select :value="linkForm.contractId" :disabled="busy" @change="openContractDetail(Number($event.target.value))">
-          <option value="">选择合同</option>
-          <option v-for="c in contracts" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option>
-        </select>
+        <SearchSelect :model-value="linkForm.contractId" :disabled="busy" @change="openContractDetail(Number($event))" empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/>
       </label>
       <template v-if="contractDetail">
         <template v-if="can('contract:write')&&can('file:upload')">
@@ -305,9 +303,9 @@ onMounted(async ()=>{
   <div v-if="tab==='leadership'" class="pm-panel"><h3>项目负责人及技术负责人</h3><FormDialog title="分配项目人员" :steps="['负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveLeadership())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>项目<select v-model="leadership.projectId" @change="loadLeadership(Number(leadership.projectId))" required><option value="">选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{p.project_no}} · {{p.name}}</option></select></label>
-<label>项目负责人<select v-model="leadership.managerEmployeeId" required><option value="">选择工程师</option><option v-for="e in engineers" :key="e.id" :value="e.id">{{e.full_name}}</option></select></label>
-<label>技术负责人<select v-model="leadership.technicalLeadEmployeeId" required><option value="">选择另一位工程师</option><option v-for="e in engineers.filter(x=>String(x.id)!==String(leadership.managerEmployeeId))" :key="e.id" :value="e.id">{{e.full_name}}</option></select></label>
+<label>项目<SearchSelect v-model="leadership.projectId" @change="loadLeadership(Number(leadership.projectId))" required empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
+<label>项目负责人<SearchSelect v-model="leadership.managerEmployeeId" required empty-label="选择工程师" aria-label="选择工程师" preserve-type placeholder="选择工程师" :options="engineers.map(e=>({id:e.id,name:e.full_name}))"/></label>
+<label>技术负责人<SearchSelect v-model="leadership.technicalLeadEmployeeId" required empty-label="选择另一位工程师" aria-label="选择工程师" preserve-type placeholder="选择另一位工程师" :options="(engineers.filter(x=>String(x.id)!==String(leadership.managerEmployeeId))).map(e=>({id:e.id,name:e.full_name}))"/></label>
 <button class="primary">保存项目人员</button>
 </div>
 </form></template></FormDialog><p class="pm-note">前端只列出在职且具有有效资格记录的工程师；服务端还会校验两人不同并再次核验资格有效期。</p></div>
@@ -319,7 +317,7 @@ onMounted(async ()=>{
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveMaintenance())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <fieldset :disabled="!can('maintenance:write')" class="wide" style="display:contents">
-        <label>当前有效维护合同<select v-model="maintenanceForm.currentContractId" @change="selectAnnualState"><option value="">未指定</option><option v-for="c in maintenance.contractHistory||[]" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option></select></label>
+        <label>当前有效维护合同<SearchSelect v-model="maintenanceForm.currentContractId" @change="selectAnnualState" empty-label="未指定" aria-label="选择合同" preserve-type placeholder="未指定" :options="(maintenance.contractHistory||[]).map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
         <label>公示卡状态（手工登记）<select v-model="maintenanceForm.publicCardStatus"><option value="not_started">未开始</option><option value="preparing">制作中</option><option value="sent">已寄出</option><option value="delivered">已送达</option></select></label>
         <label class="check"><input v-model="maintenanceForm.honeybeeContractUploaded" type="checkbox"> 合同已上传小蜜蜂</label>
         <label class="check"><input v-model="maintenanceForm.honeybeeProjectCreated" type="checkbox"> 小蜜蜂项目已建立</label>
@@ -366,8 +364,8 @@ onMounted(async ()=>{
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>addMaintenanceVisit())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>维护日期<DatePicker v-model="visitForm.visitDate" aria-label="维护日期" required /></label>
-<label>对应合同<select v-model="visitForm.contractId"><option value="">当前项目</option><option v-for="c in maintenance.contractHistory||[]" :key="c.id" :value="c.id">{{c.contract_no}}</option></select></label>
-<label class="wide">现场人员<select v-model="visitForm.employeeIds" multiple><option v-for="e in employees" :key="e.id" :value="e.id">{{e.full_name}}</option></select></label>
+<label>对应合同<SearchSelect v-model="visitForm.contractId" empty-label="当前项目" aria-label="选择合同" preserve-type placeholder="当前项目" :options="(maintenance.contractHistory||[]).map(c=>({id:c.id,name:c.contract_no}))"/></label>
+<label class="wide">现场人员<SearchSelect v-model="visitForm.employeeIds" multiple empty-label="清空已选人员" aria-label="选择员工" preserve-type placeholder="输入关键词搜索" :options="employees.map(e=>({id:e.id,name:e.full_name}))"/></label>
 <label class="wide">备注<input v-model="visitForm.notes"></label>
 <button class="primary">登记维护记录</button>
 </div>

@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import FileDropzone from './FileDropzone.vue'
 import {api,downloadFile,fetchPdf} from './api'
@@ -149,10 +150,7 @@ async function downloadMaterial(m){
   </div>
   <div class="mml-grid">
    <label>对应工程师
-    <select v-model="form.employeeId" :disabled="busy" @change="onEmployeeChange">
-     <option value="">通用资料（不绑定特定工程师）</option>
-     <option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}{{e.certificate_no?' · '+e.certificate_no:''}}{{e.status!=='active'?'（停用）':''}}</option>
-    </select>
+    <SearchSelect v-model="form.employeeId" :disabled="busy" @change="onEmployeeChange" empty-label="通用资料（不绑定特定工程师）" aria-label="选择工程师" preserve-type placeholder="通用资料（不绑定特定工程师）" :options="engineers.map(e=>({id:String(e.id),name:`${e.full_name}${e.certificate_no?' · '+e.certificate_no:''}${e.status!=='active'?'（停用）':''}`}))"/>
    </label>
    <label>资料名称
     <input v-model.trim="form.name" maxlength="200" required :disabled="busy" placeholder="如：郭沙沙 维保附带资料">
@@ -193,11 +191,7 @@ async function downloadMaterial(m){
  <div class="mml-list-head">
   <b>已登记资料（{{filteredMaterials.length}}）</b>
   <div class="mml-filters">
-   <select v-model="employeeFilter" aria-label="按工程师筛选资料">
-    <option value="">全部资料</option>
-    <option value="__general__">仅通用资料</option>
-    <option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option>
-   </select>
+   <SearchSelect v-model="employeeFilter" aria-label="按工程师筛选资料" empty-label="全部资料" preserve-type placeholder="全部资料" :options="[{id:'__general__',name:'仅通用资料'},...(engineers).map(e=>({id:String(e.id),name:e.full_name}))]"/>
    <input v-model="search" placeholder="搜索资料名称、工程师或文件名" aria-label="搜索附带资料">
   </div>
  </div>

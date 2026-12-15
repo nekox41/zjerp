@@ -100,6 +100,7 @@ public class ProjectDeliveryController {
         }
         attach(id,actor,"report",report);
         attach(id,actor,"signature",signature);
+        db.update("UPDATE erp_project SET status='completed',progress=100,updated_at=localtimestamp WHERE id=?",project);
         db.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'delivery',?)",
             project,actor,(b.id()==null?"交付登记 · ":"更新交付登记 · ")+title);
         return Map.of("id",id);

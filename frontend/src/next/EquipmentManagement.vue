@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import QRCode from 'qrcode'
 import { api } from './api'
@@ -72,6 +73,9 @@ const previewPhotoItem = ref(null)
 // Print QR Modal
 const printItems = ref([])
 
+const showTypes = ref(false)
+const typeQuery = ref('')
+const matchingTypes = computed(()=>typeOptions.value.filter(t=>t.toLowerCase().includes(typeQuery.value.trim().toLowerCase())))
 const typeOptions = computed(() => {
   const set = new Set([...PRESET_TYPES, ...existingTypes.value])
   return Array.from(set)
@@ -175,6 +179,7 @@ async function openCreate() {
   error.value = ''
   notice.value = ''
   editingId.value = null
+  showTypes.value = false
   form.value = {
     equipmentCode: '',
     equipmentType: '',
@@ -196,6 +201,7 @@ function openEdit(item) {
   error.value = ''
   notice.value = ''
   editingId.value = item.id
+  showTypes.value = false
   form.value = {
     equipmentCode: item.equipmentCode || '',
     equipmentType: item.equipmentType || '',
@@ -527,10 +533,7 @@ onBeforeUnmount(() => {
             placeholder="搜索编号 / 设备类型 / 使用人…"
             @keyup.enter="loadList"
           >
-          <select v-model="filters.type" class="m-desktop-only" @change="loadList">
-            <option value="">全部类型</option>
-            <option v-for="t in typeOptions" :key="t" :value="t">{{ t }}</option>
-          </select>
+          <SearchSelect v-model="filters.type" class="eq-type-filter" @change="loadList" empty-label="全部类型" aria-label="全部类型" preserve-type placeholder="全部类型" :options="typeOptions.map(t=>({id:t,name:t}))"/>
           <select v-model="filters.status" class="m-desktop-only" @change="loadList">
             <option value="">全部状态</option>
             <option value="AVAILABLE">可用</option>
@@ -544,7 +547,6 @@ onBeforeUnmount(() => {
             <button type="button" class="m-filter-pill" :class="{ active: filters.status === '' }" @click="toggleQuickStatus('')">全部 ({{ summary.total }})</button>
             <button type="button" class="m-filter-pill" :class="{ active: filters.status === 'AVAILABLE' }" @click="toggleQuickStatus('AVAILABLE')">可用 ({{ summary.available }})</button>
             <button type="button" class="m-filter-pill" :class="{ active: filters.status === 'IN_USE' }" @click="toggleQuickStatus('IN_USE')">使用中 ({{ summary.inUse }})</button>
-            <button v-for="t in typeOptions" :key="'mt-'+t" type="button" class="m-filter-pill" :class="{ active: filters.type === t }" @click="filters.type = filters.type === t ? '' : t; loadList()">{{ t }}</button>
           </div>
         </div>
 
@@ -779,25 +781,23 @@ onBeforeUnmount(() => {
             type="text"
             required
             maxlength="64"
-            list="eq-type-datalist"
-            placeholder="选择常用类型或自由输入"
+            autocomplete="off"
+            placeholder="直接输入设备类型"
+            @focus="showTypes = false"
           >
-          <datalist id="eq-type-datalist">
-            <option v-for="t in typeOptions" :key="t" :value="t" />
-          </datalist>
         </label>
 
-        <div class="eq-preset-chips">
-          <button
-            v-for="t in PRESET_TYPES"
-            :key="t"
-            type="button"
-            class="eq-chip"
-            :class="{ active: form.equipmentType === t }"
-            @click="form.equipmentType = t"
-          >
-            {{ t }}
+        <div class="eq-type-picker">
+          <button type="button" class="secondary-button" :aria-expanded="showTypes" @click="typeQuery=''; showTypes = !showTypes">
+            {{ showTypes ? '收起常用类型' : '选择常用类型' }}
           </button>
+          <div v-if="showTypes" class="eq-preset-chips">
+            <input v-model="typeQuery" type="search" @keydown.enter.prevent placeholder="筛选常用类型" aria-label="筛选常用类型">
+            <button v-for="t in matchingTypes" :key="t" type="button" class="eq-chip"
+              :class="{ active: form.equipmentType === t }"
+              @click="form.equipmentType = t; showTypes = false">{{ t }}</button>
+            <small v-if="!matchingTypes.length">未找到常用类型，可在上方直接输入。</small>
+          </div>
         </div>
 
         <div
@@ -887,31 +887,9 @@ onBeforeUnmount(() => {
       <form class="eq-modal-form" @submit.prevent="submitBorrow">
         <label>
           使用人姓名 *
-          <input
-            v-model="borrowForm.holderName"
-            type="text"
-            required
-            maxlength="32"
-            list="eq-holder-datalist"
-            placeholder="手填使用人姓名"
-          >
-          <datalist id="eq-holder-datalist">
-            <option v-for="h in historyHolders" :key="h" :value="h" />
-          </datalist>
+          <SearchSelect v-model="borrowForm.holderName" free-text required :maxlength="32"
+            placeholder="输入或选择使用人" aria-label="使用人姓名" :options="historyHolders.map(h=>({id:h,name:h}))"/>
         </label>
-
-        <div v-if="historyHolders.length" class="eq-preset-chips">
-          <button
-            v-for="h in historyHolders.slice(0, 10)"
-            :key="h"
-            type="button"
-            class="eq-chip"
-            :class="{ active: borrowForm.holderName === h }"
-            @click="borrowForm.holderName = h"
-          >
-            {{ h }}
-          </button>
-        </div>
 
         <label>
           用途备注（选填）
@@ -1088,6 +1066,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
+.eq-type-filter{max-width:180px}
 .eq-filters input,
 .eq-filters select {
   border: 1px solid var(--erp-border);
@@ -1248,6 +1227,13 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
+.eq-type-picker .eq-preset-chips {
+  margin-top: 8px;
+  max-height: min(160px, 24dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.eq-type-picker .eq-chip { min-height: 40px; font-size: 13px; }
 .eq-preset-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1580,6 +1566,7 @@ onBeforeUnmount(() => {
     min-width: 0;
   }
 
+  .eq-type-filter{grid-column:1/-1;grid-row:2;max-width:none}
   .eq-filters input {
     min-width: 0;
     width: 100%;

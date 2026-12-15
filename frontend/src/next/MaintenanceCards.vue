@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, downloadFile, openPdfWindow } from './api'
 import FormDialog from './FormDialog.vue'
@@ -214,9 +215,7 @@ async function change(card,key) {
       <form class="card-form" @submit.prevent="finish(save)">
         <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
           <label class="wide">归档合同
-            <select v-model="form.contractId" :disabled="busy||!!editing||contracts.length===1" required>
-              <option v-for="c in contracts" :key="c.id" :value="c.id">{{c.contract_no}} · {{c.title}}</option>
-            </select>
+            <SearchSelect v-model="form.contractId" :disabled="busy||!!editing||contracts.length===1" required :allow-empty="false" aria-label="选择合同" preserve-type placeholder="输入关键词搜索" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/>
           </label>
           <p>合同 {{selected?.contract_no}} · {{selected?.starts_on||'未填写'}} 至 {{selected?.ends_on||'未填写'}}<br>
             {{project.name}} · 项目维保日期 {{project.planned_start}} 至 {{project.planned_end}}</p>
@@ -227,9 +226,8 @@ async function change(card,key) {
           </div>
           <label>维保卡编号<input v-model.trim="form.code" maxlength="100" :disabled="busy" :placeholder="editing?'留空保留 '+editing.code:'自动编号 '+(data?.nextCode||'')"></label>
           <label>维保机构（固定）<input :value="form.company" disabled></label>
-          <label v-if="!file">项目负责人<input :value="form.leader" readonly placeholder="未分配，请在项目资料中指定负责人"></label>
           <div v-if="contactError" role="alert">{{contactError}} <button type="button" class="secondary-button" @click="loadContacts">重试读取联系人</button></div>
-          <MaintenancePhonePicker class="wide" v-model="form.phone" :original="original" :contacts="contacts" :manager-name="project.manager_name"
+          <MaintenancePhonePicker class="wide" v-model="form.phone" :original="original" :contacts="contacts" :manager-name="form.leader || project.manager_name"
             :manager-phone="project.manager_phone" :can-write="canWrite" :disabled="busy" @contacts-changed="loadContacts"/>
         </div>
         <div v-if="!file" v-show="step===1" data-wizard-step="1" class="wizard-fields">

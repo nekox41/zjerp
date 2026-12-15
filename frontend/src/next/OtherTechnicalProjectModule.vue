@@ -48,6 +48,13 @@ const tab = ref('projects')
 const q = ref('')
 const serviceTypeFilter = ref('all')
 const statusFilter = ref('all')
+const deliveryFilter = ref('')
+const partnerFilter = ref('')
+const partners = ref([])
+const partnerNames = computed(()=>new Map(partners.value.map(p=>[String(p.id),p.name])))
+const partnerName = p => p.partner_id == null ? '无' : partnerNames.value.get(String(p.partner_id)) || '—'
+const areaLabel = p => p.area_sqm == null ? '—' : Number(p.area_sqm).toLocaleString('zh-CN')+' ㎡'
+let listRequest = 0
 const rows = ref([])
 
 const loading = ref(false)
@@ -164,6 +171,7 @@ onBeforeUnmount(() => {
 
 async function loadList() {
   if (!canRead.value) return
+  const request = ++listRequest
   loading.value = true
   error.value = ''
   try {
@@ -172,12 +180,24 @@ async function loadList() {
     if (statusFilter.value !== 'all') params.set('status', statusFilter.value)
     if (serviceTypeFilter.value !== 'all') params.set('serviceType', serviceTypeFilter.value)
     params.set('excludeServiceType', 'maintenance')
-    rows.value = await api('/business/projects?' + params.toString())
+    if (deliveryFilter.value) params.set('delivery', deliveryFilter.value)
+    if (partnerFilter.value) params.set('partnerId', partnerFilter.value)
+    const result = await api('/business/projects?' + params.toString())
+    if (request === listRequest) rows.value = result
   } catch (e) {
-    error.value = e.message
+    if (request === listRequest) error.value = e.message
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
+}
+
+function deliverySaved() {
+  if (selectedProject.value?.id === deliveryProject.value?.id && selectedProject.value) {
+    selectedProject.value.status = 'completed'
+    selectedProject.value.progress = 100
+    projectForm.value.status = 'completed'
+  }
+  void loadList()
 }
 
 async function loadAux() {
@@ -212,6 +232,8 @@ async function openWorkspace(id) {
     workPackages.value = wp
     issues.value = is
     projectForm.value = {
+      areaSqm: p.area_sqm ?? '',
+      partnerId: p.partner_id == null ? '' : String(p.partner_id),
       name: p.name || '',
       externalProjectNo: p.external_project_no || '',
       description: p.description || '',
@@ -240,6 +262,8 @@ async function saveProject() {
   try {
     const body = {
       name: projectForm.value.name,
+      areaSqm: projectForm.value.areaSqm ?? null,
+      ...(can('partner:read') ? {partnerId: projectForm.value.partnerId || null} : {}),
       externalProjectNo: projectForm.value.externalProjectNo || null,
       description: projectForm.value.description,
       status: projectForm.value.status,
@@ -280,6 +304,8 @@ async function beginCreate() {
   notice.value = ''
   const defaultType = serviceTypeFilter.value !== 'all' ? serviceTypeFilter.value : 'fire_inspection'
   newProject.value = {
+    areaSqm: '',
+    ...(can('partner:read') ? {partnerId: ''} : {}),
     serviceType: defaultType,
     externalProjectNo: '',
     name: '',
@@ -413,7 +439,7 @@ watch([canWrite, tab, reserving, busy], () => {
   }
 }, { immediate: true })
 
-watch([serviceTypeFilter, statusFilter], () => {
+watch([serviceTypeFilter, statusFilter, deliveryFilter, partnerFilter], () => {
   void loadList()
 })
 
@@ -428,6 +454,10 @@ watch(
 
 onMounted(async () => {
   await loadList()
+  if (can('partner:read')) {
+    try { partners.value = await api('/business/project-partners') }
+    catch (e) { error.value = e.message }
+  }
   if (props.destination?.id) {
     await openWorkspace(Number(props.destination.id))
   } else if (props.destination?.openCreate && canWrite.value) {
@@ -439,7 +469,7 @@ onMounted(async () => {
 <template>
   <section class="other-project-module">
     <ProjectDelivery v-if="deliveryProject" :project="deliveryProject" :permissions="permissions"
-      @close="deliveryProject=null" @saved="loadList()"/>
+      @close="deliveryProject=null" @saved="deliverySaved"/>
     <div class="mp-tabs" role="tablist" aria-label="其他技术服务项目管理">
       <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">其他技术服务</button>
       <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
@@ -467,6 +497,14 @@ onMounted(async () => {
           <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
           <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
         </div>
+        <div class="mp-tools mp-delivery-filters">
+          <select v-model="deliveryFilter" aria-label="交付登记筛选">
+            <option value="">全部交付登记</option>
+            <option value="registered">已登记</option>
+            <option value="unregistered">未登记</option>
+          </select>
+          <SearchSelect v-if="can('partner:read')" v-model="partnerFilter" aria-label="中间人筛选" empty-label="全部中间人" preserve-type placeholder="全部中间人" :options="[{id:'none',name:'无中间人'},...(partners).map(p=>({id:String(p.id),name:p.name}))]"/>
+        </div>
         <div class="m-only mp-mobile-filter-stack">
           <div class="m-filter-pills" role="tablist" aria-label="项目状态筛选">
             <button type="button" class="m-filter-pill" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">全部状态</button>
@@ -488,6 +526,8 @@ onMounted(async () => {
               <th>项目名称</th>
               <th>服务类型</th>
               <th>甲方</th>
+              <th>面积</th>
+              <th v-if="can('partner:read')">中间人</th>
               <th>服务日期</th>
               <th>项目负责人</th>
               <th>技术负责人</th>
@@ -514,6 +554,8 @@ onMounted(async () => {
               <td class="mp-name" :title="p.name">{{ p.name }}</td>
               <td><span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span></td>
               <td>{{ p.customer_name || '暂未指定' }}</td>
+              <td>{{ areaLabel(p) }}</td>
+              <td v-if="can('partner:read')">{{ partnerName(p) }}</td>
               <td>{{ date(p.planned_start) }}</td>
               <td>{{ p.manager_name || '未分配' }}</td>
               <td>{{ p.technical_lead_name || '未分配' }}</td>
@@ -549,6 +591,8 @@ onMounted(async () => {
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
+              <div class="m-card-kv"><span>面积</span><b>{{ areaLabel(p) }}</b></div>
+              <div v-if="can('partner:read')" class="m-card-kv"><span>中间人</span><b>{{ partnerName(p) }}</b></div>
               <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
               <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
@@ -601,7 +645,11 @@ onMounted(async () => {
           <form class="mp-form" @submit.prevent="saveProject">
             <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label>
             <label>服务类型<input :value="serviceTypeLabel(selectedProject.service_type)" disabled></label>
-            <label>其他编号（选填）<input v-model.trim="projectForm.externalProjectNo" maxlength="160" placeholder="历史非标准编号或外部编号" :disabled="!canWrite"></label>
+            <label>项目面积（㎡）<input v-model="projectForm.areaSqm" type="number" inputmode="decimal" min="0" max="999999999999.99" step="0.01" placeholder="选填" :disabled="!canWrite"></label>
+          <label v-if="can('partner:read')">中间人（选填）
+            <SearchSelect v-model="projectForm.partnerId" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" :disabled="!canWrite" />
+          </label>
+          <label>其他编号（选填）<input v-model.trim="projectForm.externalProjectNo" maxlength="160" placeholder="历史非标准编号或外部编号" :disabled="!canWrite"></label>
             <label v-if="can('customer:read')">
               所属甲方
               <SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite" />
@@ -616,18 +664,12 @@ onMounted(async () => {
             <label>服务日期<DatePicker v-model="projectForm.plannedStart" aria-label="服务日期" :disabled="!canWrite" /></label>
             <label v-if="canWrite&&can('employee:read')">
               项目负责人
-              <select v-model="projectForm.managerEmployeeId">
-                <option value="">未分配</option>
-                <option v-for="e in engineerOptions(projectForm.managerEmployeeId)" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
-              </select>
+              <SearchSelect v-model="projectForm.managerEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions(projectForm.managerEmployeeId)).map(e=>({id:String(e.id),name:e.full_name}))"/>
             </label>
             <label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
             <label v-if="canWrite&&can('employee:read')">
               技术负责人
-              <select v-model="projectForm.technicalLeadEmployeeId">
-                <option value="">未分配</option>
-                <option v-for="e in engineerOptions(projectForm.technicalLeadEmployeeId)" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
-              </select>
+              <SearchSelect v-model="projectForm.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions(projectForm.technicalLeadEmployeeId)).map(e=>({id:String(e.id),name:e.full_name}))"/>
             </label>
             <label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
             <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
@@ -901,6 +943,10 @@ onMounted(async () => {
               <b>{{p.project_no}} · 相似度 {{p.matchScore}}%</b><span>{{p.name}} · {{p.customer_name||'甲方待定'}} · {{p.linked?'已关联合同':'暂无合同'}}</span><small>打开项目</small>
             </button>
           </div>
+          <label>项目面积（㎡）<input v-model="newProject.areaSqm" type="number" inputmode="decimal" min="0" max="999999999999.99" step="0.01" placeholder="选填"></label>
+          <label v-if="can('partner:read')">中间人（选填）
+            <SearchSelect v-model="newProject.partnerId" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" />
+          </label>
           <label>其他编号（选填）<input v-model.trim="newProject.externalProjectNo" maxlength="160" placeholder="如有外部或历史参考编号可填写"></label>
           <label v-if="can('customer:read')" class="wide">
             所属甲方
@@ -908,26 +954,17 @@ onMounted(async () => {
           </label>
           <label v-if="can('contract:read')" class="wide">
             关联合同（选填）
-            <select v-model="newProject.contractId">
-              <option value="">暂不关联（无合同项目）</option>
-              <option v-for="c in availableContracts" :key="c.id" :value="String(c.id)">{{ c.contract_no }} · {{ c.title }}</option>
-            </select>
+            <SearchSelect v-model="newProject.contractId" empty-label="暂不关联（无合同项目）" aria-label="选择合同" preserve-type placeholder="暂不关联（无合同项目）" :options="availableContracts.map(c=>({id:String(c.id),name:`${c.contract_no} · ${c.title}`}))"/>
           </label>
         </div>
         <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
           <label v-if="can('employee:read')">
             项目负责人
-            <select v-model="newProject.managerEmployeeId">
-              <option value="">未分配</option>
-              <option v-for="e in engineerOptions('')" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
-            </select>
+            <SearchSelect v-model="newProject.managerEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions('')).map(e=>({id:String(e.id),name:e.full_name}))"/>
           </label>
           <label v-if="can('employee:read')">
             技术负责人
-            <select v-model="newProject.technicalLeadEmployeeId">
-              <option value="">未分配</option>
-              <option v-for="e in engineerOptions('')" :key="e.id" :value="String(e.id)">{{ e.full_name }}</option>
-            </select>
+            <SearchSelect v-model="newProject.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions('')).map(e=>({id:String(e.id),name:e.full_name}))"/>
           </label>
           <label class="wide">服务日期<DatePicker v-model="newProject.plannedStart" aria-label="服务日期" /></label>
           <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label>
@@ -954,6 +991,8 @@ onMounted(async () => {
 .mp-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
 .mp-tools input{min-width:220px}
+.mp-delivery-filters .search-select,.mp-delivery-filters select{max-width:240px}
+.mp-tools.mp-delivery-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mp-table-wrap{overflow:auto}
 .mp-table :is(th,td):last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 var(--erp-border);text-align:center}
 .mp-table td:last-child{background:var(--erp-surface)}

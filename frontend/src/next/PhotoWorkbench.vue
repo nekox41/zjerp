@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 
 const systems = [
@@ -168,10 +169,7 @@ onBeforeUnmount(() => { photos.value.forEach(p => URL.revokeObjectURL(p.preview)
     <div v-if="selectedCount" class="pw-batch">
       <strong>已选 {{ selectedCount }} 张</strong>
       <label>设置所属系统
-        <select @change="assignSelected($event.target.value); $event.target.value = ''">
-          <option value="">选择系统批量分类…</option>
-          <option v-for="s in systems" :key="s" :value="s">{{ s }}</option>
-        </select>
+        <SearchSelect @change="assignSelected($event)" empty-label="选择系统批量分类…" aria-label="选择系统" preserve-type placeholder="选择系统批量分类…" :options="systems.map(s=>({id:s,name:s}))"/>
       </label>
     </div>
 
@@ -185,9 +183,7 @@ onBeforeUnmount(() => { photos.value.forEach(p => URL.revokeObjectURL(p.preview)
         <img :src="photo.preview" :alt="photo.file.name" loading="lazy" @click="focused = photo" title="点击放大预览" class="pw-zoomable">
         <div class="pw-card-body">
           <div class="pw-filename" :title="photo.file.name">{{ photo.file.name }}</div>
-          <select v-model="photo.category" :aria-label="'分类：'+photo.file.name">
-            <option value="">未分类</option><option v-for="s in systems" :key="s" :value="s">{{ s }}</option>
-          </select>
+          <SearchSelect v-model="photo.category" :aria-label="'分类：'+photo.file.name" empty-label="未分类" preserve-type placeholder="未分类" :options="systems.map(s=>({id:s,name:s}))"/>
           <button class="pw-remove" type="button" @click="removePhoto(photo)">移除</button>
         </div>
       </article>
@@ -197,7 +193,7 @@ onBeforeUnmount(() => { photos.value.forEach(p => URL.revokeObjectURL(p.preview)
         <tbody><tr v-for="photo in filtered" :key="photo.id">
           <td><input type="checkbox" v-model="photo.selected" aria-label="选择照片"></td>
           <td><img :src="photo.preview" :alt="photo.file.name" loading="lazy" @click="focused = photo" title="点击放大预览" class="pw-zoomable"></td><td>{{ photo.file.name }}</td>
-          <td><select v-model="photo.category"><option value="">未分类</option><option v-for="s in systems" :key="s" :value="s">{{ s }}</option></select></td>
+          <td><SearchSelect v-model="photo.category" empty-label="未分类" aria-label="选择系统" preserve-type placeholder="未分类" :options="systems.map(s=>({id:s,name:s}))"/></td>
           <td><button class="pw-remove" type="button" @click="removePhoto(photo)">移除</button></td>
         </tr></tbody>
       </table>
@@ -210,7 +206,7 @@ onBeforeUnmount(() => { photos.value.forEach(p => URL.revokeObjectURL(p.preview)
         </div>
         <img :src="focused.preview" :alt="focused.file.name">
         <label>所属系统
-          <select v-model="focused.category"><option value="">未分类</option><option v-for="s in systems" :key="s" :value="s">{{ s }}</option></select>
+          <SearchSelect v-model="focused.category" empty-label="未分类" aria-label="选择系统" preserve-type placeholder="未分类" :options="systems.map(s=>({id:s,name:s}))"/>
         </label>
       </div>
     </div>

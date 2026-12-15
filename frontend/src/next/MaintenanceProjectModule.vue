@@ -279,8 +279,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
      <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
      <label>维保服务开始日期<DatePicker v-model="projectForm.plannedStart" aria-label="维保服务开始日期" :disabled="!canWrite" /></label>
      <label><span class="mp-date-head"><span>维保服务结束日期</span><button v-if="canWrite" type="button" class="mp-inline-link" :disabled="!projectForm.plannedStart||busy" @click="fillOneYear(projectForm)">填入开始日期一年后</button></span><DatePicker v-model="projectForm.plannedEnd" aria-label="维保服务结束日期" :min="projectForm.plannedStart||''" :disabled="!canWrite" /></label>
-     <label v-if="canWrite">项目负责人<select v-model="projectForm.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
-     <label v-if="canWrite">技术负责人<select v-model="projectForm.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label><label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
+     <label v-if="canWrite">项目负责人<SearchSelect v-model="projectForm.managerEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="engineers.map(e=>({id:String(e.id),name:e.full_name}))"/></label><label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
+     <label v-if="canWrite">技术负责人<SearchSelect v-model="projectForm.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="engineers.map(e=>({id:String(e.id),name:e.full_name}))"/></label><label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
      <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
      <div v-if="canWrite" class="mp-actions"><button type="submit" class="primary-button" :disabled="busy">保存项目资料</button></div>
     </form>
@@ -312,10 +312,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
      <span>✓ 已关联项目负责人「<b>{{selectedProject.manager_name}}</b>」固定附带资料</span>
     </div>
     <div v-if="canWrite" class="mp-material-pick">
-     <select v-model="selectedMaterialId" aria-label="选择要关联的附带资料" :disabled="busy">
-      <option value="">手动选择其他附带资料…</option>
-      <option v-for="m in availableMaterials" :key="m.id" :value="String(m.id)">{{m.employee_name?`[${m.employee_name}] `:'[通用] '}}{{m.name}}</option>
-     </select>
+     <SearchSelect v-model="selectedMaterialId" aria-label="选择要关联的附带资料" :disabled="busy" empty-label="手动选择其他附带资料…" preserve-type placeholder="手动选择其他附带资料…" :options="availableMaterials.map(m=>({id:String(m.id),name:`${m.employee_name?`[${m.employee_name}] `:'[通用] '}${m.name}`}))"/>
      <button type="button" class="secondary-button" :disabled="busy||!selectedMaterialId" @click="archiveProjectMaterial()">关联到本项目</button>
     </div>
     <div v-if="cardData?.materials?.length" class="mp-cards">
@@ -345,11 +342,11 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>项目编号<input :value="reservation?.number||''" disabled></label><label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
    <label>所属甲方<SearchSelect v-model="newProject.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
-   <label>关联维保合同（选填）<select v-model="newProject.contractId"><option value="">暂不关联</option><option v-for="c in contracts" :key="c.id" :value="String(c.id)">{{c.contract_no}} · {{c.title}}</option></select></label>
+   <label>关联维保合同（选填）<SearchSelect v-model="newProject.contractId" empty-label="暂不关联" aria-label="选择合同" preserve-type placeholder="暂不关联" :options="contracts.map(c=>({id:String(c.id),name:`${c.contract_no} · ${c.title}`}))"/></label>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
-   <label>项目负责人<select v-model="newProject.managerEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
-   <label>技术负责人<select v-model="newProject.technicalLeadEmployeeId"><option value="">未分配</option><option v-for="e in engineers" :key="e.id" :value="String(e.id)">{{e.full_name}}</option></select></label>
+   <label>项目负责人<SearchSelect v-model="newProject.managerEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="engineers.map(e=>({id:String(e.id),name:e.full_name}))"/></label>
+   <label>技术负责人<SearchSelect v-model="newProject.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="engineers.map(e=>({id:String(e.id),name:e.full_name}))"/></label>
    <label>维保服务开始日期<DatePicker v-model="newProject.plannedStart" aria-label="维保服务开始日期" /></label>
    <label><span class="mp-date-head"><span>维保服务结束日期</span><button type="button" class="mp-inline-link" :disabled="!newProject.plannedStart||busy" @click="fillOneYear(newProject)">填入开始日期一年后</button></span><DatePicker v-model="newProject.plannedEnd" aria-label="维保服务结束日期" :min="newProject.plannedStart||''" /></label>
    <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label><button type="submit" class="primary-button" :disabled="busy">创建项目</button>

@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { api, downloadFile } from './api'
@@ -383,8 +384,8 @@ onBeforeUnmount(releasePreviews)
   <p v-if="error" class="sw-msg error">{{ error }}</p><p v-if="notice" class="sw-msg success">{{ notice }}</p>
   <div v-if="project&&can('project:read')" class="report-actions"><button class="secondary-button" @click="emit('navigate','business','projects',project.id)">返回项目档案</button></div>
   <div class="sw-selects">
-    <label>项目<select :value="project?.id||''" :disabled="busy" @change="selectProject(Number($event.target.value)||null)"><option value="">选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.project_no }} · {{ p.name }}</option></select></label>
-    <label>服务工作包<select :value="workPackage?.id||''" @change="selectPackage(Number($event.target.value)||null)" :disabled="busy||!project"><option value="">选择服务工作包</option><option v-for="w in packages" :key="w.id" :value="w.id">{{ w.package_no }} · {{ w.title }}</option></select></label>
+    <label>项目<SearchSelect :model-value="project?.id||''" :disabled="busy" @change="selectProject(Number($event)||null)" empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
+    <label>服务工作包<SearchSelect :model-value="workPackage?.id||''" @change="selectPackage(Number($event)||null)" :disabled="busy||!project" empty-label="选择服务工作包" aria-label="选择服务工作包" preserve-type placeholder="选择服务工作包" :options="packages.map(w=>({id:w.id,name:`${w.package_no} · ${w.title}`}))"/></label>
   </div>
   <div v-if="project&&can('service:write')" class="sw-bottom-actions"><button :disabled="busy" @click="newPackage">新建服务工作</button></div>
   <FormDialog v-if="project&&packageOpen&&can('service:write')" title="新建服务工作" :steps="['工作资料','计划与说明']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="packageOpen=false" save-label="创建">
@@ -392,7 +393,7 @@ onBeforeUnmount(releasePreviews)
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>编号<input v-model="packageForm.packageNo" required maxlength="80"></label>
 <label>工作名称<input v-model="packageForm.title" required maxlength="240"></label>
-<label>执行人员<select v-model="packageForm.assigneeEmployeeId"><option value="">暂不分配</option><option v-for="e in employees.filter(x=>x.status==='active')" :key="e.id" :value="e.id">{{e.full_name}}</option></select></label>
+<label>执行人员<SearchSelect v-model="packageForm.assigneeEmployeeId" empty-label="暂不分配" aria-label="选择员工" preserve-type placeholder="暂不分配" :options="(employees.filter(x=>x.status==='active')).map(e=>({id:e.id,name:e.full_name}))"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>计划开始<input type="date" v-model="packageForm.plannedStart"></label>
@@ -416,7 +417,7 @@ onBeforeUnmount(releasePreviews)
 <label>到场日期<input v-model="visitForm.visitDate" type="date" required></label>
 <label>服务类型<select v-model="visitForm.visitType"><option value="inspection">首次检测</option><option value="rectification_review">整改复核</option><option value="supplement">补充采集</option><option value="maintenance">维护保养</option><option value="other">其他</option></select></label>
 <label>标题<input v-model="visitForm.title" required></label>
-<label class="wide">执行人员<select v-model="visitForm.staff" multiple><option v-for="e in employees.filter(x=>x.status==='active')" :key="e.id" :value="{employeeId:e.id,role:e.employee_type==='engineer'?'engineer':'field_operator'}">{{ e.full_name }}（{{ e.employee_type==='engineer'?'工程师':e.employee_type==='operator'?'操作员':'员工' }}）</option></select></label>
+<label class="wide">执行人员<SearchSelect v-model="visitForm.staff" multiple value-key="employeeId" empty-label="清空已选人员" aria-label="选择员工" preserve-type placeholder="输入关键词搜索" :options="(employees.filter(x=>x.status==='active')).map(e=>({id:{employeeId:e.id,role:e.employee_type==='engineer'?'engineer':'field_operator'},name:`${e.full_name}（${e.employee_type==='engineer'?'工程师':e.employee_type==='operator'?'操作员':'员工'}）`}))"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label class="wide">现场情况<textarea v-model="visitForm.summary" rows="2"></textarea></label>
@@ -425,7 +426,7 @@ onBeforeUnmount(releasePreviews)
 </div>
 </form></template></FormDialog>
       <div class="sw-list">
-        <article v-for="v in visits" :key="v.id"><div><b>{{ v.title }}</b><small>{{ v.visit_date }} · {{ ({inspection:'现场检测',rectification_review:'整改复核',supplement:'补充采集',maintenance:'维护保养',other:'其他'})[v.visit_type] }}</small><p>{{ v.summary||'暂无现场记录' }}</p><p>现场人员：{{ v.staff_names||'未登记' }}</p></div><div class="sw-visit-links"><span class="sw-pill">{{ v.staff_count }} 位人员 · {{ v.issue_count }} 项问题</span><template v-if="can('project:read')&&can('service:visit:write')"><select v-model="visitIssueSelection[v.id]"><option value="">选择问题清单项</option><option v-for="item in issues" :key="item.id" :value="item.id">#{{item.id}} · {{item.title}}</option></select><button :disabled="!visitIssueSelection[v.id]" @click="linkIssueToVisit(v)">关联问题</button></template></div></article>
+        <article v-for="v in visits" :key="v.id"><div><b>{{ v.title }}</b><small>{{ v.visit_date }} · {{ ({inspection:'现场检测',rectification_review:'整改复核',supplement:'补充采集',maintenance:'维护保养',other:'其他'})[v.visit_type] }}</small><p>{{ v.summary||'暂无现场记录' }}</p><p>现场人员：{{ v.staff_names||'未登记' }}</p></div><div class="sw-visit-links"><span class="sw-pill">{{ v.staff_count }} 位人员 · {{ v.issue_count }} 项问题</span><template v-if="can('project:read')&&can('service:visit:write')"><SearchSelect v-model="visitIssueSelection[v.id]" empty-label="选择问题清单项" aria-label="选择问题清单项" preserve-type placeholder="选择问题清单项" :options="issues.map(item=>({id:item.id,name:`#${item.id} · ${item.title}`}))"/><button :disabled="!visitIssueSelection[v.id]" @click="linkIssueToVisit(v)">关联问题</button></template></div></article>
         <div v-if="!visits.length" class="sw-empty small">尚未登记现场服务记录</div>
       </div>
     </div>
@@ -437,7 +438,7 @@ onBeforeUnmount(releasePreviews)
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>问题标题<input v-model="issueForm.title" required></label>
 <label>严重程度<select v-model="issueForm.severity"><option value="low">低</option><option value="medium">中</option><option value="high">高</option><option value="critical">严重</option></select></label>
-<label>责任人<select v-model="issueForm.ownerEmployeeId"><option value="">待指定</option><option v-for="e in employees" :key="e.id" :value="e.id">{{ e.full_name }}</option></select></label>
+<label>责任人<SearchSelect v-model="issueForm.ownerEmployeeId" empty-label="待指定" aria-label="选择员工" preserve-type placeholder="待指定" :options="employees.map(e=>({id:e.id,name:e.full_name}))"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>整改期限<input v-model="issueForm.dueOn" type="date"></label>
@@ -459,7 +460,7 @@ onBeforeUnmount(releasePreviews)
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>批次名称<input v-model="batchForm.title" required></label>
 <label>现场日期<input v-model="batchForm.visitDate" type="date" required></label>
-<label class="wide">关联现场服务<select v-model="batchForm.visitId"><option value="">不关联特定到场记录</option><option v-for="v in visits" :key="v.id" :value="v.id">{{ v.visit_date }} · {{ v.title }}</option></select></label>
+<label class="wide">关联现场服务<SearchSelect v-model="batchForm.visitId" empty-label="不关联特定到场记录" aria-label="不关联特定到场记录" preserve-type placeholder="不关联特定到场记录" :options="visits.map(v=>({id:v.id,name:`${v.visit_date} · ${v.title}`}))"/></label>
 <button class="primary">创建照片批次</button>
 </div>
 </form></template></FormDialog>
@@ -474,7 +475,7 @@ onBeforeUnmount(releasePreviews)
         <div class="photo-filters"><button v-for="g in photoGroups" :key="g.key" :class="{active:photoFilter===g.key}" @click="selectFilter(g.key)">{{g.name}} · {{g.count}}</button></div>
         <div v-if="photoEditable" class="sw-upload-row">
           <button :disabled="busy||!visiblePhotos.length" @click="selectVisible">全选当前 {{visiblePhotos.length}} 张</button><button :disabled="busy" @click="resetPhotoSelection">取消选择</button><b>已选 {{photoSelection.length}} 张</b>
-          <select v-model="bulkSystem" :disabled="busy" @change="bulkConfirm=false"><option value="">设为未分类</option><option v-for="s in systems" :key="s">{{s}}</option></select>
+          <SearchSelect v-model="bulkSystem" :disabled="busy" @change="bulkConfirm=false" empty-label="设为未分类" aria-label="选择系统" preserve-type placeholder="设为未分类" :options="systems.map(s=>({id:s,name:s}))"/>
           <label><input v-model="bulkConfirm" type="checkbox" :disabled="busy||!bulkSystem"> 已核对所选照片分类和日期</label>
           <button class="primary" :disabled="busy||!photoSelection.length" @click="applyClassification">批量保存分类</button>
         </div>
@@ -485,7 +486,7 @@ onBeforeUnmount(releasePreviews)
             <img v-if="previewUrls[p.file_id]" :src="previewUrls[p.file_id]" :alt="p.original_name" loading="lazy" class="photo-zoom" @click="focusPhoto(p)"><div v-else class="sw-photo-placeholder">{{can('file:read')?'加载预览…':'无文件查看权限'}}</div>
             <div class="sw-photo-meta"><b :title="p.original_name">{{ p.original_name }}</b>
               <template v-if="photoEditable">
-                <label>所属系统<select v-model="photoDrafts[p.id].systemCode" @change="photoDrafts[p.id].confirmed=false"><option value="">请选择一级系统</option><option v-for="s in systems" :key="s" :value="s">{{ s }}</option></select></label>
+                <label>所属系统<SearchSelect v-model="photoDrafts[p.id].systemCode" @change="photoDrafts[p.id].confirmed=false" empty-label="请选择一级系统" aria-label="选择系统" preserve-type placeholder="请选择一级系统" :options="systems.map(s=>({id:s,name:s}))"/></label>
                 <label>拍摄日期<input v-model="photoDrafts[p.id].takenOn" @change="photoDrafts[p.id].confirmed=false" type="date"></label>
                 <label>照片说明<input v-model="photoDrafts[p.id].caption" placeholder="可选"></label>
                 <label class="confirm"><input v-model="photoDrafts[p.id].confirmed" type="checkbox"> 已人工核对</label>
@@ -497,7 +498,7 @@ onBeforeUnmount(releasePreviews)
         </div>
         <div v-else class="sw-photo-table-wrap"><table class="sw-photo-table"><thead><tr><th v-if="photoEditable">选择</th><th>预览</th><th>文件名</th><th>一级系统</th><th>拍摄日期</th><th>人工确认</th><th>操作</th></tr></thead><tbody>
           <tr v-for="p in visiblePhotos" :key="p.id"><td v-if="photoEditable"><input type="checkbox" v-model="photoSelection" :value="p.id" :disabled="busy" @change="bulkConfirm=false" aria-label="选择照片"></td><td><img v-if="previewUrls[p.file_id]" :src="previewUrls[p.file_id]" :alt="p.original_name" loading="lazy" class="photo-zoom" @click="focusPhoto(p)"></td><td>{{p.original_name}}</td>
-          <td v-if="photoEditable"><select v-model="photoDrafts[p.id].systemCode" @change="photoDrafts[p.id].confirmed=false"><option value="">未分类</option><option v-for="x in systems" :key="x" :value="x">{{x}}</option></select></td><td v-else>{{p.system_code||'未分类'}}</td>
+          <td v-if="photoEditable"><SearchSelect v-model="photoDrafts[p.id].systemCode" @change="photoDrafts[p.id].confirmed=false" empty-label="未分类" aria-label="选择系统" preserve-type placeholder="未分类" :options="systems.map(x=>({id:x,name:x}))"/></td><td v-else>{{p.system_code||'未分类'}}</td>
           <td v-if="photoEditable"><input v-model="photoDrafts[p.id].takenOn" @change="photoDrafts[p.id].confirmed=false" type="date"></td><td v-else>{{p.taken_on||'—'}}</td>
           <td v-if="photoEditable"><input v-model="photoDrafts[p.id].confirmed" type="checkbox"></td><td v-else>{{p.confirmation_status==='confirmed'?'已确认':'未确认'}}</td>
           <td v-if="photoEditable"><button  :disabled="busy" @click="movePhoto(p,-1)">↑</button> <button  :disabled="busy" @click="movePhoto(p,1)">↓</button> <button  :disabled="busy" @click="savePhoto(p)">保存</button> <button  :disabled="busy" @click="removePhoto(p)">移除</button></td><td v-else>—</td></tr>
@@ -518,7 +519,7 @@ onBeforeUnmount(releasePreviews)
 <label>报告编号<input v-model="reportForm.reportNo" required></label>
 <label>报告标题<input v-model="reportForm.title" required></label>
 <label>报告类型<select v-model="reportForm.reportType"><option value="inspection">消防检测</option><option value="service">技术服务</option><option value="maintenance">维护保养</option></select></label>
-<label v-if="reportForm.reportType==='inspection'" class="wide">检测资料版本（可选，绑定后不随档案更新）<select v-model="inspectionVersion"><option value="">暂不绑定</option><option v-for="v in inspectionVersions" :key="v.version_no" :value="v.version_no">资料 v{{v.version_no}} · {{v.created_at}}</option></select></label>
+<label v-if="reportForm.reportType==='inspection'" class="wide">检测资料版本（可选，绑定后不随档案更新）<SearchSelect v-model="inspectionVersion" empty-label="暂不绑定" aria-label="选择版本" preserve-type placeholder="暂不绑定" :options="inspectionVersions.map(v=>({id:v.version_no,name:`资料 v${v.version_no} · ${v.created_at}`}))"/></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label class="wide">摘要<textarea v-model="reportForm.summary" required rows="2"></textarea></label>
@@ -540,11 +541,11 @@ onBeforeUnmount(releasePreviews)
         <div class="sw-panel-title"><div><button class="back" @click="report=null;inspectionVersion=''">← 报告列表</button><h3>{{ report.title }}</h3><small>{{ report.report_no }} · 版本 {{ report.current_version_no }} · 修订 {{ report.revision_no }}</small></div><span class="sw-pill">{{ reportLabel(report.status) }}</span></div>
         <div class="sw-form"><div class="wide" v-for="item in [['摘要','summary'],['检测范围','scope'],['检测方法','methods'],['检测发现','findings'],['服务结论','conclusion']]" :key="item[1]"><b>{{item[0]}}</b><p style="white-space:pre-wrap">{{report.content?.[item[1]]||'未填写'}}</p></div></div><FormDialog v-if="editableReport" title="编辑报告" :steps="['报告信息','摘要、范围与方法','检测发现与结论']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>saveReport())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label>报告标题<input v-model="reportForm.title" :disabled="!editableReport||busy"></label>
 <label>报告编号<input :value="report.report_no" disabled></label>
-<label v-if="report.report_type==='inspection'" class="wide">检测资料版本<select v-model="inspectionVersion" :disabled="!editableReport||busy"><option value="">暂不绑定</option><option v-for="v in inspectionVersions" :key="v.version_no" :value="v.version_no">资料 v{{v.version_no}} · {{v.created_at}}</option></select><small v-if="report.content?.inspectionProfile">已绑定资料 v{{report.content.inspectionProfile.versionNo}}，保存新报告版本才会变更。</small></label></div><div v-show="step===1" data-wizard-step="1" class="wizard-fields"><label class="wide">摘要<textarea v-model="reportForm.summary" :disabled="!editableReport||busy" rows="2"></textarea></label>
+<label v-if="report.report_type==='inspection'" class="wide">检测资料版本<SearchSelect v-model="inspectionVersion" :disabled="!editableReport||busy" empty-label="暂不绑定" aria-label="选择版本" preserve-type placeholder="暂不绑定" :options="inspectionVersions.map(v=>({id:v.version_no,name:`资料 v${v.version_no} · ${v.created_at}`}))"/><small v-if="report.content?.inspectionProfile">已绑定资料 v{{report.content.inspectionProfile.versionNo}}，保存新报告版本才会变更。</small></label></div><div v-show="step===1" data-wizard-step="1" class="wizard-fields"><label class="wide">摘要<textarea v-model="reportForm.summary" :disabled="!editableReport||busy" rows="2"></textarea></label>
 <label class="wide">检测范围<textarea v-model="reportForm.scope" rows="2"></textarea></label>
 <label class="wide">检测方法<textarea v-model="reportForm.methods" rows="2"></textarea></label></div><div v-show="step===2" data-wizard-step="2" class="wizard-fields"><label class="wide">检测发现<textarea v-model="reportForm.findings" rows="3"></textarea></label>
 <label class="wide">服务结论<textarea v-model="reportForm.conclusion" :disabled="!editableReport||busy" rows="2"></textarea></label><button type="submit" :disabled="busy">保存</button></div></form></template></FormDialog>
-        <div v-if="report.status==='draft'&&can('report:write')" class="sw-form"><label class="wide">本版本送审文件<select v-model="selectedArtifact" :disabled="busy"><option value="">未选择 DOCX</option><option v-for="a in draftArtifacts" :key="a.id" :value="a.id">文件 #{{a.artifact_revision_no}} · {{a.original_name}}</option></select></label><label v-if="can('file:upload')" class="sw-upload">上传人工编辑 DOCX<input type="file" hidden accept=".docx" :disabled="busy" @change="registerEditedDocx"></label><small>送审后固定所选文件，旧版生成文件不会自动成为新版本正式报告。</small></div>
+        <div v-if="report.status==='draft'&&can('report:write')" class="sw-form"><label class="wide">本版本送审文件<SearchSelect v-model="selectedArtifact" :disabled="busy" empty-label="未选择 DOCX" aria-label="未选择 DOCX" preserve-type placeholder="未选择 DOCX" :options="draftArtifacts.map(a=>({id:a.id,name:`文件 #${a.artifact_revision_no} · ${a.original_name}`}))"/></label><label v-if="can('file:upload')" class="sw-upload">上传人工编辑 DOCX<input type="file" hidden accept=".docx" :disabled="busy" @change="registerEditedDocx"></label><small>送审后固定所选文件，旧版生成文件不会自动成为新版本正式报告。</small></div>
         <ReportReviewEvidence v-if="reviewArtifact" :key="reviewArtifact.id" :artifact="reviewArtifact" :content="report.content" :can-file="can('file:read')" :can-photo="can('report:photo:read')"/>
         <p v-if="report.return_reason">退回意见：{{report.return_reason}}</p>
         <div class="sw-bottom-actions"><button v-if="report.status==='draft'&&can('report:write')"  :disabled="busy||(report.report_type==='inspection'&&!selectedArtifact)" @click="reportAction('submit')">提交审核</button><button v-if="report.status==='submitted'&&can('report:review')&&Number(report.versionCreatedBy)!==props.userId&&Number(report.submittedBy)!==props.userId" :disabled="busy" @click="reportAction('start-review')">开始审核</button><button v-if="report.status==='reviewing'&&can('report:review')&&Number(report.reviewer_id)===props.userId" :disabled="busy" @click="reportAction('approve')">审核通过</button><button v-if="report.status==='reviewing'&&can('report:review')&&Number(report.reviewer_id)===props.userId" :disabled="busy" class="danger" @click="reportAction('return')">退回修改</button><button v-if="['submitted','reviewing','approved'].includes(report.status)&&can('report:write')&&(Number(report.versionCreatedBy)===props.userId||Number(report.submittedBy)===props.userId)" :disabled="busy" @click="reportAction('withdraw')">撤回重新编制</button><button v-if="report.status==='approved'&&can('report:issue')&&Number(report.reviewer_id)!==props.userId&&Number(report.versionCreatedBy)!==props.userId&&Number(report.submittedBy)!==props.userId" :disabled="busy" @click="reportAction('issue')">签发报告</button><button v-if="report.status==='issued'&&can('report:issue')" @click="reportAction('archive')">归档报告</button><button v-if="['issued','archived'].includes(report.status)&&can('report:write')" @click="reportAction('revise')">创建修订版</button></div>
@@ -552,8 +553,8 @@ onBeforeUnmount(releasePreviews)
           <h4>报告模板与 DOCX 生成</h4>
           <div v-if="report.report_type==='inspection'" class="sw-form"><label class="wide">模板来源<select v-model="templateMode" @change="switchTemplateMode"><option value="legacy">上传完整 Word 模板</option><option value="library">模板库 · 选择系统章节</option></select></label></div>
           <template v-if="modular">
-           <div class="sw-form"><label class="wide">公共基础模板<select v-model="baseTemplateId" @change="showBodyBinding=false"><option value="">选择基础模板</option><option v-for="t in baseOptions" :key="t.id" :value="t.id">{{t.template_name}} · v{{t.revision_no}}</option></select></label>
-           <label class="wide">加入系统章节<select v-model="addSectionId"><option value="">请选择</option><option v-for="t in sectionOptions" :key="t.id" :value="t.id">{{t.system_name}} · {{t.template_name}} · v{{t.revision_no}}</option></select></label><button :disabled="!addSectionId" @click="addSection">加入章节</button><button @click="loadLibrary">刷新模板库</button></div>
+           <div class="sw-form"><label class="wide">公共基础模板<SearchSelect v-model="baseTemplateId" @change="showBodyBinding=false" empty-label="选择基础模板" aria-label="选择基础模板" preserve-type placeholder="选择基础模板" :options="baseOptions.map(t=>({id:t.id,name:`${t.template_name} · v${t.revision_no}`}))"/></label>
+           <label class="wide">加入系统章节<SearchSelect v-model="addSectionId" empty-label="请选择" aria-label="请选择" preserve-type placeholder="请选择" :options="sectionOptions.map(t=>({id:t.id,name:`${t.system_name} · ${t.template_name} · v${t.revision_no}`}))"/></label><button :disabled="!addSectionId" @click="addSection">加入章节</button><button @click="loadLibrary">刷新模板库</button></div>
            <div class="sw-list"><article v-for="(t,i) in selectedSections" :key="t.id"><div><b>{{i+1}}. {{t.system_name}}</b><small>{{t.template_name}} · v{{t.revision_no}}</small></div><div><button :disabled="i===0" @click="moveSection(i,-1)">上移</button><button :disabled="i===selectedSections.length-1" @click="moveSection(i,1)">下移</button><button @click="removeSection(i)">移除</button></div></article></div>
            <small>生成时只包含选中的系统及其实际资料，未选择的系统不会生成章节；每份报告固定所选模板版本。</small>
           </template><template v-else><label v-if="can('file:upload')" class="sw-upload">上传现有报告 DOCX 模板<input type="file" hidden accept=".docx" @change="chooseTemplate"></label><small>{{ templateFile?.original_name||'尚未选择模板' }}</small></template>
@@ -568,7 +569,7 @@ onBeforeUnmount(releasePreviews)
         <section v-if="can('delivery:read')" class="sw-docx">
           <h4>报告邮寄 / 交付登记</h4>
           <p v-if="!issuedVersions.length" class="sw-disclaimer">暂无明确签发文件的版本，历史交付仍可查阅。</p>
-          <FormDialog v-if="can('delivery:write')&&issuedVersions.length" title="登记交付" :steps="['签发版本与交付方式','收件人信息','物流与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="登记交付"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createDelivery())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label class="wide">签发版本<select v-model="deliveryVersion"><option v-for="v in issuedVersions" :key="v.version_no" :value="v.version_no">v{{v.version_no}} · {{v.title_snapshot||report.report_no}} · 文件 #{{v.submitted_artifact_id}}</option></select></label>
+          <FormDialog v-if="can('delivery:write')&&issuedVersions.length" title="登记交付" :steps="['签发版本与交付方式','收件人信息','物流与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="登记交付"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createDelivery())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label class="wide">签发版本<SearchSelect v-model="deliveryVersion" :allow-empty="false" aria-label="选择版本" preserve-type placeholder="输入关键词搜索" :options="issuedVersions.map(v=>({id:v.version_no,name:`v${v.version_no} · ${v.title_snapshot||report.report_no} · 文件 #${v.submitted_artifact_id}`}))"/></label>
 <label>交付方式<select v-model="deliveryForm.deliveryMethod"><option value="courier">快递</option><option value="hand_delivery">现场交付</option><option value="electronic">电子交付</option></select></label></div><div v-show="step===1" data-wizard-step="1" class="wizard-fields"><label>收件人<input v-model="deliveryForm.recipientName" required></label>
 <label>收件单位<input v-model="deliveryForm.recipientOrganization"></label>
 <label>联系电话<input v-model="deliveryForm.recipientPhone"></label>

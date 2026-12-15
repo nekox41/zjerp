@@ -1,4 +1,5 @@
 <script setup>
+import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import FileDropzone from './FileDropzone.vue'
 import {computed,onMounted,ref} from 'vue'
@@ -64,7 +65,7 @@ onMounted(load)
 <template #default="{step,finish}"><form @submit.prevent="finish(()=>save())" class="tpl-form">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>模板类型<select v-model="form.kind"><option value="base">基础报告</option><option value="system">系统章节</option></select></label>
-<label v-if="form.kind==='system'">消防系统（可新增）<input v-model="form.system" list="tpl-system-list" required maxlength="80"><datalist id="tpl-system-list"><option v-for="s in systems" :key="s" :value="s"/></datalist></label>
+<label v-if="form.kind==='system'">消防系统（可新增）<SearchSelect v-model="form.system" free-text required :maxlength="80" placeholder="输入或选择系统" aria-label="消防系统" :options="systems.map(s=>({id:s,name:s}))"/></label>
 <label>模板名称<input v-model="form.name" required maxlength="150" placeholder="例如：2026 版标准检测表"></label>
 <FileDropzone class="wide" label="Word 文件" :model-value="file?[file]:[]" accept=".docx" hint="DOCX · 单文件最大 100 MB" :max-bytes="100*1024*1024" :disabled="busy" @update:model-value="choose"/>
 <label class="wide">版本备注<textarea v-model="form.notes" maxlength="1000" rows="2"></textarea></label>
