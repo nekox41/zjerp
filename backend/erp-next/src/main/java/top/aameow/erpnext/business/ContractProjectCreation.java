@@ -29,6 +29,7 @@ final class ContractProjectCreation {
  }
  static List<Long> createForContract(JdbcTemplate j,long cid,long actor){
   Map<String,Object> c=j.queryForMap("SELECT * FROM erp_contract WHERE id=? FOR UPDATE",cid);
+  if(c.get("cancelled_at")!=null)throw new ResponseStatusException(HttpStatus.CONFLICT,"已注销合同不能创建项目");
   if(c.get("blank_batch")!=null && c.get("blank_returned_at")==null)
    throw new ResponseStatusException(HttpStatus.CONFLICT,"空白合同寄回登记后才能创建项目");
   syncCustomerForContract(j,cid,(Long)c.get("customer_id"));

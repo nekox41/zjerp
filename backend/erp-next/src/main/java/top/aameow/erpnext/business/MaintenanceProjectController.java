@@ -100,7 +100,7 @@ public class MaintenanceProjectController {
         if(customer!=null)one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
         Long contract=optionalLong(b,"contractId");
         if(contract!=null){
-            Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
+            Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
             Long contractCustomer=optionalLong(c,"customer_id");
             if(customer==null)customer=contractCustomer;
             else if(contractCustomer==null){

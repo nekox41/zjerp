@@ -29,7 +29,7 @@ public class ServiceDeliveryController {
 
     @PostMapping("/contracts/{id}/amendments") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> addAmendment(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
-        Map<String,Object> ct=one("SELECT id,amount,status FROM erp_contract WHERE id=?",id);
+        Map<String,Object> ct=one("SELECT id,amount,status FROM erp_contract WHERE id=? FOR UPDATE",id);
         if(!Set.of("active","completed").contains(ct.get("status").toString())) throw new ResponseStatusException(HttpStatus.CONFLICT,"仅履行中或已完成合同允许登记变更");
         BigDecimal previous=(BigDecimal)ct.get("amount"), revised=new BigDecimal(req(b,"revisedAmount"));
         if(revised.signum()<0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"变更金额不能为负数");

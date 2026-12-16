@@ -67,7 +67,7 @@ public class BlankMaintenanceController {
 
     @GetMapping(value="/{batch}",produces="application/zip")
     public byte[] download(@PathVariable UUID batch) throws IOException {
-        var rows=jdbc.queryForList("SELECT * FROM erp_contract WHERE blank_batch=? AND blank_returned_at IS NULL ORDER BY id",batch);
+        var rows=jdbc.queryForList("SELECT * FROM erp_contract WHERE blank_batch=? AND cancelled_at IS NULL AND blank_returned_at IS NULL ORDER BY id",batch);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"本批次没有待寄回合同");
         var bytes=new ByteArrayOutputStream();
         try(var zip=new ZipOutputStream(bytes)){

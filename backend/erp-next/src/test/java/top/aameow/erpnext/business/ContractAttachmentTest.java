@@ -13,6 +13,8 @@ class ContractAttachmentTest {
         String url="jdbc:postgresql://127.0.0.1:"+System.getenv("ERP_TEST_PG_PORT")+"/postgres";
         try(var source=new SingleConnectionDataSource(url,System.getProperty("user.name"),"",true)){
             var db=new JdbcTemplate(source);
+            db.execute("CREATE TEMP TABLE erp_contract(id int,cancelled_at timestamptz)");
+            db.execute("INSERT INTO erp_contract VALUES(10,null),(11,now())");
             db.execute("CREATE TEMP TABLE erp_contract_file(id int,contract_id int,file_type text,title text)");
             db.execute("""
                 INSERT INTO erp_contract_file VALUES
@@ -26,6 +28,7 @@ class ContractAttachmentTest {
             assertEquals(2,db.queryForObject(visible,Integer.class));
             for(long id:new long[]{3,4,5,6})
                 assertThrows(ResponseStatusException.class,()->controller.removeContractFile(10,id));
+            assertThrows(ResponseStatusException.class,()->controller.removeContractFile(11,6));
             controller.removeContractFile(10,1);
             assertEquals(1,db.queryForObject(visible,Integer.class));
             assertEquals(5,db.queryForObject("SELECT count(*) FROM erp_contract_file",Integer.class));

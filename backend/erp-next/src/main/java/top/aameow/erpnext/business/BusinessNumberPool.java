@@ -258,6 +258,30 @@ public final class BusinessNumberPool {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "编号预留已失效，请重新打开新建窗口");
     }
 
+    // Both reservations may reference the same contract and project. Release only the deleted number.
+    static void releaseDeleted(JdbcTemplate jdbc,String type,String number,boolean project,long actor){
+        int count=jdbc.update("""
+            UPDATE erp_number_reservation SET status='released',released_at=now()
+            WHERE reservation_no=? AND service_type=? AND (purpose='project')=? AND status='consumed'
+            """,number,type,project);
+        if(count>0)return;
+
+        // Imported records can predate reservation tracking.
+        int year=LocalDate.now(BUSINESS_ZONE).getYear();
+        for(String format:List.of("new","legacy")){
+            if(format.equals("legacy")&&!LEGACY_CODES.containsKey(type))continue;
+            var match=java.util.regex.Pattern.compile(matchPattern(type,format,year)).matcher(number);
+            if(!match.matches())continue;
+            int sequence=Integer.parseInt(match.group(1));
+            if(sequence>0)jdbc.update("""
+                INSERT INTO erp_number_reservation(reservation_id,service_type,number_format,number_year,
+                  sequence_no,reservation_no,purpose,reserved_by,status,expires_at,released_at)
+                VALUES(?,?,?,?,?,?,?,?,'released',now(),now())
+                """,UUID.randomUUID(),type,format,year,sequence,number,project?"project":"contract",actor);
+            return;
+        }
+    }
+
     static boolean release(JdbcTemplate jdbc, String rawId, long actor) {
         UUID id = parseId(rawId);
         return jdbc.update("""

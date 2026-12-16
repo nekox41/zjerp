@@ -1,0 +1,1 @@
+ALTER TABLE erp_contract ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;

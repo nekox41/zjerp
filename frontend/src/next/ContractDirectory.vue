@@ -3,7 +3,7 @@ import { similarProjects, matchSummary } from './project-match.mjs'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import BlankMaintenance from './BlankMaintenance.vue'
 const blankOpen=ref(false),editFiles=ref([])
-const pendingBlank=computed(()=>selected.value?.blank_batch&&!selected.value.blank_returned_at)
+const pendingBlank=computed(()=>!selected.value?.cancelled_at&&selected.value?.blank_batch&&!selected.value.blank_returned_at)
 async function reprint(){
  busy.value=true
  try{await api('/business/blank-maintenance/'+selected.value.blank_batch,{download:'待寄回维保合同.zip'})}
@@ -26,9 +26,10 @@ async function findSource(id){
   const result=await api(id?'/business/contracts/'+id:'/business/contracts?serviceType=maintenance&q='+encodeURIComponent(draftQuery.value))
   if(request!==draftRequest)return
   if(id){
+   if(result.cancelled_at)throw new Error("已注销合同不能生成合同")
    if(!result.serviceTypes?.includes('maintenance'))throw new Error('请选择含维保服务的合同')
    startDraft(result)
-  }else matches.value=result.filter(r=>!r.blank_batch||r.blank_returned_at)
+  }else matches.value=result.filter(r=>!r.cancelled_at&&(!r.blank_batch||r.blank_returned_at))
  }catch(e){if(request===draftRequest)draftError.value=e.message}
  finally{if(request===draftRequest)draftLoading.value=false}
 }
@@ -133,6 +134,32 @@ async function show(id,event){
   if(activeType.value!=='all'&&!record.serviceTypes?.includes(activeType.value))activeType.value='all'
  }catch(e){error.value=e.message}
 }
+const removalError=ref('')
+watch(selected,()=>{removalError.value=''})
+async function removeRecord(project=null){
+ const contract=selected.value
+ if(!contract||busy.value)return
+ const permanent=!project&&!!contract.cancelled_at
+ const label=contract.contract_no+' · '+contract.title
+ const message=project
+  ? '确认永久删除项目「'+project.project_no+' · '+project.name+'」？\n项目成员、里程碑、问题、进度和日志将一并删除，项目编号将释放。合同仍会保留。'
+  : permanent
+   ? '确认永久删除已注销合同「'+label+'」？\n合同资料、变更记录、中间人及附件关联将删除，编号可重新分配。此操作无法撤销。'+(contract.blank_batch?'\n请确认已收回或销毁对应纸质合同。':'')
+   : '确认注销合同「'+label+'」？\n注销后不可编辑、补录或重新打印。合同记录和编号将保留，直至再次确认永久删除。'
+ if(!window.confirm(message))return
+ removalError.value=''
+ notice.value=''
+ busy.value=true
+ try{
+  const suffix=project?'/owned-projects/'+project.id:permanent?'':'/cancel'
+  await api('/business/contracts/'+contract.id+suffix,{method:project||permanent?'DELETE':'POST'})
+  selected.value=null
+  await load()
+  if(!permanent)await show(contract.id)
+  notice.value=project?'已删除项目 '+project.project_no:permanent?'已删除合同并释放编号 '+contract.contract_no:'已注销合同，编号仍保留'
+ }catch(e){removalError.value=e.message}
+ finally{busy.value=false}
+}
 async function releaseNumberReservation(reservation=numberReservation.value){
  if(!reservation?.id)return
  try{await api('/business/number-reservations/'+encodeURIComponent(reservation.id),{method:'DELETE'})}catch{}
@@ -228,7 +255,7 @@ async function save(){
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function beginEdit(){
- if(!selected.value)return
+ if(!selected.value||selected.value.cancelled_at)return
  editFiles.value=[]
  error.value='';editForm.value={
   title:pendingBlank.value?'':selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',customerId:selected.value.customer_id==null?'':String(selected.value.customer_id),
@@ -319,7 +346,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div class="table-wrap m-desktop-only"><table class="contract-table">
    <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
    <tbody><tr v-for="r in rows" :key="r.id">
-    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}}</td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
+    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}} <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
     <td><div class="contract-service-tags"><span v-for="name in serviceLabels(r)" :key="name" class="contract-service-tag">{{name}}</span></div></td><td class="contract-money">{{money(r.amount)}}</td><td>{{r.intermediary_names||'公司自主签订'}}</td><td>{{r.file_count||0}} 个</td>
     <td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
    </tr></tbody>
@@ -330,7 +357,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <div v-if="rows.length" class="m-card-list">
     <article v-for="r in rows" :key="'m-'+r.id" class="m-card">
      <div class="m-card-head">
-      <h4 class="m-card-title">{{r.title}}</h4>
+      <h4 class="m-card-title">{{r.title}} <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></h4>
       <span v-if="r.customer_name" class="contract-service-tag">{{serviceLabels(r)[0]||'合同'}}</span>
       <span v-else class="contract-pending-tag">甲方待确认</span>
      </div>
@@ -348,7 +375,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
       <div class="m-card-kv"><span>中间人 / 附件</span><b>{{r.intermediary_names||'自主签订'}} · {{r.file_count||0}} 份</b></div>
      </div>
      <div class="m-card-actions">
-      <button v-if="can('contract:write')" type="button" class="secondary-button" @click="editFromRow(r,$event)">编辑</button>
+      <button v-if="!r.cancelled_at&&can('contract:write')" type="button" class="secondary-button" @click="editFromRow(r,$event)">编辑</button>
       <button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button>
      </div>
     </article>
@@ -409,12 +436,13 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 <ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
  <div class="contract-detail">
-  <div v-if="selected.blank_batch">
+  <p v-if="selected.cancelled_at" class="cancelled-tag">已注销 · {{date(selected.cancelled_at)}} · 编号保留至永久删除</p>
+  <div v-else-if="selected.blank_batch">
    <p>{{pendingBlank?'待寄回':'已寄回 · '+date(selected.blank_returned_at)}} · 项目负责人 {{selected.blank_manager}}（{{selected.blank_manager_certificate}}） · 技术负责人 {{selected.blank_technical}}（{{selected.blank_technical_certificate}}）</p>
    <button v-if="pendingBlank&&can('contract:write')&&can('partner:read')" class="secondary-button" :disabled="busy" @click="reprint">下载同批待寄回 Word</button>
   </div>
-  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">{{pendingBlank?'寄回登记':'编辑合同'}}</button></div>
-  <p v-if="!pendingBlank&&!selected.customer_id" class="muted">甲方待确认：对应项目已经自动创建；补充甲方后，项目甲方会同步更新。</p>
+  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="!selected.cancelled_at&&can('contract:write')" type="button" class="secondary-button" @click="beginEdit">{{pendingBlank?'寄回登记':'编辑合同'}}</button></div>
+  <p v-if="!selected.cancelled_at&&!pendingBlank&&!selected.customer_id" class="muted">甲方待确认：对应项目已经自动创建；补充甲方后，项目甲方会同步更新。</p>
   <dl class="contract-fields">
    <div><dt>系统合同编号</dt><dd>{{selected.contract_no}}</dd></div><div><dt>其他编号</dt><dd>{{selected.external_contract_no||'—'}}</dd></div>
    <div><dt>甲方</dt><dd><span v-if="selected.customer_name">{{selected.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
@@ -434,13 +462,22 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </section>
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>关联合同项目</h4><span>{{selected.projects?.length||0}} 个</span></div>
    <div v-if="selected.projects?.length" class="contract-project-list">
-    <button v-for="p in selected.projects" :key="p.id" type="button" class="contract-project-row" @click="openProject(p)"><b>{{p.project_no}}</b><span>{{p.name}}</span><small>{{p.status}}</small></button>
+    <div v-for="p in selected.projects" :key="p.id" class="linked-project">
+     <button type="button" class="contract-project-row" @click="openProject(p)"><b>{{p.project_no}}</b><span>{{p.name}}</span><small>{{p.status}}</small></button>
+     <button v-if="can('contract:write')&&can('project:write')" class="secondary-button removal-btn" :disabled="busy" @click="removeRecord(p)">删除项目</button>
+    </div>
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
-  <div class="contract-detail-actions">
+  <div v-if="!selected.cancelled_at" class="contract-detail-actions">
    <button v-if="can('contract:write')&&!pendingBlank&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
   </div>
+  <section v-if="can('contract:write')" class="removal-section">
+   <p v-if="removalError" role="alert" class="message error">{{removalError}}</p>
+   <p class="muted" v-if="selected.projects?.length">请先删除关联项目，再注销合同。{{can('project:write')?'':'删除项目需要项目管理权限。'}}</p>
+   <p class="muted" v-else>{{selected.cancelled_at?'永久删除后，合同编号可重新分配。':'注销后保留编号，永久删除需再次确认。'}}</p>
+   <button type="button" class="secondary-button removal-btn" :disabled="busy||!!selected.projects?.length" @click="removeRecord()">{{selected.cancelled_at?'永久删除合同':'注销合同'}}</button>
+  </section>
  </div>
 </ModalDialog>
 <ModalDialog v-if="pickingDraft" title="快速生成维保合同" @close="startDraft(null)">
@@ -481,6 +518,14 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 </template>
 <style scoped>
+.linked-project{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.cancelled-tag,.secondary-button.removal-btn{color:var(--erp-danger)}
+.cancelled-tag{font-size:13px;font-weight:600}
+.removal-section{margin-top:18px;padding-top:14px;border-top:1px solid var(--erp-border);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.removal-section p{margin:0;font-size:13px}
+.removal-section [role=alert]{width:100%}
+.secondary-button.removal-btn{white-space:nowrap}
+.secondary-button.removal-btn:disabled{opacity:.5;cursor:not-allowed}
 .draft-picker{display:grid;gap:14px;padding:20px;grid-template-columns:minmax(0,1fr)}
 .draft-picker form{display:flex;gap:8px}
 .draft-picker input{min-width:0;flex:1;border:1px solid var(--erp-border);border-radius:8px;padding:10px}

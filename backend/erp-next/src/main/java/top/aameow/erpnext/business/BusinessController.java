@@ -368,6 +368,7 @@ public class BusinessController {
     @PutMapping("/contracts/{id}") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> updateContract(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
         Map<String,Object> current=one("SELECT * FROM erp_contract WHERE id=? FOR UPDATE",id);
+        if(current.get("cancelled_at")!=null)throw new ResponseStatusException(HttpStatus.CONFLICT,"已注销合同不能编辑");
         validateContractFields(b,current);
         boolean pending=current.get("blank_batch")!=null && current.get("blank_returned_at")==null;
         if(pending!=Boolean.TRUE.equals(b.get("returnBlank")))
@@ -484,7 +485,7 @@ public class BusinessController {
         Long contract=optionalLong(b,"contractId");
         String service=val(b,"serviceType","other");
         if(contract!=null) {
-            Map<String,Object> ct=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
+            Map<String,Object> ct=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
             Long contractCustomer=optionalLong(ct,"customer_id");
             if(customer==null) customer=contractCustomer;
             else if(contractCustomer==null) {
@@ -564,7 +565,14 @@ public class BusinessController {
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name,e.full_name owner_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id WHERE ct.id=?",id));
         result.put("serviceTypes",jdbc.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,id));
         result.put("partners",jdbc.queryForList("SELECT p.id,p.name,cp.share_percent,cp.notes FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id WHERE cp.contract_id=? ORDER BY p.name",id));
-        result.put("projects",jdbc.queryForList("SELECT p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id WHERE cp.contract_id=? ORDER BY p.id DESC",id));
+        result.put("projects",jdbc.queryForList("""
+            SELECT p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type
+            FROM erp_project p LEFT JOIN erp_contract_project cp ON cp.project_id=p.id AND cp.contract_id=?
+            WHERE cp.contract_id IS NOT NULL OR p.contract_id=?
+              OR p.id IN (SELECT project_id FROM erp_maintenance_project WHERE current_contract_id=?
+                         UNION SELECT project_id FROM erp_maintenance_visit WHERE contract_id=?)
+            ORDER BY p.id DESC
+            """,id,id,id,id));
         result.put("files",jdbc.queryForList("SELECT cf.id,cf.file_id,cf.file_type,cf.title,f.original_name,f.byte_size,f.sha256 FROM erp_contract_file cf JOIN erp_file_object f ON f.id=cf.file_id WHERE cf.contract_id=? AND "+CONTRACT_ATTACHMENT+" ORDER BY cf.id DESC",id));
         return result;
     }
