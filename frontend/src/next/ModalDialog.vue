@@ -1,9 +1,7 @@
 <script setup>
 import {ref,onMounted,onBeforeUnmount,nextTick} from 'vue'
-import {useViewport} from './useViewport'
 const props=defineProps({title:{type:String,required:true},busy:Boolean,description:String,wide:Boolean,side:Boolean,origin:Object,stepped:Boolean,beforeClose:Function})
 const emit=defineEmits(['close'])
-const {isMobile}=useViewport()
 const dialog=ref(null),panel=ref(null),closing=ref(false)
 let previous,timer
 const reduced=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -38,9 +36,9 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
      <slot name="subheader"/>
      <div v-if="stepped" class="erp-dialog-scroll"><slot/></div>
      <div v-else class="erp-dialog-body-wrap"><slot/></div>
-     <slot v-if="!stepped||isMobile" name="footer"/>
+     <slot v-if="!stepped" name="footer"/>
     </section>
-    <slot v-if="stepped&&!isMobile" name="footer"/>
+    <slot v-if="stepped" name="footer"/>
    </div>
   </dialog>
  </Teleport>
@@ -79,6 +77,8 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
  .erp-dialog-header{flex-shrink:0;position:static;padding:12px 16px 14px;align-items:center}
  .erp-dialog-header h2{font-size:17px}
  .erp-dialog-close{width:44px;height:44px;border-radius:12px}
+ .erp-dialog-layout.with-dock{align-items:center;gap:10px}
+ .erp-dialog.wide .with-dock .erp-dialog-panel{border-radius:20px;border-bottom:1px solid var(--erp-border);width:calc(100% - 20px)}
  .erp-dialog-body-wrap,.erp-dialog-scroll{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
  .erp-dialog-panel>:last-child:not(.erp-dialog-body-wrap):not(.erp-dialog-scroll){flex-shrink:0}
  .erp-dialog.entered .erp-dialog-panel{animation:erp-sheet-in .26s cubic-bezier(.2,.8,.2,1) both}
