@@ -93,7 +93,7 @@ public class PartnerMaintenanceController {
     }
     @PostMapping("/contracts/{id}/projects") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> linkProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? FOR UPDATE",id);long project=Long.parseLong(req(b,"projectId"));
+        Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",id);long project=Long.parseLong(req(b,"projectId"));
         Map<String,Object> p=one("SELECT id,customer_id,contract_id,service_type FROM erp_project WHERE id=? FOR UPDATE",project);
         if(!Objects.equals(((Number)c.get("customer_id")).longValue(),((Number)p.get("customer_id")).longValue()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同与项目必须属于同一客户");
         String type=b.get("relationType")==null?"service":b.get("relationType").toString();

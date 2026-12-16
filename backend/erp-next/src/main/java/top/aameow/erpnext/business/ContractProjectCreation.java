@@ -29,6 +29,8 @@ final class ContractProjectCreation {
  }
  static List<Long> createForContract(JdbcTemplate j,long cid,long actor){
   Map<String,Object> c=j.queryForMap("SELECT * FROM erp_contract WHERE id=? FOR UPDATE",cid);
+  if(c.get("blank_batch")!=null && c.get("blank_returned_at")==null)
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"空白合同寄回登记后才能创建项目");
   syncCustomerForContract(j,cid,(Long)c.get("customer_id"));
   List<String> types=j.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,cid);
   if(types.isEmpty()&&!"comprehensive".equals(c.get("service_type")))types=List.of(c.get("service_type").toString());
@@ -45,6 +47,9 @@ final class ContractProjectCreation {
    j.update("INSERT INTO erp_project(project_no,name,contract_id,customer_id,service_type,auto_from_contract,planned_start,planned_end) VALUES(?,?,?,?,?,TRUE,NULL,NULL)",
     r.number(),c.get("title"),cid,c.get("customer_id"),t);
    long pid=j.queryForObject("SELECT lastval()",Long.class);
+   if(c.get("blank_batch")!=null)
+    j.update("UPDATE erp_project SET manager_employee_id=?,technical_lead_employee_id=? WHERE id=?",
+     c.get("blank_manager_id"),c.get("blank_technical_id"),pid);
    if(!"maintenance".equals(t))j.update("""
      UPDATE erp_project SET partner_id=(SELECT min(partner_id) FROM erp_contract_partner
        WHERE contract_id=? HAVING count(*)=1) WHERE id=?

@@ -1,6 +1,19 @@
 <script setup>
 import { similarProjects, matchSummary } from './project-match.mjs'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import BlankMaintenance from './BlankMaintenance.vue'
+const blankOpen=ref(false),editFiles=ref([])
+const pendingBlank=computed(()=>selected.value?.blank_batch&&!selected.value.blank_returned_at)
+async function reprint(){
+ busy.value=true
+ try{await api('/business/blank-maintenance/'+selected.value.blank_batch,{download:'待寄回维保合同.zip'})}
+ catch(e){error.value=e.message}finally{busy.value=false}
+}
+function refreshBlanks(){
+ q.value=''
+ if(activeType.value==='maintenance')load()
+ else activeType.value='maintenance'
+}
 import MaintenanceDraft from './MaintenanceDraft.vue'
 const draftSource=ref(null), pickingDraft=ref(false), draftQuery=ref('')
 const matches=ref([]), draftLoading=ref(false), draftError=ref('')
@@ -15,7 +28,7 @@ async function findSource(id){
   if(id){
    if(!result.serviceTypes?.includes('maintenance'))throw new Error('请选择含维保服务的合同')
    startDraft(result)
-  }else matches.value=result
+  }else matches.value=result.filter(r=>!r.blank_batch||r.blank_returned_at)
  }catch(e){if(request===draftRequest)draftError.value=e.message}
  finally{if(request===draftRequest)draftLoading.value=false}
 }
@@ -216,8 +229,9 @@ async function save(){
 }
 function beginEdit(){
  if(!selected.value)return
+ editFiles.value=[]
  error.value='';editForm.value={
-  title:selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',customerId:selected.value.customer_id==null?'':String(selected.value.customer_id),
+  title:pendingBlank.value?'':selected.value.title||'',externalContractNo:selected.value.external_contract_no||'',customerId:selected.value.customer_id==null?'':String(selected.value.customer_id),
   amount:String(selected.value.amount??'0')
  }
  editOpen.value=true
@@ -237,6 +251,16 @@ async function saveEdit(){
  busy.value=true;error.value=''
  try{
   const body={...editForm.value,customerId:editForm.value.customerId||null}
+  if(pendingBlank.value){
+   if(!body.customerId)throw new Error('寄回登记请选择甲方')
+   body.returnBlank=true
+  }
+  body.fileIds=[]
+  for(const file of editFiles.value){
+   const fd=new FormData()
+   fd.append('file',file)
+   body.fileIds.push((await api('/files',{method:'POST',body:fd})).id)
+  }
   if(body.externalContractNo==='')body.externalContractNo=null
   await api('/business/contracts/'+selected.value.id,{method:'PUT',body:JSON.stringify(body)})
   editOpen.value=false
@@ -283,6 +307,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <div class="contract-tools">
    <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load">
    <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
+   <button v-if="can('contract:write')&&can('partner:read')" type="button" class="secondary-button" @click="blankOpen=true">批量空白维保合同</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button quick-draft" @click="pickDraft">快速生成合同</button>
    <button v-if="can('contract:write')" type="button" class="primary-button m-desktop-only" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button>
   </div>
@@ -384,8 +409,12 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 <ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
  <div class="contract-detail">
-  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">编辑合同</button></div>
-  <p v-if="!selected.customer_id" class="muted">甲方待确认：对应项目已经自动创建；补充甲方后，项目甲方会同步更新。</p>
+  <div v-if="selected.blank_batch">
+   <p>{{pendingBlank?'待寄回':'已寄回 · '+date(selected.blank_returned_at)}} · 项目负责人 {{selected.blank_manager}}（{{selected.blank_manager_certificate}}） · 技术负责人 {{selected.blank_technical}}（{{selected.blank_technical_certificate}}）</p>
+   <button v-if="pendingBlank&&can('contract:write')&&can('partner:read')" class="secondary-button" :disabled="busy" @click="reprint">下载同批待寄回 Word</button>
+  </div>
+  <div class="contract-detail-head"><div><h3>{{selected.title}}</h3><p>{{(selected.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')}} · {{selected.customer_name||'甲方待确认'}}</p></div><button v-if="can('contract:write')" type="button" class="secondary-button" @click="beginEdit">{{pendingBlank?'寄回登记':'编辑合同'}}</button></div>
+  <p v-if="!pendingBlank&&!selected.customer_id" class="muted">甲方待确认：对应项目已经自动创建；补充甲方后，项目甲方会同步更新。</p>
   <dl class="contract-fields">
    <div><dt>系统合同编号</dt><dd>{{selected.contract_no}}</dd></div><div><dt>其他编号</dt><dd>{{selected.external_contract_no||'—'}}</dd></div>
    <div><dt>甲方</dt><dd><span v-if="selected.customer_name">{{selected.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></dd></div><div><dt>中间人</dt><dd>{{selected.partners?.length?selected.partners.map(p=>p.name).join('、'):'公司自主签订'}}</dd></div>
@@ -409,7 +438,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
   <div class="contract-detail-actions">
-   <button v-if="can('contract:write')&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
+   <button v-if="can('contract:write')&&!pendingBlank&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
   </div>
  </div>
@@ -432,18 +461,20 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </div>
  </section>
 </ModalDialog>
+<BlankMaintenance v-if="blankOpen" :partners="partners" @created="refreshBlanks" @close="blankOpen=false"/>
 <MaintenanceDraft v-if="draftSource" :contract="draftSource" @close="draftSource=null"/>
-<FormDialog v-if="editOpen" title="编辑合同资料" :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
+<FormDialog v-if="editOpen" :title="pendingBlank?'寄回登记 · '+selected.contract_no:'编辑合同资料'"  :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
  <template #default="{step,finish}"><form @submit.prevent="finish(saveEdit)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>
    <label>其他编号（选填）<input v-model.trim="editForm.externalContractNo" maxlength="160"></label>
    <label class="wide">合同名称<input v-model.trim="editForm.title" required maxlength="240"></label>
-   <div class="wide"><label>甲方（可暂不指定）</label><SearchSelect v-model="editForm.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/></div>
+   <div class="wide"><label>{{pendingBlank?'甲方（必选）':'甲方（可暂不指定）'}}</label><SearchSelect v-model="editForm.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/></div>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>
    <label>消防服务类型<input :value="(selected?.serviceTypes||[]).map(x=>serviceNames[x]||x).join('、')" disabled></label>
+   <FileDropzone v-if="can('file:upload')" class="wide" label="追加签署附件" :model-value="editFiles" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="editFiles=$event"/>
    <button type="submit" class="primary-button" :disabled="busy">保存合同资料</button>
   </div>
  </form></template>

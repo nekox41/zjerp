@@ -302,23 +302,7 @@ public class BusinessController {
             jdbc.update("INSERT INTO erp_contract_partner(contract_id,partner_id,share_percent) VALUES(?,?,0) ON CONFLICT (contract_id,partner_id) DO NOTHING",id,partnerId);
             jdbc.update("UPDATE erp_contract SET signing_source='partner',partner_share_percent=0 WHERE id=?",id);
         }
-        LinkedHashSet<Long> fileIds=new LinkedHashSet<>();
-        Long singleFile=optionalLong(b,"fileId");
-        if(singleFile!=null)fileIds.add(singleFile);
-        Object rawFiles=b.get("fileIds");
-        if(rawFiles instanceof Collection<?> collection){
-            for(Object value:collection)if(value!=null&&!value.toString().isBlank())fileIds.add(Long.valueOf(value.toString()));
-        }
-        if(!fileIds.isEmpty()){
-            if(a.getAuthorities().stream().noneMatch(x->x.getAuthority().equals("file:upload")))
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"没有上传合同文件权限");
-            for(Long fileId:fileIds){
-                Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=? FOR UPDATE",fileId);
-                if(!(f.get("uploaded_by") instanceof Number n)||n.longValue()!=actor(a))
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能关联自己上传的文件");
-                jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,created_by) VALUES(?,?,'contract',?)",id,fileId,actor(a));
-            }
-        }
+        attachFiles(id,b,a);
         Set<Long> links=new TreeSet<>();
         Long legacy=optionalLong(b,"existingProjectId");
         if(legacy!=null) links.add(legacy);
@@ -350,6 +334,25 @@ public class BusinessController {
         result.put("serviceTypes",serviceTypes);
         return result;
     }
+    private void attachFiles(long id,Map<String,Object> b,Authentication a){
+        LinkedHashSet<Long> fileIds=new LinkedHashSet<>();
+        Long singleFile=optionalLong(b,"fileId");
+        if(singleFile!=null)fileIds.add(singleFile);
+        Object rawFiles=b.get("fileIds");
+        if(rawFiles instanceof Collection<?> collection){
+            for(Object value:collection)if(value!=null&&!value.toString().isBlank())fileIds.add(Long.valueOf(value.toString()));
+        }
+        if(!fileIds.isEmpty()){
+            if(a.getAuthorities().stream().noneMatch(x->x.getAuthority().equals("file:upload")))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"没有上传合同文件权限");
+            for(Long fileId:fileIds){
+                Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=? FOR UPDATE",fileId);
+                if(!(f.get("uploaded_by") instanceof Number n)||n.longValue()!=actor(a))
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能关联自己上传的文件");
+                jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,created_by) VALUES(?,?,'contract',?)",id,fileId,actor(a));
+            }
+        }
+    }
     private List<String> readContractServiceTypes(Map<String,Object> body){
         Object raw=body.get("serviceTypes");LinkedHashSet<String> types=new LinkedHashSet<>();
         if(raw instanceof Collection<?> values){for(Object value:values){if(value==null||value.toString().isBlank())continue;String type=value.toString().trim();ContractProjectCreation.requireType(type);types.add(type);}}
@@ -366,6 +369,15 @@ public class BusinessController {
     public Map<String,Object> updateContract(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
         Map<String,Object> current=one("SELECT * FROM erp_contract WHERE id=? FOR UPDATE",id);
         validateContractFields(b,current);
+        boolean pending=current.get("blank_batch")!=null && current.get("blank_returned_at")==null;
+        if(pending!=Boolean.TRUE.equals(b.get("returnBlank")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"合同登记状态已变化，请刷新后重新核对");
+        if(pending){
+            if(optionalLong(b,"customerId")==null || required(b,"title").equals(current.get("title")))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"寄回登记请填写正式合同名称并选择甲方");
+            jdbc.update("UPDATE erp_contract SET status='active',blank_returned_at=CURRENT_TIMESTAMP WHERE id=?",id);
+        }
+        attachFiles(id,b,a);
         if(b.containsKey("title"))required(b,"title");
         Long owner=optionalLong(b,"ownerEmployeeId");
         if(b.containsKey("ownerEmployeeId")&&owner!=null)one("SELECT id FROM erp_employee WHERE id=?",owner);
@@ -373,7 +385,7 @@ public class BusinessController {
         Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):(current.get("customer_id") instanceof Number n?n.longValue():null);
         if(b.containsKey("customerId")&&customer!=null&&!Objects.equals(customer,optionalLong(current,"customer_id")))
             one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
-        jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(?,amount),currency=COALESCE(?,currency),notes=COALESCE(?,notes) WHERE id=?",
+        jdbc.update("UPDATE erp_contract SET title=COALESCE(?,title),contract_type=COALESCE(?,contract_type),amount=COALESCE(CAST(? AS numeric),amount),currency=COALESCE(?,currency),notes=COALESCE(?,notes) WHERE id=?",
             b.get("title"),b.get("contractType"),b.get("amount"),b.get("currency"),b.get("notes"),id);
         if(b.containsKey("customerId"))jdbc.update("UPDATE erp_contract SET customer_id=? WHERE id=?",customer,id);
         if(b.containsKey("ownerEmployeeId"))jdbc.update("UPDATE erp_contract SET owner_employee_id=? WHERE id=?",owner,id);
@@ -472,7 +484,7 @@ public class BusinessController {
         Long contract=optionalLong(b,"contractId");
         String service=val(b,"serviceType","other");
         if(contract!=null) {
-            Map<String,Object> ct=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? FOR UPDATE",contract);
+            Map<String,Object> ct=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
             Long contractCustomer=optionalLong(ct,"customer_id");
             if(customer==null) customer=contractCustomer;
             else if(contractCustomer==null) {
