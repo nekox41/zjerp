@@ -196,6 +196,23 @@ async function closeCreate(){
  form.value=blank();files.value=[];uploadedFileIds.value=[]
 }
 function updateFiles(next){files.value=next;uploadedFileIds.value=[]}
+async function createEditCustomer(name,choose){
+ if(!name||busy.value||!can('customer:write'))return
+ busy.value=true
+ error.value=''
+ try{
+  if(name.length>240)throw new Error('甲方名称不能超过 240 个字符')
+  // 初始列表只加载最近 500 条，创建前再核对同名甲方。
+  const matches=await api('/business/customers?q='+encodeURIComponent(name))
+  const same=matches.filter(c=>c.name.trim().toLowerCase()===name.toLowerCase())
+  let customer=same.find(c=>c.status==='active')
+  if(!customer&&same.length)throw new Error('同名甲方已停用，请先在甲方管理中启用')
+  if(!customer)customer=await api('/business/customers',{method:'POST',body:JSON.stringify({name})})
+  customers.value=[customer,...customers.value.filter(c=>c.id!==customer.id)]
+  choose(customer)
+ }catch(e){error.value=e.message}
+ finally{busy.value=false}
+}
 async function createCustomer(){
  if(creatingRelated.value)return
  creatingRelated.value=true;relatedError.value=''
@@ -506,7 +523,14 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>
    <label>其他编号（选填）<input v-model.trim="editForm.externalContractNo" maxlength="160"></label>
    <label class="wide">合同名称<input v-model.trim="editForm.title" required maxlength="240"></label>
-   <div class="wide"><label>{{pendingBlank?'甲方（必选）':'甲方（可暂不指定）'}}</label><SearchSelect v-model="editForm.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/></div>
+   <div class="wide">
+    <label>甲方</label>
+    <SearchSelect v-model="editForm.customerId" :options="customers" :maxlength="240" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方">
+     <template #no-results="{query,choose}">
+      没有匹配的结果<template v-if="query&&can('customer:write')&&can('customer:read')">，是否直接<button type="button" class="create-edit-customer" :disabled="busy" @mousedown.prevent @click="createEditCustomer(query,choose)">{{busy?'处理中…':'新建'}}</button></template>
+     </template>
+    </SearchSelect>
+   </div>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
    <label>合同金额<input v-model="editForm.amount" type="number" min="0" step="0.01" required></label>
@@ -518,6 +542,8 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </FormDialog>
 </template>
 <style scoped>
+.create-edit-customer{border:0;background:transparent;color:var(--erp-accent);font:inherit;font-weight:700;cursor:pointer;padding:4px 2px;text-decoration:underline;text-underline-offset:3px}
+.create-edit-customer:disabled{cursor:wait}
 .linked-project{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 .cancelled-tag,.secondary-button.removal-btn{color:var(--erp-danger)}
 .cancelled-tag{font-size:13px;font-weight:600}

@@ -213,7 +213,7 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
   <div ref="list" class="search-select-options" :style="position" role="listbox" :aria-multiselectable="multiple">
    <button v-if="allowEmpty" type="button" class="search-select-option search-select-empty" @mousedown.prevent @click="clear">{{emptyLabel}}</button>
    <button v-for="(option,index) in filtered" :class="{highlighted:index===highlighted}" :key="keyOf(option.id)" type="button" role="option" :aria-selected="chosen(option)" class="search-select-option" @mousedown.prevent @click="choose(option)">{{multiple&&chosen(option)?'✓ ':''}}{{option.name}}</button>
-   <p v-if="!filtered.length" class="search-select-no-results">没有匹配的结果</p>
+   <p v-if="!filtered.length" class="search-select-no-results"><slot name="no-results" :query="query.trim()" :choose="choose">没有匹配的结果</slot></p>
   </div>
   </Teleport>
   <Teleport v-if="mobileOpened&&!disabled&&isMobile" to="body">
@@ -262,7 +262,7 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
         <span>{{option.name}}</span>
         <i v-if="chosen(option)" aria-hidden="true">✓</i>
        </button>
-       <p v-if="!filtered.length" class="ss-mobile-no-results">没有匹配的结果</p>
+       <p v-if="!filtered.length" class="ss-mobile-no-results"><slot name="no-results" :query="query.trim()" :choose="choose">没有匹配的结果</slot></p>
       </div>
      </section>
     </div>
