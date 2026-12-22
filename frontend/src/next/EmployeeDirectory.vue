@@ -4,16 +4,21 @@ import {api,downloadEmployeeDocument} from './api'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
+import TablePager from './TablePager.vue'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:Object})
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const canEdit=computed(()=>props.permissions.includes('employee:write'))
 const rows=ref([]),q=ref(''),type=ref(''),loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
+const page=ref(1),pageSize=ref(20)
+const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return rows.value.slice(start,start+pageSize.value)})
+watch(pageSize,()=>{page.value=1})
+watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({})
 const labels={operator:'操作员',engineer:'工程师'},genders={male:'男',female:'女'}
 const blank=()=>({fullName:'',gender:'',age:'',employeeType:'operator',idNumber:'',phone:'',certificateNo:'',extraFields:[],documents:[],certificateFiles:[],identityFiles:[]})
-async function load(){
+async function load(resetPage=false){
  loading.value=true;error.value=''
- try{rows.value=await api('/business/employees?q='+encodeURIComponent(q.value)+'&type='+encodeURIComponent(type.value))}
+ try{rows.value=await api('/business/employees?q='+encodeURIComponent(q.value)+'&type='+encodeURIComponent(type.value));if(resetPage)page.value=1}
  catch(e){error.value=e.message}finally{loading.value=false}
 }
 async function removeEmployee(record){
@@ -86,18 +91,18 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 <section class="panel employee-page">
  <div class="employee-toolbar"><div><h3>员工列表 <span class="muted">· {{rows.length}} 人</span></h3><p>现场操作员与工程师的制文资料档案。</p></div>
  <div class="employee-actions">
-  <select v-model="type" aria-label="员工类型" @change="load"><option value="">全部类型</option><option value="operator">操作员</option><option value="engineer">工程师</option></select>
-  <input v-model="q" aria-label="搜索员工" placeholder="搜索姓名、手机或证书编号" @keyup.enter="load">
-  <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
+  <select v-model="type" aria-label="员工类型" @change="load(true)"><option value="">全部类型</option><option value="operator">操作员</option><option value="engineer">工程师</option></select>
+  <input v-model="q" aria-label="搜索员工" placeholder="搜索姓名、手机或证书编号" @keyup.enter="load(true)">
+  <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
   <button v-if="canEdit" type="button" class="primary-button m-desktop-only" @click="edit()">＋ 新建员工</button>
  </div></div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
- <div class="table-wrap m-desktop-only"><table class="employee-table"><thead><tr><th>姓名</th><th>性别</th><th>年龄</th><th>类型</th><th>手机号码</th><th>证书编号</th><th>操作</th></tr></thead>
- <tbody><tr v-for="r in rows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b>{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td>{{r.certificate_no||'—'}}</td><td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
+ <div class="table-wrap m-desktop-only"><table class="employee-table"><thead><tr><th>姓名</th><th>性别</th><th>年龄</th><th>类型</th><th>手机号码</th><th>证书编号</th><th class="employee-col-action">操作</th></tr></thead>
+ <tbody><tr v-for="r in pagedRows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b class="employee-ellipsis" :title="r.full_name">{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
  <div v-if="!rows.length" class="employee-empty"><b>{{loading?'正在加载…':'暂无员工记录'}}</b><p v-if="!loading&&canEdit">点击右上角「新建员工」添加第一份档案。</p></div></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
-   <article v-for="r in rows" :key="'me-'+r.id" class="m-card">
+   <article v-for="r in pagedRows" :key="'me-'+r.id" class="m-card">
     <div class="m-card-head">
      <div class="m-card-title-wrap"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><h4 class="m-card-title">{{r.full_name}}</h4></div>
      <span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span>
@@ -112,6 +117,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   </div>
   <div v-else class="employee-empty"><b>{{loading?'正在加载…':'暂无员工记录'}}</b><p v-if="!loading&&canEdit">点击上方「＋ 新建」添加第一份档案。</p></div>
  </div>
+ <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="员工列表分页"/>
 </section>
 <ModalDialog v-if="detail" :title="detail.full_name+' · 员工档案'" :origin="origin" wide :busy="busy" @close="detail=null">
  <div class="employee-detail">
@@ -154,7 +160,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .employee-delete.secondary-button{margin-left:6px;color:var(--erp-danger,#c03936)}
 .employee-delete.secondary-button:hover{border-color:currentColor}
 .employee-page{min-height:calc(100dvh - 142px);padding:24px;display:flex;flex-direction:column;gap:22px}.employee-toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.employee-toolbar h3{font-size:19px;margin:0 0 6px}.employee-toolbar p{font-size:13px;color:var(--erp-muted);margin:0}.employee-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.employee-actions input,.employee-actions select{border:1px solid var(--erp-border);padding:11px 13px;border-radius:10px}.employee-actions input{min-width:210px}
-.employee-table{width:100%;white-space:nowrap}.employee-table th,.employee-table td{padding:16px 12px;text-align:left}.employee-table tbody tr{transition:background .18s}.employee-table tbody tr:hover{background:var(--erp-subtle)}.employee-name{display:flex;align-items:center;gap:10px}.employee-avatar{width:34px;height:34px;display:grid;place-items:center;background:var(--erp-accent-soft);color:var(--erp-accent);border-radius:12px;font-weight:700}.employee-type{background:var(--erp-subtle);border-radius:7px;padding:5px 9px;font-size:12px}.employee-type.engineer{color:var(--erp-accent);background:var(--erp-accent-soft)}
+.employee-table{width:100%;min-width:760px;table-layout:fixed}.employee-table th,.employee-table td{padding:12px 10px;text-align:left;vertical-align:middle}.employee-table th:last-child,.employee-table td:last-child{width:156px;text-align:center}.employee-table tbody tr{transition:background .18s}.employee-table tbody tr:hover{background:var(--erp-subtle)}.employee-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.employee-col-action{position:sticky;right:0;background:var(--erp-surface);box-shadow:-6px 0 12px -10px rgba(15,23,42,.22);white-space:nowrap;z-index:1}.employee-table th.employee-col-action{background:var(--erp-subtle);z-index:2}.employee-table tbody tr:hover .employee-col-action{background:var(--erp-subtle)}.employee-name{display:flex;align-items:center;gap:10px}.employee-avatar{width:34px;height:34px;display:grid;place-items:center;background:var(--erp-accent-soft);color:var(--erp-accent);border-radius:12px;font-weight:700}.employee-type{background:var(--erp-subtle);border-radius:7px;padding:5px 9px;font-size:12px}.employee-type.engineer{color:var(--erp-accent);background:var(--erp-accent-soft)}
 .employee-empty{text-align:center;padding:70px 12px;color:var(--erp-muted)}.employee-empty p{font-size:13px}.employee-detail{padding:20px 26px}.employee-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}.employee-detail h4{margin:12px 0}.employee-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:0 0 24px}.employee-fields dt{color:var(--erp-muted);font-size:12px;margin-bottom:5px}.employee-fields dd{margin:0;overflow-wrap:anywhere;font-size:14px;white-space:pre-wrap}.employee-docs,.employee-upload{padding:14px;border:1px solid var(--erp-border);border-radius:12px;margin-bottom:12px}.employee-document{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--erp-border);font-size:13px}.employee-document:last-child{border-bottom:0}.employee-document span{overflow-wrap:anywhere;min-width:0}.employee-document button{flex-shrink:0}.employee-extra{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;align-items:end;gap:8px}.employee-extra button{margin-bottom:2px}
 @media(max-width:767.98px){.employee-page{padding:12px;min-height:auto;gap:14px;min-width:0;max-width:100%}.employee-fields{grid-template-columns:minmax(0,1fr)}.employee-actions{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.employee-actions select{grid-column:1/-1;width:100%}.employee-actions input{min-width:0;max-width:none;width:100%;box-sizing:border-box}.employee-detail{padding:16px}.employee-extra{grid-template-columns:minmax(0,1fr)}}
 </style>

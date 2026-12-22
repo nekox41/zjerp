@@ -6,6 +6,7 @@ import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
 import ProjectDelivery from './ProjectDelivery.vue'
 import LegacyProjectDocuments from './LegacyProjectDocuments.vue'
+import TablePager from './TablePager.vue'
 import { api } from './api'
 
 const props = defineProps({
@@ -56,6 +57,10 @@ const partnerName = p => p.partner_id == null ? '无' : partnerNames.value.get(S
 const areaLabel = p => p.area_sqm == null ? '—' : Number(p.area_sqm).toLocaleString('zh-CN')+' ㎡'
 let listRequest = 0
 const rows = ref([])
+const page = ref(1), pageSize = ref(20)
+const pagedRows = computed(() => { const start = (page.value - 1) * pageSize.value; return rows.value.slice(start, start + pageSize.value) })
+watch(pageSize, () => { page.value = 1 })
+watch(() => rows.value.length, n => { const max = Math.max(1, Math.ceil(n / pageSize.value)); if (page.value > max) page.value = max })
 
 const loading = ref(false)
 const busy = ref(false)
@@ -536,7 +541,7 @@ onMounted(async () => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="p in rows" :key="p.id">
+            <tr v-for="p in pagedRows" :key="p.id">
               <td class="mp-number">
                 <button
                   type="button"
@@ -572,7 +577,7 @@ onMounted(async () => {
       </div>
       <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -609,6 +614,7 @@ onMounted(async () => {
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
       </div>
+      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
     </section>
 
     <section v-else class="mp-workspace">
@@ -690,7 +696,7 @@ onMounted(async () => {
           </div>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -724,6 +730,7 @@ onMounted(async () => {
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
       </div>
+      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
     </section>
 
         <section v-if="can('service:read')" class="panel mp-panel">
@@ -748,7 +755,7 @@ onMounted(async () => {
           <p v-else class="mp-hint">尚未建立服务工作包，可前往「技术服务交付」创建并推进现场服务、照片与报告。</p>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -782,6 +789,7 @@ onMounted(async () => {
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
       </div>
+      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
     </section>
 
         <section class="panel mp-panel">
@@ -804,7 +812,7 @@ onMounted(async () => {
           <p v-else class="mp-hint">当前项目暂无问题清单记录。</p>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -838,6 +846,7 @@ onMounted(async () => {
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
       </div>
+      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
     </section>
 
         <section class="panel mp-panel">
@@ -849,7 +858,7 @@ onMounted(async () => {
           </div>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -883,12 +892,13 @@ onMounted(async () => {
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
       </div>
+      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
     </section>
       </template>
       <div v-else class="panel mp-empty-workspace">请先在「其他技术服务」标签页选择一个项目，打开项目工作台。</div>
       <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -922,6 +932,7 @@ onMounted(async () => {
           <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
         </div>
       </div>
+      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
     </section>
   </section>
 

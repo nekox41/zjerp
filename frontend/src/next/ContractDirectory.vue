@@ -61,6 +61,33 @@ const initialType=serviceCategories.some(x=>x.id===props.destination?.serviceTyp
 const activeType=ref(initialType),q=ref(''),rows=ref([]),customers=ref([]),partners=ref([]),projects=ref([])
 const selectedServiceTypes=ref(['maintenance']),changingServiceSelection=ref(false)
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
+const page=ref(1),pageSize=ref(20),pageSizeOptions=[10,20,50,100]
+const totalRows=computed(()=>rows.value.length)
+const totalPages=computed(()=>Math.max(1,Math.ceil(totalRows.value/pageSize.value)))
+const pagedRows=computed(()=>{
+ const current=Math.min(page.value,totalPages.value)
+ const start=(current-1)*pageSize.value
+ return rows.value.slice(start,start+pageSize.value)
+})
+const pageStart=computed(()=>totalRows.value?(Math.min(page.value,totalPages.value)-1)*pageSize.value+1:0)
+const pageEnd=computed(()=>Math.min(totalRows.value,Math.min(page.value,totalPages.value)*pageSize.value))
+const visiblePages=computed(()=>{
+ const total=totalPages.value,current=Math.min(page.value,total)
+ if(total<=7)return Array.from({length:total},(_,i)=>i+1)
+ const pages=[1]
+ const left=Math.max(2,current-1),right=Math.min(total-1,current+1)
+ if(left>2)pages.push('…')
+ for(let i=left;i<=right;i++)pages.push(i)
+ if(right<total-1)pages.push('…')
+ pages.push(total)
+ return pages
+})
+function goPage(next){
+ const target=Math.min(Math.max(1,next),totalPages.value)
+ if(target!==page.value)page.value=target
+}
+watch(pageSize,()=>{page.value=1})
+watch(totalPages,max=>{if(page.value>max)page.value=max})
 const selected=ref(null),origin=ref(null),createOpen=ref(false),editOpen=ref(false)
 const files=ref([]),uploadedFileIds=ref([])
 const numberReservation=ref(null),reservingNumber=ref(false)
@@ -118,11 +145,12 @@ async function loadAux(){
  ])
  customers.value=c;partners.value=p
 }
-async function load(){
+async function load(resetPage=false){
  loading.value=true;error.value=''
  try{
   await loadAux()
   rows.value=await api('/business/contracts?q='+encodeURIComponent(q.value)+'&serviceType='+encodeURIComponent(activeType.value==='all'?'':activeType.value))
+  if(resetPage)page.value=1
  }catch(e){error.value=e.message}finally{loading.value=false}
 }
 async function show(id,event){
@@ -324,7 +352,7 @@ async function download(file){
  try{await downloadFile(file.file_id,file.original_name)}catch(e){error.value=e.message}
 }
 function openProject(project){emit('navigate','business','projects',project.id,project.service_type)}
-watch(activeType,()=>{q.value='';if(selected.value&&activeType.value!=='all'&&!selected.value.serviceTypes?.includes(activeType.value))selected.value=null;load()})
+watch(activeType,()=>{q.value='';page.value=1;if(selected.value&&activeType.value!=='all'&&!selected.value.serviceTypes?.includes(activeType.value))selected.value=null;load(true)})
 watch([()=>form.value.title,()=>selectedServiceTypes.value],()=>{form.value.links={}})
 watch(()=>form.value.customerId,()=>{
  for(const {type,eligible} of choices.value){
@@ -349,8 +377,8 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    <button v-for="t in categories" :key="t.id" type="button" role="tab" :disabled="reservingNumber" :aria-selected="activeType===t.id" :class="{active:activeType===t.id}" @click="activeType=t.id">{{t.name}}</button>
   </div>
   <div class="contract-tools">
-   <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load">
-   <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
+   <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load(true)">
+   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
    <button v-if="can('contract:write')&&can('partner:read')" type="button" class="secondary-button" @click="blankOpen=true">批量空白维保合同</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button quick-draft" @click="pickDraft">快速生成合同</button>
    <button v-if="can('contract:write')" type="button" class="primary-button m-desktop-only" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button>
@@ -359,20 +387,37 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  <p v-if="error&&!createOpen&&!editOpen" class="message error" role="alert">{{error}}</p>
  <p v-if="notice" class="message success" role="status">{{notice}}</p>
  <section class="panel contract-table-panel">
-  <div class="contract-table-heading"><h3>{{category.name==='全部合同'?'全部合同':category.name+'合同'}}</h3><button type="button" class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
+  <div class="contract-table-heading"><div class="contract-table-title"><h3>{{category.name==='全部合同'?'全部合同':category.name+'合同'}}</h3><span v-if="totalRows" class="contract-count-badge">共 {{totalRows}} 条</span></div><button type="button" class="secondary-button" :disabled="loading" @click="load(false)">刷新</button></div>
   <div class="table-wrap m-desktop-only"><table class="contract-table">
-   <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th>合同金额</th><th>中间人</th><th>附件</th><th>操作</th></tr></thead>
-   <tbody><tr v-for="r in rows" :key="r.id">
-    <td class="contract-number">{{r.contract_no}}</td><td>{{r.external_contract_no||'—'}}</td><td class="contract-title-cell">{{r.title}} <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td><td><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
-    <td><div class="contract-service-tags"><span v-for="name in serviceLabels(r)" :key="name" class="contract-service-tag">{{name}}</span></div></td><td class="contract-money">{{money(r.amount)}}</td><td>{{r.intermediary_names||'公司自主签订'}}</td><td>{{r.file_count||0}} 个</td>
-    <td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
+   <colgroup>
+    <col class="col-no">
+    <col class="col-ext">
+    <col class="col-title">
+    <col class="col-customer">
+    <col class="col-service">
+    <col class="col-money">
+    <col class="col-partner">
+    <col class="col-files">
+    <col class="col-action">
+   </colgroup>
+   <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th class="num-col">合同金额</th><th>中间人</th><th class="num-col">附件</th><th class="contract-col-action">操作</th></tr></thead>
+   <tbody><tr v-for="r in pagedRows" :key="r.id">
+    <td class="contract-number" :title="r.contract_no">{{r.contract_no}}</td>
+    <td class="contract-ellipsis" :title="r.external_contract_no||''">{{r.external_contract_no||'—'}}</td>
+    <td class="contract-title-cell" :title="r.title"><span class="contract-title-text">{{r.title}}</span><span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td>
+    <td class="contract-ellipsis" :title="r.customer_name||''"><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
+    <td><div class="contract-service-tags"><span v-for="name in serviceLabels(r)" :key="name" class="contract-service-tag">{{name}}</span></div></td>
+    <td class="contract-money num-col">{{money(r.amount)}}</td>
+    <td class="contract-ellipsis" :title="r.intermediary_names||'公司自主签订'">{{r.intermediary_names||'公司自主签订'}}</td>
+    <td class="num-col">{{r.file_count||0}} 个</td>
+    <td class="contract-col-action"><button type="button" class="secondary-button contract-row-btn" @click="show(r.id,$event)">查看详情</button></td>
    </tr></tbody>
   </table>
   <div v-if="!rows.length" class="contract-empty"><b>{{loading?'正在加载…':'暂无'+category.name+'合同'}}</b><p v-if="!loading&&can('contract:write')">点击右上角「新建合同」添加第一份合同。</p></div>
   </div>
   <div class="m-only">
    <div v-if="rows.length" class="m-card-list">
-    <article v-for="r in rows" :key="'m-'+r.id" class="m-card">
+    <article v-for="r in pagedRows" :key="'m-'+r.id" class="m-card">
      <div class="m-card-head">
       <h4 class="m-card-title">{{r.title}} <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></h4>
       <span v-if="r.customer_name" class="contract-service-tag">{{serviceLabels(r)[0]||'合同'}}</span>
@@ -399,6 +444,24 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
    </div>
    <div v-else class="contract-empty"><b>{{loading?'正在加载…':'暂无'+category.name+'合同'}}</b><p v-if="!loading&&can('contract:write')">点击上方「＋ 新建」添加第一份合同。</p></div>
   </div>
+  <nav v-if="totalRows" class="contract-pagination" aria-label="合同列表分页">
+   <div class="contract-page-meta">
+    <span>第 {{pageStart}}–{{pageEnd}} 条，共 {{totalRows}} 条</span>
+    <label class="contract-page-size">每页
+     <select v-model.number="pageSize" aria-label="每页显示条数">
+      <option v-for="size in pageSizeOptions" :key="size" :value="size">{{size}} 条</option>
+     </select>
+    </label>
+   </div>
+   <div class="contract-page-controls">
+    <button type="button" class="secondary-button" :disabled="page<=1" @click="goPage(page-1)">上一页</button>
+    <template v-for="(item,idx) in visiblePages" :key="'p-'+idx">
+     <span v-if="item==='…'" class="contract-page-ellipsis">…</span>
+     <button v-else type="button" class="contract-page-btn" :class="{active:page===item}" :aria-current="page===item?'page':undefined" @click="goPage(item)">{{item}}</button>
+    </template>
+    <button type="button" class="secondary-button" :disabled="page>=totalPages" @click="goPage(page+1)">下一页</button>
+   </div>
+  </nav>
  </section>
 </section>
 <FormDialog v-if="createOpen" title="新建合同" :steps="['合同基本信息与服务类型','合同金额与附件']" :busy="busy||changingServiceSelection||reservingNumber" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
@@ -574,15 +637,44 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 .contract-category-tabs button.active{background:var(--erp-accent-soft);color:var(--erp-accent);border-color:color-mix(in srgb,var(--erp-accent) 22%,transparent)}
 .contract-tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-left:auto}
 .contract-tools input{min-width:240px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:10px 12px;font-size:13px}
-.contract-table-panel{padding:22px;display:grid;gap:15px;min-height:calc(100dvh - 185px);align-content:start}
-.contract-table-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.contract-table-heading h3{font-size:17px;margin:0}
-.contract-table{width:100%;min-width:1120px;border-collapse:separate;border-spacing:0}
-.contract-table th,.contract-table td{padding:14px 11px;text-align:left;border-bottom:1px solid var(--erp-border);font-size:12px;white-space:nowrap}
-.contract-table th{font-size:11px;color:var(--erp-muted);font-weight:650;background:var(--erp-subtle)}
+.contract-table-panel{padding:20px;display:grid;gap:14px;min-height:calc(100dvh - 185px);align-content:start;min-width:0}
+.contract-table-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.contract-table-title{display:flex;align-items:center;gap:10px;min-width:0}
+.contract-table-heading h3{font-size:17px;margin:0}
+.contract-count-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--erp-subtle);color:var(--erp-muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.table-wrap{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.contract-table{width:100%;min-width:860px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+.contract-table col.col-no{width:130px}
+.contract-table col.col-ext{width:11%}
+.contract-table col.col-title{width:24%}
+.contract-table col.col-customer{width:18%}
+.contract-table col.col-service{width:92px}
+.contract-table col.col-money{width:96px}
+.contract-table col.col-partner{width:108px}
+.contract-table col.col-files{width:64px}
+.contract-table col.col-action{width:96px}
+.contract-table th,.contract-table td{padding:11px 9px;text-align:left;border-bottom:1px solid var(--erp-border);font-size:12px;vertical-align:middle}
+.contract-table th{font-size:11px;color:var(--erp-muted);font-weight:650;background:var(--erp-subtle);white-space:nowrap}
+.contract-table th.num-col,.contract-table td.num-col{text-align:right;white-space:nowrap}
 .contract-table tbody tr:hover{background:var(--erp-subtle)}
-.contract-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums}
-.contract-title-cell{font-weight:650;max-width:240px;overflow:hidden;text-overflow:ellipsis}
-.contract-money{font-variant-numeric:tabular-nums;font-weight:650}
+.contract-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.contract-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.contract-title-cell{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.contract-title-text{margin-right:6px}
+.contract-money{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.contract-col-action{position:sticky;right:0;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px rgba(15,23,42,.22)}
+.contract-table th.contract-col-action{background:var(--erp-subtle);z-index:2}
+.contract-table tbody tr:hover .contract-col-action{background:var(--erp-subtle)}
+.contract-row-btn{padding:6px 10px;font-size:12px;white-space:nowrap}
+.contract-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:4px;font-size:12px;color:var(--erp-muted)}
+.contract-page-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.contract-page-size{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.contract-page-size select{border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);padding:5px 8px;font:inherit;font-size:12px;cursor:pointer}
+.contract-page-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.contract-page-btn{min-width:32px;height:32px;padding:0 8px;border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);font:inherit;font-size:12px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;transition:background .15s,border-color .15s,color .15s}
+.contract-page-btn:hover{background:var(--erp-subtle);border-color:var(--erp-accent)}
+.contract-page-btn.active{background:var(--erp-accent);border-color:var(--erp-accent);color:#fff}
+.contract-page-ellipsis{padding:0 2px;color:var(--erp-muted)}
 .contract-empty{text-align:center;padding:70px 16px;color:var(--erp-muted)}.contract-empty p{font-size:12px}
 .contract-detail{padding:20px 26px 26px}
 .contract-detail-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}

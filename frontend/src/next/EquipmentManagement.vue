@@ -1,10 +1,11 @@
 <script setup>
 import SearchSelect from './SearchSelect.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { api } from './api'
 import ModalDialog from './ModalDialog.vue'
 import EquipmentQrPrintModal from './EquipmentQrPrintModal.vue'
+import TablePager from './TablePager.vue'
 
 const API_BASE = import.meta.env.VITE_NEXT_API_BASE || '/next-api'
 
@@ -27,6 +28,10 @@ const error = ref('')
 const notice = ref('')
 
 const items = ref([])
+const eqPage = ref(1), eqPageSize = ref(20)
+const pagedItems = computed(() => { const start = (eqPage.value - 1) * eqPageSize.value; return items.value.slice(start, start + eqPageSize.value) })
+watch(eqPageSize, () => { eqPage.value = 1 })
+watch(() => items.value.length, n => { const max = Math.max(1, Math.ceil(n / eqPageSize.value)); if (eqPage.value > max) eqPage.value = max })
 const summary = ref({ total: 0, available: 0, inUse: 0 })
 const existingTypes = ref([])
 const historyHolders = ref([])
@@ -583,7 +588,7 @@ onBeforeUnmount(() => {
               <th>设备类型</th>
               <th>使用状态</th>
               <th>备注</th>
-              <th>操作</th>
+              <th class="eq-col-action">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -593,7 +598,7 @@ onBeforeUnmount(() => {
             <tr v-else-if="!items.length">
               <td colspan="7" class="empty">暂无符合条件的设备记录</td>
             </tr>
-            <tr v-for="item in items" :key="item.id">
+            <tr v-for="item in pagedItems" :key="item.id">
               <td class="eq-col-check">
                 <input
                   type="checkbox"
@@ -639,7 +644,7 @@ onBeforeUnmount(() => {
                 </div>
               </td>
               <td class="eq-remark-cell">{{ item.remark || '—' }}</td>
-              <td>
+              <td class="eq-col-action">
                 <div class="eq-row-actions">
                   <button
                     v-if="item.status === 'AVAILABLE'"
@@ -673,7 +678,7 @@ onBeforeUnmount(() => {
         <div v-if="loading && !items.length" class="empty">正在加载设备台账…</div>
         <div v-else-if="!items.length" class="empty">暂无符合条件的设备记录</div>
         <div v-else class="m-card-list">
-          <article v-for="item in items" :key="'m-'+item.id" class="m-card eq-m-card">
+          <article v-for="item in pagedItems" :key="'m-'+item.id" class="m-card eq-m-card">
             <div class="m-card-head">
               <div class="m-card-title-wrap">
                 <input
@@ -1291,6 +1296,24 @@ onBeforeUnmount(() => {
 .eq-photo-btns {
   display: flex;
   gap: 8px;
+}
+
+.eq-col-action {
+  position: sticky;
+  right: 0;
+  background: var(--erp-surface);
+  white-space: nowrap;
+  z-index: 1;
+  box-shadow: -6px 0 12px -10px rgba(15, 23, 42, .22);
+}
+
+th.eq-col-action {
+  background: var(--erp-subtle);
+  z-index: 2;
+}
+
+tbody tr:hover .eq-col-action {
+  background: var(--erp-subtle);
 }
 
 .eq-photo-drop-active {

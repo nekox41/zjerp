@@ -3,16 +3,21 @@ import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {api} from './api'
 import ModalDialog from './ModalDialog.vue'
 import FormDialog from './FormDialog.vue'
+import TablePager from './TablePager.vue'
 const props=defineProps({permissions:{type:Array,default:()=>[]}})
 const emit=defineEmits(['navigate'])
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const canEdit=computed(()=>can('partner:write'))
 const rows=ref([]),q=ref(''),loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
+const page=ref(1),pageSize=ref(20)
+const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return rows.value.slice(start,start+pageSize.value)})
+watch(pageSize,()=>{page.value=1})
+watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({name:'',contact:'',region:''})
-async function load(){
+async function load(resetPage=false){
  loading.value=true;error.value=''
- try{rows.value=await api('/business/partners?q='+encodeURIComponent(q.value))}
+ try{rows.value=await api('/business/partners?q='+encodeURIComponent(q.value));if(resetPage)page.value=1}
  catch(e){error.value=e.message}finally{loading.value=false}
 }
 async function show(id,event){
@@ -49,22 +54,22 @@ onMounted(load)
 <section class="panel partner-page">
  <div class="partner-toolbar"><div><h3>中间人列表 <span class="muted">· {{rows.length}} 人</span></h3><p>记录业务介绍人及合作方的基本联系资料。</p></div>
   <div class="partner-actions">
-   <input v-model="q" aria-label="搜索中间人" placeholder="搜索姓名、联系方式或地区" @keyup.enter="load">
-   <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
+   <input v-model="q" aria-label="搜索中间人" placeholder="搜索姓名、联系方式或地区" @keyup.enter="load(true)">
+   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
    <button v-if="canEdit" type="button" class="primary-button m-desktop-only" @click="edit()">＋ 新建中间人</button>
   </div>
  </div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
- <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th>操作</th></tr></thead>
-  <tbody><tr v-for="r in rows" :key="r.id">
-   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><b>{{r.name}}</b></div></td>
-   <td>{{r.contact||'—'}}</td><td>{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
-   <td><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
+ <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th class="partner-col-action">操作</th></tr></thead>
+  <tbody><tr v-for="r in pagedRows" :key="r.id">
+   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><b class="partner-ellipsis" :title="r.name">{{r.name}}</b></div></td>
+   <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
+   <td class="partner-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
  <div v-if="!rows.length" class="partner-empty"><b>{{loading?'正在加载…':'暂无中间人记录'}}</b><p v-if="!loading&&canEdit">点击右上角「新建中间人」添加资料。</p></div></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
-   <article v-for="r in rows" :key="'mp-'+r.id" class="m-card">
+   <article v-for="r in pagedRows" :key="'mp-'+r.id" class="m-card">
     <div class="m-card-head">
      <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><h4 class="m-card-title">{{r.name}}</h4></div>
      <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
@@ -78,6 +83,7 @@ onMounted(load)
   </div>
   <div v-else class="partner-empty"><b>{{loading?'正在加载…':'暂无中间人记录'}}</b><p v-if="!loading&&canEdit">点击上方「＋ 新建」添加资料。</p></div>
  </div>
+ <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="中间人列表分页"/>
 </section>
 <ModalDialog v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" wide :busy="busy" @close="detail=null">
  <div class="partner-detail">
@@ -109,7 +115,11 @@ onMounted(load)
 .partner-page{min-height:calc(100dvh - 142px);padding:24px;display:flex;flex-direction:column;gap:22px}
 .partner-toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.partner-toolbar h3{font-size:19px;margin:0 0 6px}.partner-toolbar p{font-size:13px;color:var(--erp-muted);margin:0}
 .partner-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.partner-actions input{border:1px solid var(--erp-border);padding:11px 13px;border-radius:10px;min-width:240px}
-.partner-table{width:100%;white-space:nowrap}.partner-table th,.partner-table td{padding:16px 12px;text-align:left}.partner-table tbody tr{transition:background .18s}.partner-table tbody tr:hover{background:var(--erp-subtle)}
+.partner-table{width:100%;table-layout:fixed}.partner-table th,.partner-table td{padding:12px 10px;text-align:left;vertical-align:middle}.partner-table th:last-child,.partner-table td:last-child{width:108px;text-align:center}.partner-table tbody tr{transition:background .18s}.partner-table tbody tr:hover{background:var(--erp-subtle)}
+.partner-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.partner-col-action{position:sticky;right:0;background:var(--erp-surface);box-shadow:-6px 0 12px -10px rgba(15,23,42,.22);white-space:nowrap;z-index:1}
+.partner-table th.partner-col-action{background:var(--erp-subtle);z-index:2}
+.partner-table tbody tr:hover .partner-col-action{background:var(--erp-subtle)}
 .partner-name{display:flex;align-items:center;gap:10px}.partner-avatar{width:34px;height:34px;display:grid;place-items:center;background:var(--erp-accent-soft);color:var(--erp-accent);border-radius:12px;font-weight:700}
 .partner-empty{text-align:center;padding:70px 12px;color:var(--erp-muted)}.partner-empty p{font-size:13px}
 .partner-detail{padding:20px 26px}.partner-detail-heading,.partner-contract-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}.partner-detail h4{margin:12px 0;font-size:14px}.partner-contract-heading span{font-size:12px;color:var(--erp-muted)}

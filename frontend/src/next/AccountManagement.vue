@@ -2,12 +2,17 @@
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {api} from './api'
 import FormDialog from './FormDialog.vue'
+import TablePager from './TablePager.vue'
 const props=defineProps({userId:Number})
 const emit=defineEmits(['self-changed','updated'])
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const rows=ref([]),q=ref(''),loading=ref(false),busy=ref(false),error=ref(''),notice=ref(''),dialog=ref(null),form=ref({}),formError=ref('')
 const labels={employee:'普通员工',manager:'管理人员',admin:'超级账户'}
 const shown=computed(()=>rows.value.filter(x=>[x.username,x.display_name,labels[x.role]].join(' ').toLowerCase().includes(q.value.trim().toLowerCase())))
+const page=ref(1),pageSize=ref(20)
+const pagedShown=computed(()=>{const start=(page.value-1)*pageSize.value;return shown.value.slice(start,start+pageSize.value)})
+watch([q,pageSize],()=>{page.value=1})
+watch(()=>shown.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
 const superAccount=computed(()=>dialog.value?.item?.username==='admin')
 async function load(){loading.value=true;error.value='';try{rows.value=await api('/admin/identities')}catch(e){error.value=e.message}finally{loading.value=false}}
 function open(item=null){formError.value='';dialog.value={item};form.value={username:item?.username||'',displayName:item?.display_name||'',password:'',role:item?.role||'employee',status:item?.status==='active'?'active':item?'disabled':'active'}}
@@ -37,10 +42,10 @@ onMounted(load)
  <div class="section-heading"><div><h2>账户列表</h2><p>管理员维护所有登录账户。权限仅分为三类。</p></div><button class="primary-button m-desktop-only" @click="open()">＋ 新建账户</button></div>
  <p v-if="error" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <section class="panel"><div class="account-toolbar"><input v-model="q" placeholder="搜索姓名、账号或权限" aria-label="搜索账户"><span class="muted">共 {{shown.length}} 个账户</span><button class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
- <div class="table-wrap m-desktop-only"><table><thead><tr><th>姓名</th><th>账号</th><th>权限</th><th>状态</th><th class="account-right">操作</th></tr></thead><tbody><tr v-for="item in shown" :key="item.id"><td><b>{{item.display_name}}</b></td><td>{{item.username}}</td><td><span class="account-tier" :class="item.role">{{labels[item.role]||'普通员工'}}</span></td><td>{{item.status==='active'?'启用':'停用'}}</td><td class="account-right"><button class="secondary-button" @click="open(item)">编辑</button></td></tr></tbody></table><p v-if="!shown.length" class="empty">{{loading?'正在加载…':'暂无符合条件的账户'}}</p></div>
+ <div class="table-wrap m-desktop-only"><table class="erp-fit-table"><thead><tr><th>姓名</th><th>账号</th><th>权限</th><th>状态</th><th class="account-right erp-sticky-action">操作</th></tr></thead><tbody><tr v-for="item in pagedShown" :key="item.id"><td><b>{{item.display_name}}</b></td><td>{{item.username}}</td><td><span class="account-tier" :class="item.role">{{labels[item.role]||'普通员工'}}</span></td><td>{{item.status==='active'?'启用':'停用'}}</td><td class="account-right erp-sticky-action"><button class="secondary-button" @click="open(item)">编辑</button></td></tr></tbody></table><p v-if="!shown.length" class="empty">{{loading?'正在加载…':'暂无符合条件的账户'}}</p></div>
  <div class="m-only">
   <div v-if="shown.length" class="m-card-list">
-   <article v-for="item in shown" :key="'ma-'+item.id" class="m-card">
+   <article v-for="item in pagedShown" :key="'ma-'+item.id" class="m-card">
     <div class="m-card-head">
      <h4 class="m-card-title">{{item.display_name}}</h4>
      <span class="account-tier" :class="item.role">{{labels[item.role]||'普通员工'}}</span>
@@ -53,7 +58,9 @@ onMounted(load)
    </article>
   </div>
   <p v-else class="empty">{{loading?'正在加载…':'暂无符合条件的账户'}}</p>
- </div></section>
+ </div>
+ <TablePager v-model:page="page" v-model:page-size="pageSize" :total="shown.length" label="账户列表分页"/>
+ </section>
  <FormDialog v-if="dialog" :title="dialog.item?'编辑账户':'新建账户'" :steps="['账号资料','密码与权限']" :busy="busy" :error="formError" @clear-error="formError=''" auto-open @close="close" :save-label="dialog.item?'保存':'创建账户'">
  <template #default="{step,finish}"><form class="account-form" @submit.prevent="finish(()=>save())">
  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
@@ -67,4 +74,7 @@ onMounted(load)
  </form></template></FormDialog>
 
  </section></template>
-<style scoped>.account-module{display:grid;gap:16px}.account-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.account-toolbar input{max-width:320px;flex:1;min-width:160px}.account-toolbar .muted{margin-left:auto}.account-right{text-align:right}.account-tier{display:inline-block;padding:3px 9px;border-radius:5px;background:var(--erp-bg-f0f3f7);color:var(--erp-fg-50627a);font-size:12px;white-space:nowrap}.account-tier.manager{background:var(--erp-bg-eaf0ff);color:var(--erp-fg-3558a0)}.account-tier.admin{background:var(--erp-bg-e8edf5);color:var(--erp-fg-223e66)}.account-form{padding:20px 24px;display:grid;gap:15px}.account-form label{display:grid;gap:7px;font-size:13px;font-weight:600}.account-form input,.account-form select,.account-toolbar input{width:100%;box-sizing:border-box;border:1px solid var(--erp-border-dbe3ed);border-radius:8px;padding:10px 12px;font:inherit;background:var(--erp-bg-fff);color:var(--erp-fg-172b4d)}.account-form input[readonly],.account-form select:disabled{background:var(--erp-bg-f4f6f9);color:var(--erp-fg-65758a)}.account-role-help{margin:-8px 0 0;font-size:12px;line-height:1.6}.account-footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--erp-border-e9eef4);padding-top:16px;margin-top:6px}@media(max-width:767.98px){.account-module{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.account-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-width:0}.account-toolbar input{max-width:none;min-width:0;width:100%;box-sizing:border-box}.account-toolbar .muted{grid-column:1/-1;margin-left:0}.account-form{padding:16px}}</style>
+<style scoped>.erp-sticky-action{position:sticky;right:0;background:var(--erp-surface);box-shadow:-6px 0 12px -10px rgba(15,23,42,.22);white-space:nowrap;z-index:1}
+th.erp-sticky-action{background:var(--erp-subtle);z-index:2}
+tbody tr:hover .erp-sticky-action{background:var(--erp-subtle)}
+.account-module{display:grid;gap:16px}.account-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.account-toolbar input{max-width:320px;flex:1;min-width:160px}.account-toolbar .muted{margin-left:auto}.account-right{text-align:right}.account-tier{display:inline-block;padding:3px 9px;border-radius:5px;background:var(--erp-bg-f0f3f7);color:var(--erp-fg-50627a);font-size:12px;white-space:nowrap}.account-tier.manager{background:var(--erp-bg-eaf0ff);color:var(--erp-fg-3558a0)}.account-tier.admin{background:var(--erp-bg-e8edf5);color:var(--erp-fg-223e66)}.account-form{padding:20px 24px;display:grid;gap:15px}.account-form label{display:grid;gap:7px;font-size:13px;font-weight:600}.account-form input,.account-form select,.account-toolbar input{width:100%;box-sizing:border-box;border:1px solid var(--erp-border-dbe3ed);border-radius:8px;padding:10px 12px;font:inherit;background:var(--erp-bg-fff);color:var(--erp-fg-172b4d)}.account-form input[readonly],.account-form select:disabled{background:var(--erp-bg-f4f6f9);color:var(--erp-fg-65758a)}.account-role-help{margin:-8px 0 0;font-size:12px;line-height:1.6}.account-footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--erp-border-e9eef4);padding-top:16px;margin-top:6px}@media(max-width:767.98px){.account-module{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.account-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-width:0}.account-toolbar input{max-width:none;min-width:0;width:100%;box-sizing:border-box}.account-toolbar .muted{grid-column:1/-1;margin-left:0}.account-form{padding:16px}}</style>

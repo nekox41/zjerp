@@ -11,6 +11,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, downloadFile } from './api'
 import CustomerHistory from './CustomerHistory.vue'
 import LegacyProjectDocuments from './LegacyProjectDocuments.vue'
+import TablePager from './TablePager.vue'
 
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const emit=defineEmits(['navigate'])
@@ -28,6 +29,10 @@ let disposed=false
 const error = ref('')
 const notice = ref('')
 const q = ref('')
+const customerPage=ref(1),customerPageSize=ref(20)
+const pagedCustomerRows=computed(()=>{const start=(customerPage.value-1)*customerPageSize.value;return rows.value.slice(start,start+customerPageSize.value)})
+watch([q,section,customerPageSize],()=>{customerPage.value=1})
+watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/customerPageSize.value));if(customerPage.value>max)customerPage.value=max})
 const employees = ref([])
 const identities = ref([])
 const projectLogs = ref([])
@@ -307,18 +312,18 @@ onMounted(async ()=>{
   </div>
   <div class="table-wrap m-desktop-only">
     <table class="customer-table">
-      <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th>操作</th></tr></thead>
+      <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th class="customer-col-action">操作</th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id">
-          <td><div class="customer-name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div><b>{{r.name}}</b><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
-          <td>{{r.credit_code||'—'}}</td>
+        <tr v-for="r in pagedCustomerRows" :key="r.id">
+          <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><b>{{r.name}}</b><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
+          <td class="customer-ellipsis" :title="r.credit_code||''">{{r.credit_code||'—'}}</td>
           <td>{{customerTypeNames[r.customer_type]||'其他'}}</td>
           <td>{{r.phone||'—'}}</td>
-          <td>{{r.owner_name||'未分配'}}</td>
+          <td class="customer-ellipsis" :title="r.owner_name||'未分配'">{{r.owner_name||'未分配'}}</td>
           <td>{{r.contact_count||0}} 人</td>
           <td>{{r.contract_count||0}} 份</td>
           <td><span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span></td>
-          <td><button type="button" class="secondary-button" @click="openCustomer(r.id,$event)">查看档案</button></td>
+          <td class="customer-col-action"><button type="button" class="secondary-button" @click="openCustomer(r.id,$event)">查看档案</button></td>
         </tr>
       </tbody>
     </table>
@@ -326,7 +331,7 @@ onMounted(async ()=>{
   </div>
   <div class="m-only">
     <div v-if="rows.length" class="m-card-list">
-      <article v-for="r in rows" :key="'mc-'+r.id" class="m-card">
+      <article v-for="r in pagedCustomerRows" :key="'mc-'+r.id" class="m-card">
         <div class="m-card-head">
           <div class="m-card-title-wrap">
             <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
@@ -347,6 +352,7 @@ onMounted(async ()=>{
     </div>
     <div v-else class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击上方「＋ 新建」添加第一家客户。</p></div>
   </div>
+  <TablePager v-model:page="customerPage" v-model:page-size="customerPageSize" :total="rows.length" label="甲方列表分页"/>
   <ModalDialog v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" wide :busy="busy" @close="selectedCustomer=null">
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
@@ -539,14 +545,19 @@ onMounted(async ()=>{
 .customer-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .customer-actions input{border:1px solid var(--erp-border);padding:11px 13px;border-radius:10px;min-width:240px;background:var(--erp-surface);color:var(--erp-text);font:inherit}
 .customer-actions :deep(.wizard-trigger){margin:0}
-.customer-table{width:100%;white-space:nowrap}
-.customer-table th,.customer-table td{padding:16px 12px;text-align:left}
+.customer-table{width:100%;min-width:920px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+.customer-table th,.customer-table td{padding:11px 9px;text-align:left;vertical-align:middle;font-size:12px}
+.customer-table th{white-space:nowrap}
 .customer-table tbody tr{transition:background .18s}
 .customer-table tbody tr:hover{background:var(--erp-subtle)}
-.customer-name{display:flex;align-items:center;gap:10px;min-width:170px}
-.customer-name>div{display:grid;gap:4px}
-.customer-name b{font-size:13px}
-.customer-name small{font-size:11px;color:var(--erp-muted)}
+.customer-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.customer-col-action{position:sticky;right:0;width:104px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px rgba(15,23,42,.22)}
+.customer-table th.customer-col-action{background:var(--erp-subtle);z-index:2}
+.customer-table tbody tr:hover .customer-col-action{background:var(--erp-subtle)}
+.customer-name{display:flex;align-items:center;gap:10px;min-width:0}
+.customer-name-text{display:grid;gap:3px;min-width:0}
+.customer-name b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.customer-name small{font-size:11px;color:var(--erp-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .customer-avatar{width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;background:var(--erp-accent-soft);color:var(--erp-accent);border-radius:12px;font-weight:700}
 .customer-status{display:inline-block;padding:5px 9px;border-radius:7px;background:var(--erp-accent-soft);color:var(--erp-accent);font-size:11px}
 .customer-status.disabled{background:var(--erp-subtle);color:var(--erp-muted)}

@@ -7,6 +7,7 @@ import DatePicker from './DatePicker.vue'
 import MaintenanceCards from './MaintenanceCards.vue'
 import { currentCard } from './maintenance-card.js'
 import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
+import TablePager from './TablePager.vue'
 import { api,downloadFile,openPdfWindow } from './api'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
@@ -14,6 +15,10 @@ const can=p=>props.permissions.includes(p)
 const canRead=computed(()=>can('maintenance:read')||can('project:read'))
 const canWrite=computed(()=>can('maintenance:write')||can('project:write'))
 const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
+const page=ref(1),pageSize=ref(20)
+const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return rows.value.slice(start,start+pageSize.value)})
+watch([cardStatus,pageSize],()=>{page.value=1})
+watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
 const loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const selectedProject=ref(null),cardData=ref(null),engineers=ref([]),customers=ref([]),contracts=ref([]),materialsLibrary=ref([])
 const selectedMaterialId=ref(''),libraryOpen=ref(false),libraryDefaultEmployeeId=ref('')
@@ -232,18 +237,18 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    </div>
   </div>
   <div class="mp-table-wrap m-desktop-only"><table class="mp-table">
-   <thead><tr><th>项目编号</th><th>其他编号</th><th>项目名称</th><th>甲方</th><th>维保服务日期</th><th>项目负责人</th><th>技术负责人</th><th>维保卡状态</th><th>操作</th></tr></thead>
-   <tbody><tr v-for="p in rows" :key="p.id">
-    <td class="mp-number">{{p.project_no}}</td><td>{{p.external_project_no||'—'}}</td><td class="mp-name">{{p.name}}</td><td>{{p.customer_name||'暂未指定'}}</td>
-    <td>{{date(p.planned_start)}} 至 {{date(p.planned_end)}}</td><td>{{p.manager_name||'未分配'}}</td><td>{{p.technical_lead_name||'未分配'}}</td>
+   <thead><tr><th>项目编号</th><th>其他编号</th><th>项目名称</th><th>甲方</th><th>维保服务日期</th><th>项目负责人</th><th>技术负责人</th><th>维保卡状态</th><th class="mp-col-action">操作</th></tr></thead>
+   <tbody><tr v-for="p in pagedRows" :key="p.id">
+    <td class="mp-number">{{p.project_no}}</td><td class="mp-ellipsis" :title="p.external_project_no||''">{{p.external_project_no||'—'}}</td><td class="mp-name" :title="p.name">{{p.name}}</td><td class="mp-ellipsis" :title="p.customer_name||''">{{p.customer_name||'暂未指定'}}</td>
+    <td class="mp-nowrap">{{date(p.planned_start)}} 至 {{date(p.planned_end)}}</td><td class="mp-ellipsis" :title="p.manager_name||'未分配'">{{p.manager_name||'未分配'}}</td><td class="mp-ellipsis" :title="p.technical_lead_name||'未分配'">{{p.technical_lead_name||'未分配'}}</td>
     <td><span class="mp-status" :class="{generated:p.card_generated,mailed:p.card_mailed}">{{cardLabel(p)}}</span><small v-if="p.card_count" class="mp-count">{{p.card_count}} 张</small></td>
-    <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
+    <td class="mp-col-action"><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
    </tr></tbody></table>
    <div v-if="!rows.length" class="mp-empty"><b>{{loading?'正在加载项目…':'暂无维保项目'}}</b><p v-if="!loading">合同甲方确认后，系统会自动创建对应维保项目；也可以手动新建。</p></div>
   </div>
   <div class="m-only">
    <div v-if="rows.length" class="m-card-list">
-    <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
+    <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
      <div class="m-card-head">
       <h4 class="m-card-title">{{p.name}}</h4>
       <span class="mp-status" :class="{generated:p.card_generated,mailed:p.card_mailed}">{{cardLabel(p)}}</span>
@@ -268,6 +273,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    </div>
    <div v-else class="mp-empty"><b>{{loading?'正在加载项目…':'暂无维保项目'}}</b><p v-if="!loading">合同甲方确认后，系统会自动创建对应维保项目；也可以手动新建。</p></div>
   </div>
+  <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="维保项目分页"/>
  </section>
  <section v-else class="mp-workspace">
   <template v-if="selectedProject">
@@ -372,8 +378,11 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-panel{padding:22px;display:grid;gap:16px;align-content:start}.mp-toolbar,.mp-workspace-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .mp-toolbar h3,.mp-workspace-head h3{margin:0 0 5px;font-size:17px}.mp-toolbar p,.mp-workspace-head p{margin:0;color:var(--erp-muted);font-size:12px}
 .mp-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
-.mp-tools input{min-width:220px}.mp-table-wrap{overflow:auto}.mp-table{width:100%;min-width:1040px;border-collapse:separate;border-spacing:0}.mp-table th,.mp-table td{padding:13px 11px;border-bottom:1px solid var(--erp-border);text-align:left;font-size:12px;white-space:nowrap}
-.mp-table th{background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650}.mp-table tbody tr:hover{background:var(--erp-subtle)}
+.mp-tools input{min-width:220px}.mp-table-wrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}.mp-table{width:100%;min-width:880px;table-layout:fixed;border-collapse:separate;border-spacing:0}.mp-table th,.mp-table td{padding:11px 9px;border-bottom:1px solid var(--erp-border);text-align:left;font-size:12px;vertical-align:middle}
+.mp-table th{background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650;white-space:nowrap}.mp-table tbody tr:hover{background:var(--erp-subtle)}
+.mp-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mp-nowrap{white-space:nowrap}
+.mp-col-action{position:sticky;right:0;width:96px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px rgba(15,23,42,.22)}
+.mp-table th.mp-col-action{background:var(--erp-subtle);z-index:2}.mp-table tbody tr:hover .mp-col-action{background:var(--erp-subtle)}
 .mp-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums}.mp-name{font-weight:650;max-width:250px;overflow:hidden;text-overflow:ellipsis}
 .mp-status{display:inline-flex;padding:4px 9px;border-radius:7px;background:#f0f2f5;color:#687386;font-size:11px;font-weight:650}.mp-status.generated{background:#edf3ff;color:#315fc0}.mp-status.mailed{background:#eaf7ef;color:#247347}
 .mp-count{display:block;margin-top:4px;color:var(--erp-muted);font-size:10px}.mp-empty,.mp-empty-workspace{text-align:center;padding:54px 16px;color:var(--erp-muted)}.mp-empty p{font-size:12px}
