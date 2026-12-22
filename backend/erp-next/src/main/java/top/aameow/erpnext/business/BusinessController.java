@@ -420,15 +420,27 @@ public class BusinessController {
         return jdbc.queryForList("SELECT id,name FROM erp_partner ORDER BY name,id");
     }
 
+    public List<Map<String,Object>> projects(String q, String status, String serviceType,
+                                              String excludeServiceType, String delivery,
+                                              String partnerId, Authentication a) {
+        return projects(q, status, serviceType, excludeServiceType, delivery, "", "", partnerId, a);
+    }
+
     @GetMapping("/projects") @PreAuthorize("hasAuthority('project:read')")
     public List<Map<String,Object>> projects(@RequestParam(defaultValue="") String q,
                                               @RequestParam(defaultValue="") String status,
                                               @RequestParam(defaultValue="") String serviceType,
                                               @RequestParam(defaultValue="") String excludeServiceType,
                                               @RequestParam(defaultValue="") String delivery,
+                                              @RequestParam(defaultValue="") String deliveryStart,
+                                              @RequestParam(defaultValue="") String deliveryEnd,
                                               @RequestParam(defaultValue="") String partnerId, Authentication a) {
         if(!Set.of("","registered","unregistered").contains(delivery))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"交付登记筛选无效");
+        java.sql.Date startDate=parseOptionalDate(deliveryStart,"交付开始日期无效");
+        java.sql.Date endDate=parseOptionalDate(deliveryEnd,"交付结束日期无效");
+        if(startDate!=null&&endDate!=null&&startDate.toLocalDate().isAfter(endDate.toLocalDate()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"交付开始日期不能晚于结束日期");
         if(!partnerId.isEmpty()&&!hasAuthority(a,"partner:read"))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无权按中间人筛选");
         if(!partnerId.isEmpty()&&!"none".equals(partnerId)&&!partnerId.matches("[1-9][0-9]{0,18}"))
@@ -451,10 +463,21 @@ public class BusinessController {
             AND (?='' OR p.service_type=?)
             AND (?='' OR p.service_type<>?)
             AND (?='' OR (delivery.total>0)=(?='registered'))
+            AND ((? IS NULL AND ? IS NULL) OR EXISTS (
+              SELECT 1 FROM erp_project_delivery d
+              WHERE d.project_id=p.id
+                AND (? IS NULL OR d.registered_on>=?)
+                AND (? IS NULL OR d.registered_on<=?)
+            ))
             AND (?='' OR COALESCE(p.partner_id::text,'none')=?)
           ORDER BY p.id DESC LIMIT 500
           """,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,
-          delivery,delivery,partnerId,partnerId);
+          delivery,delivery,startDate,endDate,startDate,startDate,endDate,endDate,partnerId,partnerId);
+    }
+    private static java.sql.Date parseOptionalDate(String raw,String message){
+        if(raw==null||raw.isBlank())return null;
+        try{return java.sql.Date.valueOf(java.time.LocalDate.parse(raw.trim()));}
+        catch(java.time.format.DateTimeParseException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
     }
     private void saveTechnicalFields(long id,String service,Map<String,Object> body,Authentication a){
         if("maintenance".equals(service))return;

@@ -50,6 +50,8 @@ const q = ref('')
 const serviceTypeFilter = ref('all')
 const statusFilter = ref('all')
 const deliveryFilter = ref('')
+const deliveryStart = ref('')
+const deliveryEnd = ref('')
 const partnerFilter = ref('')
 const partners = ref([])
 const partnerNames = computed(()=>new Map(partners.value.map(p=>[String(p.id),p.name])))
@@ -186,6 +188,8 @@ async function loadList() {
     if (serviceTypeFilter.value !== 'all') params.set('serviceType', serviceTypeFilter.value)
     params.set('excludeServiceType', 'maintenance')
     if (deliveryFilter.value) params.set('delivery', deliveryFilter.value)
+    if (deliveryStart.value) params.set('deliveryStart', deliveryStart.value)
+    if (deliveryEnd.value) params.set('deliveryEnd', deliveryEnd.value)
     if (partnerFilter.value) params.set('partnerId', partnerFilter.value)
     const result = await api('/business/projects?' + params.toString())
     if (request === listRequest) rows.value = result
@@ -444,7 +448,8 @@ watch([canWrite, tab, reserving, busy], () => {
   }
 }, { immediate: true })
 
-watch([serviceTypeFilter, statusFilter, deliveryFilter, partnerFilter], () => {
+watch([serviceTypeFilter, statusFilter, deliveryFilter, deliveryStart, deliveryEnd, partnerFilter], () => {
+  page.value = 1
   void loadList()
 })
 
@@ -508,6 +513,12 @@ onMounted(async () => {
             <option value="registered">已登记</option>
             <option value="unregistered">未登记</option>
           </select>
+          <div class="mp-date-range" role="group" aria-label="交付登记时间范围">
+            <DatePicker v-model="deliveryStart" aria-label="交付登记开始日期" placeholder="交付开始日期" :max="deliveryEnd || ''" />
+            <span class="mp-date-sep">至</span>
+            <DatePicker v-model="deliveryEnd" aria-label="交付登记结束日期" placeholder="交付结束日期" :min="deliveryStart || ''" />
+            <button v-if="deliveryStart || deliveryEnd" type="button" class="secondary-button mp-date-clear" @click="deliveryStart='';deliveryEnd=''">清除</button>
+          </div>
           <SearchSelect v-if="can('partner:read')" v-model="partnerFilter" aria-label="中间人筛选" empty-label="全部中间人" preserve-type placeholder="全部中间人" :options="[{id:'none',name:'无中间人'},...(partners).map(p=>({id:String(p.id),name:p.name}))]"/>
         </div>
         <div class="m-only mp-mobile-filter-stack">
@@ -1003,7 +1014,10 @@ onMounted(async () => {
 .mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
 .mp-tools input{min-width:220px}
 .mp-delivery-filters .search-select,.mp-delivery-filters select{max-width:240px}
-.mp-tools.mp-delivery-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mp-tools.mp-delivery-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mp-date-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mp-date-sep{font-size:12px;color:var(--erp-muted);white-space:nowrap}
+.mp-date-clear{padding:8px 10px;font-size:12px;white-space:nowrap}
 .mp-table-wrap{overflow:auto}
 .mp-table :is(th,td):last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 var(--erp-border);text-align:center}
 .mp-table td:last-child{background:var(--erp-surface)}
