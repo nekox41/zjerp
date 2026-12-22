@@ -441,6 +441,8 @@ public class BusinessController {
         java.sql.Date endDate=parseOptionalDate(deliveryEnd,"交付结束日期无效");
         if(startDate!=null&&endDate!=null&&startDate.toLocalDate().isAfter(endDate.toLocalDate()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"交付开始日期不能晚于结束日期");
+        String startStr=startDate==null?"":startDate.toString();
+        String endStr=endDate==null?"":endDate.toString();
         if(!partnerId.isEmpty()&&!hasAuthority(a,"partner:read"))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无权按中间人筛选");
         if(!partnerId.isEmpty()&&!"none".equals(partnerId)&&!partnerId.matches("[1-9][0-9]{0,18}"))
@@ -463,16 +465,16 @@ public class BusinessController {
             AND (?='' OR p.service_type=?)
             AND (?='' OR p.service_type<>?)
             AND (?='' OR (delivery.total>0)=(?='registered'))
-            AND ((? IS NULL AND ? IS NULL) OR EXISTS (
+            AND ((?='' AND ?='') OR EXISTS (
               SELECT 1 FROM erp_project_delivery d
               WHERE d.project_id=p.id
-                AND (? IS NULL OR d.registered_on>=?)
-                AND (? IS NULL OR d.registered_on<=?)
+                AND (?='' OR d.registered_on>=CAST(? AS date))
+                AND (?='' OR d.registered_on<=CAST(? AS date))
             ))
             AND (?='' OR COALESCE(p.partner_id::text,'none')=?)
           ORDER BY p.id DESC LIMIT 500
           """,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,
-          delivery,delivery,startDate,endDate,startDate,startDate,endDate,endDate,partnerId,partnerId);
+          delivery,delivery,startStr,endStr,startStr,startStr,endStr,endStr,partnerId,partnerId);
     }
     private static java.sql.Date parseOptionalDate(String raw,String message){
         if(raw==null||raw.isBlank())return null;

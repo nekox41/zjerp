@@ -1014,8 +1014,12 @@ onMounted(async () => {
 .mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
 .mp-tools input{min-width:220px}
 .mp-delivery-filters .search-select,.mp-delivery-filters select{max-width:240px}
-.mp-tools.mp-delivery-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mp-date-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mp-tools.mp-delivery-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+.mp-delivery-filters>select{flex:0 0 auto;width:auto}
+.mp-delivery-filters :deep(.search-select){flex:0 0 190px;width:190px;max-width:190px}
+.mp-date-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto}
+.mp-date-range :deep(.date-picker){width:148px;min-width:148px;flex:0 0 148px}
+.mp-date-range :deep(.dp-trigger){padding:9px 10px;font-size:12px}
 .mp-date-sep{font-size:12px;color:var(--erp-muted);white-space:nowrap}
 .mp-date-clear{padding:8px 10px;font-size:12px;white-space:nowrap}
 .mp-table-wrap{overflow:auto}
