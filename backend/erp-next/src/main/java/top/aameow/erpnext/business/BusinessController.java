@@ -450,7 +450,7 @@ public class BusinessController {
         if(!serviceType.isBlank()) ContractProjectCreation.requireType(serviceType);
         if(!excludeServiceType.isBlank()) ContractProjectCreation.requireType(excludeServiceType);
         String term="%"+q.trim()+"%";
-        return jdbc.queryForList("""
+        StringBuilder sql=new StringBuilder("""
           SELECT p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
                  delivery.total delivery_count
           FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
@@ -465,16 +465,19 @@ public class BusinessController {
             AND (?='' OR p.service_type=?)
             AND (?='' OR p.service_type<>?)
             AND (?='' OR (delivery.total>0)=(?='registered'))
-            AND ((?='' AND ?='') OR EXISTS (
-              SELECT 1 FROM erp_project_delivery d
-              WHERE d.project_id=p.id
-                AND (?='' OR d.registered_on>=CAST(? AS date))
-                AND (?='' OR d.registered_on<=CAST(? AS date))
-            ))
-            AND (?='' OR COALESCE(p.partner_id::text,'none')=?)
-          ORDER BY p.id DESC LIMIT 500
-          """,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,
-          delivery,delivery,startStr,endStr,startStr,startStr,endStr,endStr,partnerId,partnerId);
+          """);
+        java.util.List<Object> args=new java.util.ArrayList<>(java.util.List.of(
+            q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
+        ));
+        if(startDate!=null||endDate!=null){
+            sql.append(" AND EXISTS (SELECT 1 FROM erp_project_delivery d WHERE d.project_id=p.id");
+            if(startDate!=null){sql.append(" AND d.registered_on>=?");args.add(startDate);}
+            if(endDate!=null){sql.append(" AND d.registered_on<=?");args.add(endDate);}
+            sql.append(")");
+        }
+        sql.append(" AND (?='' OR COALESCE(p.partner_id::text,'none')=?) ORDER BY p.id DESC LIMIT 500");
+        args.add(partnerId);args.add(partnerId);
+        return jdbc.queryForList(sql.toString(),args.toArray());
     }
     private static java.sql.Date parseOptionalDate(String raw,String message){
         if(raw==null||raw.isBlank())return null;
