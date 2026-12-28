@@ -20,13 +20,24 @@ async function load(resetPage=false){
  try{rows.value=await api('/business/partners?q='+encodeURIComponent(q.value));if(resetPage)page.value=1}
  catch(e){error.value=e.message}finally{loading.value=false}
 }
+let detailSeq=0
 async function show(id,event){
- origin.value=event?.currentTarget?.getBoundingClientRect()||null
- try{error.value='';detail.value=await api('/business/partners/'+id)}
- catch(e){error.value=e.message}
+ if(busy.value||detail.value||editor.value)return
+ const seq=++detailSeq
+ const rect=event?.currentTarget?.getBoundingClientRect()||null
+ try{
+  error.value='';const record=await api('/business/partners/'+id)
+  if(seq!==detailSeq||record.id!==id||busy.value||editor.value)return
+  origin.value=rect;detail.value=record
+ }catch(e){if(seq===detailSeq)error.value=e.message}
+}
+function closeDetail(){
+ if(busy.value)return
+ ++detailSeq;cancelOperation();detail.value=null
 }
 function blank(){return {name:'',contact:'',region:''}}
 function edit(record=null){
+ ++detailSeq
  error.value='';notice.value='';form.value=blank()
  if(record)form.value={name:record.name||'',contact:record.contact||'',region:record.region||''}
  editor.value={id:record?.id||null}
@@ -45,7 +56,7 @@ async function save(){
 }
 const canMerge=computed(()=>canEdit.value&&can('contract:write')&&can('project:write'))
 const deleteBlock=computed(()=>detail.value?.contracts?.length||detail.value?.projectCount?'仍有关联，不能直接删除。请先核对合同、项目或合并到另一份档案。':detail.value?.hasImportLinks?'档案仍有导入来源记录，不能删除；请使用合并以保留来源。':'')
-const operation=ref(''),targetQuery=ref(''),targets=ref([]),targetId=ref(null)
+const operation=ref(''),operationSource=ref(null),targetQuery=ref(''),targets=ref([]),targetId=ref(null)
 const opError=ref(''),searching=ref(false)
 const target=computed(()=>targets.value.find(r=>r.id===targetId.value))
 let searchSeq=0
@@ -53,28 +64,30 @@ async function searchTargets(){
  const seq=++searchSeq;searching.value=true;opError.value='';targetId.value=null;targets.value=[]
  try{
   const result=await api('/business/partners?q='+encodeURIComponent(targetQuery.value))
-  if(seq===searchSeq)targets.value=result.filter(r=>r.id!==detail.value?.id)
+  if(seq===searchSeq)targets.value=result.filter(r=>r.id!==operationSource.value?.id)
  }catch(e){if(seq===searchSeq)opError.value=e.message}
  finally{if(seq===searchSeq)searching.value=false}
 }
 function openOperation(kind){
- operation.value=kind;opError.value='';notice.value='';targetQuery.value='';targetId.value=null
+ if(!detail.value||busy.value)return
+ ++detailSeq;operationSource.value={...detail.value};operation.value=kind;opError.value='';notice.value='';targetQuery.value='';targetId.value=null
  if(kind==='merge')void searchTargets()
 }
 function cancelOperation(){
  if(busy.value)return
- ++searchSeq;operation.value='';opError.value='';targets.value=[];searching.value=false
+ ++searchSeq;operation.value='';operationSource.value=null;opError.value='';targets.value=[];searching.value=false
 }
 async function applyOperation(){
- if(busy.value||!detail.value||!operation.value)return
+ if(busy.value||!detail.value||!operation.value||!operationSource.value)return
+ if(detail.value.id!==operationSource.value.id){opError.value='来源档案已改变，请取消后重新操作。';return}
  const merge=operation.value==='merge'
  if(merge&&!target.value)return
- const name=detail.value.name,kept=target.value?.name
+ const source=operationSource.value, name=source.name,kept=target.value?.name
  busy.value=true;opError.value=''
  try{
-  const path='/business/partners/'+detail.value.id
+  const path='/business/partners/'+source.id
   const result=await api(merge?path+'/merge':path,merge?{method:'POST',body:JSON.stringify({targetId:targetId.value})}:{method:'DELETE'})
-  ++searchSeq;operation.value='';detail.value=null
+  ++detailSeq;++searchSeq;operation.value='';operationSource.value=null;detail.value=null
   notice.value=merge?`已将「${name}」合并到「${kept}」，转移 ${result.movedContracts} 份合同、${result.movedProjects} 个项目。`:`已删除「${name}」。`
   await load()
  }catch(e){opError.value=e.message}
@@ -84,7 +97,7 @@ watch([canEdit,busy],()=>{
  if(!setMobileTopbarAction)return
  setMobileTopbarAction(canEdit.value?{label:'＋ 新建',disabled:busy.value,onClick:()=>edit()}:null)
 },{immediate:true})
-onBeforeUnmount(()=>setMobileTopbarAction?.(null))
+onBeforeUnmount(()=>{++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
 onMounted(load)
 </script>
 <template>
@@ -122,7 +135,7 @@ onMounted(load)
  </div>
  <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="中间人列表分页"/>
 </section>
-<ModalDialog v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" wide :busy="busy" @close="detail=null">
+<ModalDialog v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" wide :busy="busy" @close="closeDetail">
  <div class="partner-detail">
   <div class="partner-detail-heading"><h4>基本资料</h4><button v-if="canEdit" type="button" class="secondary-button" @click="edit(detail)">编辑资料</button></div>
   <dl class="partner-fields"><div><dt>姓名</dt><dd>{{detail.name}}</dd></div><div><dt>联系方式</dt><dd>{{detail.contact||'—'}}</dd></div><div><dt>地区</dt><dd>{{detail.region||'—'}}</dd></div></dl>
@@ -142,9 +155,9 @@ onMounted(load)
   <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p>
  </div>
 </ModalDialog>
-<ModalDialog v-if="operation&&detail" :title="operation==='merge'?'合并中间人档案':'删除中间人档案'" :busy="busy" @close="cancelOperation">
+<ModalDialog v-if="operation&&operationSource" :title="operation==='merge'?'合并中间人档案':'删除中间人档案'" :busy="busy" @close="cancelOperation">
  <div class="partner-detail operation">
-  <p>来源：<strong>{{detail.name}}（#{{detail.id}}）</strong>。关联 {{detail.contracts?.length||0}} 份合同、{{detail.projectCount||0}} 个项目。</p>
+  <p>来源：<strong>{{operationSource.name}}（#{{operationSource.id}}）</strong>。关联 {{operationSource.contracts?.length||0}} 份合同、{{operationSource.projectCount||0}} 个项目。</p>
   <template v-if="operation==='merge'">
    <label>查找保留档案<input v-model="targetQuery" :disabled="busy" placeholder="姓名、联系方式或地区" @keyup.enter="searchTargets"></label>
    <button type="button" class="secondary-button" :disabled="busy" @click="searchTargets">查找目标</button>
