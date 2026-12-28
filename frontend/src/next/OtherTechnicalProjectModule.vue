@@ -7,6 +7,7 @@ import DirectoryEmpty from './DirectoryEmpty.vue'
 import { similarProjects, matchSummary } from './project-match.mjs'
 import { computed, inject, provide, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
+import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
 import ProjectDelivery from './ProjectDelivery.vue'
@@ -72,6 +73,7 @@ const notice = ref('')
 
 const selectedProject = ref(null)
 const deliveryProject = ref(null)
+const numbersProject = ref(null)
 const deliveryLabel = p => {
   const total=Number(p.service_total), registered=Number(p.registered_service_total)
   if(total>1&&registered>0&&registered<total)return '部分登记 '+registered+'/'+total+' 项'
@@ -491,6 +493,22 @@ onMounted(async () => {
   <section class="other-project-module">
     <ProjectDelivery v-if="deliveryProject" :project="deliveryProject" :permissions="permissions"
       @close="deliveryProject=null" @saved="deliverySaved"/>
+    <ModalDialog v-if="numbersProject" :title="numbersProject.name+' · 项目编号'" @close="numbersProject=null">
+      <div class="mp-numbers-modal">
+        <button
+          v-for="n in projectServices(numbersProject)"
+          :key="n.service_type + ':' + n.project_no"
+          type="button"
+          class="mp-numbers-item"
+          :class="{ copied: copiedNo === n.project_no }"
+          @click="copyProjectNo(n.project_no)"
+        >
+          <span class="mp-tag" :class="n.service_type">{{ serviceTypeLabel(n.service_type) }}</span>
+          <b class="mp-numbers-code">{{ n.project_no }}</b>
+          <small class="mp-numbers-hint">{{ copiedNo === n.project_no ? '已复制' : '点击复制' }}</small>
+        </button>
+      </div>
+    </ModalDialog>
     <div class="mp-tabs" role="tablist" aria-label="其他技术服务项目管理">
       <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">其他技术服务</button>
       <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
@@ -501,10 +519,6 @@ onMounted(async () => {
 
     <section v-if="tab==='projects'" class="panel mp-panel">
       <div class="mp-toolbar">
-        <div>
-          <h3>其他技术服务</h3>
-          <p>统一查看消防检测、消防评定、消防评估及其他技术服务项目、负责人与执行进度</p>
-        </div>
         <div class="mp-tools">
           <input v-model="q" aria-label="搜索项目" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
           <select v-model="serviceTypeFilter" class="m-desktop-only" aria-label="服务类型筛选">
@@ -549,10 +563,8 @@ onMounted(async () => {
           <thead>
             <tr>
               <th>项目编号</th>
-              <th>其他编号</th>
               <th>项目名称</th>
               <th>服务类型</th>
-              <th>甲方</th>
               <th>面积</th>
               <th v-if="can('partner:read')">中间人</th>
               <th>服务日期</th>
@@ -566,6 +578,14 @@ onMounted(async () => {
             <tr v-for="p in rows" :key="p.id">
               <td class="mp-number">
                 <button
+                  v-if="projectServices(p).length > 1"
+                  type="button"
+                  class="mp-multi-no"
+                  :title="projectServices(p).map(n => n.project_no).join('、')"
+                  @click="numbersProject = p"
+                >【{{ projectServices(p).length }}个编号】</button>
+                <button
+                  v-else
                   type="button"
                   class="mp-copy-no"
                   :class="{ copied: copiedNo === p.project_no }"
@@ -576,12 +596,9 @@ onMounted(async () => {
                   <span>{{ p.project_no }}</span>
                   <small class="mp-copy-hint">{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
                 </button>
-                <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="mp-copy-no" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
               </td>
-              <td>{{ p.external_project_no || '—' }}</td>
               <td class="mp-name" :title="p.name">{{ p.name }}</td>
               <td><span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span></td>
-              <td>{{ p.customer_name || '暂未指定' }}</td>
               <td>{{ areaLabel(p) }}</td>
               <td v-if="can('partner:read')">{{ partnerName(p) }}</td>
               <td>{{ date(p.planned_start) }}</td>
@@ -1047,6 +1064,14 @@ onMounted(async () => {
 .mp-copy-hint{font-size:10px;font-weight:600;padding:1px 5px;border-radius:5px;background:var(--erp-accent-soft);color:var(--erp-accent);opacity:0;transition:opacity .15s}
 .mp-copy-no:hover .mp-copy-hint,.mp-copy-no:focus-visible .mp-copy-hint,.mp-copy-no.copied .mp-copy-hint{opacity:1}
 .mp-copy-no.copied .mp-copy-hint{background:#eaf7ef;color:#247347}
+.mp-multi-no{border:1px solid color-mix(in srgb,var(--erp-accent) 30%,transparent);border-radius:7px;background:var(--erp-accent-soft);color:var(--erp-accent);padding:4px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.mp-multi-no:hover,.mp-multi-no:focus-visible{border-color:var(--erp-accent)}
+.mp-numbers-modal{display:grid;gap:8px;padding:18px 20px}
+.mp-numbers-item{display:flex;align-items:center;gap:10px;width:100%;padding:11px 13px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.mp-numbers-item:hover,.mp-numbers-item:focus-visible{border-color:var(--erp-accent);background:var(--erp-accent-soft)}
+.mp-numbers-item.copied{border-color:#bfe2cd;background:#eaf7ef}
+.mp-numbers-code{flex:1;font-variant-numeric:tabular-nums;font-size:13px;color:var(--erp-accent)}
+.mp-numbers-hint{font-size:11px;color:var(--erp-muted);white-space:nowrap}
 .mp-ws-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mp-name{font-weight:650;max-width:250px;overflow:hidden;text-overflow:ellipsis}
 .mp-tag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:650;background:#eef1f6;color:#556377}
