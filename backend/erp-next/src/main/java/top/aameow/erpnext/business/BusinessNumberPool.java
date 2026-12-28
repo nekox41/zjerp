@@ -145,7 +145,7 @@ public final class BusinessNumberPool {
                   UNION ALL
                   SELECT (regexp_match(contract_no, ?))[1]::INTEGER AS seq FROM erp_contract WHERE service_type=? AND contract_no ~ ?
                   UNION ALL
-                  SELECT (regexp_match(project_no, ?))[1]::INTEGER AS seq FROM erp_project WHERE service_type=? AND project_no ~ ?
+                  SELECT (regexp_match(project_no, ?))[1]::INTEGER AS seq FROM erp_project_service_number WHERE service_type=? AND project_no ~ ?
                 ) u
                 """, Integer.class, serviceType, year, pattern, serviceType, pattern, pattern, serviceType, pattern);
             return Math.max(current == null ? 0 : current, usedMax == null ? 0 : usedMax) + 1;
@@ -183,7 +183,7 @@ public final class BusinessNumberPool {
               FROM erp_contract WHERE service_type=? AND contract_no ~ ?
               UNION ALL
               SELECT (regexp_match(project_no, ?))[1]::INTEGER AS seq
-              FROM erp_project WHERE service_type=? AND project_no ~ ?
+              FROM erp_project_service_number WHERE service_type=? AND project_no ~ ?
             ) t WHERE seq IS NOT NULL AND seq > 0
             """, Integer.class,
             serviceType, format, year,

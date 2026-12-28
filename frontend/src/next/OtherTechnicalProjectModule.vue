@@ -1,4 +1,5 @@
 <script setup>
+import { projectServices, serviceNamesOf } from './project-services.mjs'
 import { similarProjects, matchSummary } from './project-match.mjs'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
@@ -92,9 +93,10 @@ const projectForm = ref({
 const createOpen = ref(false)
 const reserving = ref(false)
 const changingType = ref(false)
-const reservation = ref(null)
+const reservations = ref({})
+const appendType=ref('')
 const newProject = ref({
-  serviceType: 'fire_inspection',
+  serviceType: 'fire_inspection', serviceTypes:['fire_inspection'],
   externalProjectNo: '',
   name: '',
   customerId: '',
@@ -148,10 +150,10 @@ function contractServiceTypes(c) {
 }
 
 const availableContracts = computed(() => {
-  const st = newProject.value.serviceType
+  const types = newProject.value.serviceTypes
   const cid = newProject.value.customerId
   return contracts.value.filter(c => {
-    if (!contractServiceTypes(c).includes(st)) return false
+    if (!types.every(st=>contractServiceTypes(c).includes(st))) return false
     if (cid && c.customer_id != null && String(c.customer_id) !== String(cid)) return false
     return true
   })
@@ -161,7 +163,7 @@ function engineerOptions(currentId) {
   return engineers.value.filter(e => e.status === 'active' || (currentId && String(e.id) === String(currentId)))
 }
 
-async function releaseReservation(r = reservation.value) {
+async function releaseReservation(r) {
   if (r?.id) {
     try {
       await api('/business/number-reservations/' + encodeURIComponent(r.id), { method: 'DELETE' })
@@ -173,7 +175,7 @@ onBeforeUnmount(() => {
   disposed = true
   if (copiedTimer) clearTimeout(copiedTimer)
   setMobileTopbarAction?.(null)
-  void releaseReservation()
+  void Promise.all(Object.values(reservations.value).map(releaseReservation))
 })
 
 async function loadList() {
@@ -200,13 +202,31 @@ async function loadList() {
   }
 }
 
-function deliverySaved() {
-  if (selectedProject.value?.id === deliveryProject.value?.id && selectedProject.value) {
-    selectedProject.value.status = 'completed'
-    selectedProject.value.progress = 100
-    projectForm.value.status = 'completed'
+async function deliverySaved() {
+  const id=deliveryProject.value?.id
+  if(id && selectedProject.value?.id===id) {
+    try {
+      const p=await api('/business/projects/'+id)
+      if(selectedProject.value?.id===id) {
+        selectedProject.value.status=p.status
+        selectedProject.value.progress=p.progress
+        projectForm.value.status=p.status
+      }
+    }catch(e){error.value=e.message}
   }
   void loadList()
+}
+
+async function appendService(){
+  const p=selectedProject.value, t=appendType.value
+  if(!p||!t||busy.value||!canWrite.value)return
+  if(!window.confirm('给《'+p.name+'》增加'+serviceTypeLabel(t)+'并正式申请新编号？已发编号不会撤销。'))return
+  busy.value=true;error.value=''
+  try{
+    const updated=await api('/business/projects/'+p.id+'/service-numbers',{method:'POST',body:JSON.stringify({serviceTypes:[t]})})
+    if(selectedProject.value?.id===p.id){selectedProject.value.serviceNumbers=updated;appendType.value=''}
+    await loadList();notice.value='已追加服务编号'
+  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 
 async function loadAux() {
@@ -237,6 +257,7 @@ async function openWorkspace(id) {
       emit('navigate', 'business', 'projects', p.id, 'maintenance')
       return
     }
+    appendType.value=''
     selectedProject.value = p
     workPackages.value = wp
     issues.value = is
@@ -300,7 +321,7 @@ async function saveProject() {
 }
 
 const candidates = ref([])
-const similar = computed(()=>similarProjects(newProject.value.name,candidates.value,newProject.value.serviceType))
+const similar = computed(()=>[...new Map(newProject.value.serviceTypes.flatMap(t=>similarProjects(newProject.value.name,candidates.value,t)).map(p=>[p.id,p])).values()].sort((a,b)=>b.matchScore-a.matchScore).slice(0,8))
 async function reuseProject(id) {
   if (busy.value || changingType.value) return
   await closeCreate()
@@ -315,7 +336,7 @@ async function beginCreate() {
   newProject.value = {
     areaSqm: '',
     ...(can('partner:read') ? {partnerId: ''} : {}),
-    serviceType: defaultType,
+    serviceType: defaultType, serviceTypes:[defaultType],
     externalProjectNo: '',
     name: '',
     customerId: '',
@@ -328,18 +349,16 @@ async function beginCreate() {
   reserving.value = true
   try {
     candidates.value = canRead.value ? await api('/business/project-candidates') : []
-    const [, r] = await Promise.all([
-      loadAux(),
-      api('/business/number-reservations', {
+    await loadAux()
+    const r = await api('/business/number-reservations', {
         method: 'POST',
         body: JSON.stringify({ serviceType: defaultType, purpose: 'project', numberFormat: 'legacy' })
       })
-    ])
     if (disposed) {
       await releaseReservation(r)
       return
     }
-    reservation.value = r
+    reservations.value = {[defaultType]:r}
     createOpen.value = true
   } catch (e) {
     if (!disposed) error.value = e.message
@@ -348,41 +367,31 @@ async function beginCreate() {
   }
 }
 
-async function swapReservation(nextType) {
-  if (changingType.value || busy.value || reserving.value) return
-  if (reservation.value?.serviceType === nextType) return
-  const previousType = reservation.value?.serviceType || newProject.value.serviceType
-  changingType.value = true
-  error.value = ''
-  try {
-    const nextReservation = await api('/business/number-reservations', {
-      method: 'POST',
-      body: JSON.stringify({ serviceType: nextType, purpose: 'project', numberFormat: 'legacy' })
-    })
-    if (disposed || !createOpen.value) {
-      await releaseReservation(nextReservation)
-      return
+async function toggleService(nextType,add) {
+  if(changingType.value||busy.value||reserving.value||!createOpen.value)return
+  const old=reservations.value[nextType]
+  if(add===Boolean(old)||(!add&&newProject.value.serviceTypes.length===1))return
+  changingType.value=true;error.value=''
+  try{
+    if(add){
+      const r=await api('/business/number-reservations',{method:'POST',body:JSON.stringify({serviceType:nextType,purpose:'project',numberFormat:'legacy'})})
+      if(disposed||!createOpen.value){await releaseReservation(r);return}
+      reservations.value={...reservations.value,[nextType]:r}
+    }else{
+      const next={...reservations.value};delete next[nextType];reservations.value=next
+      await releaseReservation(old)
     }
-    const oldReservation = reservation.value
-    reservation.value = nextReservation
-    await releaseReservation(oldReservation)
-    if (newProject.value.contractId && !availableContracts.value.some(c => String(c.id) === String(newProject.value.contractId))) {
-      newProject.value.contractId = ''
-    }
-  } catch (e) {
-    newProject.value.serviceType = previousType
-    error.value = e.message
-  } finally {
-    changingType.value = false
-  }
+    newProject.value.serviceTypes=Object.keys(reservations.value)
+    newProject.value.serviceType=newProject.value.serviceTypes[0]
+    if(newProject.value.contractId&&!availableContracts.value.some(c=>String(c.id)===String(newProject.value.contractId)))newProject.value.contractId=''
+  }catch(e){error.value=e.message}
+  finally{changingType.value=false}
 }
-
-async function closeCreate() {
-  if (busy.value || changingType.value || reserving.value) return
-  createOpen.value = false
-  const r = reservation.value
-  reservation.value = null
-  await releaseReservation(r)
+async function closeCreate(){
+  if(busy.value||changingType.value||reserving.value)return
+  createOpen.value=false
+  const old=Object.values(reservations.value);reservations.value={}
+  await Promise.all(old.map(releaseReservation))
 }
 
 async function createProject() {
@@ -394,9 +403,10 @@ async function createProject() {
   busy.value = true
   error.value = ''
   try {
-    if (!reservation.value?.id) throw new Error('项目编号预留已失效，请关闭窗口后重新新建')
+    if (!newProject.value.serviceTypes.every(t=>reservations.value[t]?.id)) throw new Error('项目编号预留已失效，请关闭窗口后重新新建')
     const message = [
-      '确认新建'+serviceTypeLabel(newProject.value.serviceType)+'项目《'+newProject.value.name+'》并申请编号 '+reservation.value.number+'？',
+      '确认创建一个项目《'+newProject.value.name+'》？',
+      ...newProject.value.serviceTypes.map(t=>serviceTypeLabel(t)+'：'+reservations.value[t].number),
       matchSummary(similar.value,canRead.value),
       '如需沿用已有编号，请取消并返回选择项目。'
     ].join('\n\n')
@@ -411,15 +421,15 @@ async function createProject() {
         technicalLeadEmployeeId: newProject.value.technicalLeadEmployeeId || null,
         plannedStart: newProject.value.plannedStart || null,
         plannedEnd: null,
-        numberReservationId: reservation.value.id
+        numberReservationIds: Object.fromEntries(Object.entries(reservations.value).map(([t,r])=>[t,r.id]))
       })
     })
-    reservation.value = null
+    reservations.value = {}
     createOpen.value = false
     busy.value = false
     await loadList()
     await openWorkspace(p.id)
-    notice.value = serviceTypeLabel(p.service_type) + '项目已创建'
+    notice.value = serviceNamesOf(p) + '项目已创建'
   } catch (e) {
     error.value = e.message
   } finally {
@@ -565,10 +575,11 @@ onMounted(async () => {
                   <span>{{ p.project_no }}</span>
                   <small class="mp-copy-hint">{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
                 </button>
+                <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="mp-copy-no" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
               </td>
               <td>{{ p.external_project_no || '—' }}</td>
               <td class="mp-name" :title="p.name">{{ p.name }}</td>
-              <td><span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span></td>
+              <td><span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span></td>
               <td>{{ p.customer_name || '暂未指定' }}</td>
               <td>{{ areaLabel(p) }}</td>
               <td v-if="can('partner:read')">{{ partnerName(p) }}</td>
@@ -603,7 +614,8 @@ onMounted(async () => {
                 <span>{{ p.project_no }}</span>
                 <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
               </button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
@@ -647,7 +659,7 @@ onMounted(async () => {
                   <span>{{ selectedProject.project_no }}</span>
                   <small class="mp-copy-hint">{{ copiedNo === selectedProject.project_no ? '已复制' : '复制' }}</small>
                 </button>
-                <span>· {{ serviceTypeLabel(selectedProject.service_type) }}<template v-if="selectedProject.external_project_no"> · 其他编号 {{ selectedProject.external_project_no }}</template> · {{ selectedProject.customer_name || '暂未指定甲方' }}</span>
+                <span>· {{ serviceNamesOf(selectedProject) }}<template v-if="selectedProject.external_project_no"> · 其他编号 {{ selectedProject.external_project_no }}</template> · {{ selectedProject.customer_name || '暂未指定甲方' }}</span>
               </p>
             </div>
             <div class="mp-head-actions">
@@ -661,7 +673,14 @@ onMounted(async () => {
 
           <form class="mp-form" @submit.prevent="saveProject">
             <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label>
-            <label>服务类型<input :value="serviceTypeLabel(selectedProject.service_type)" disabled></label>
+            <div class="wide tech-services"><b>服务项目编号</b>
+              <div v-for="n in projectServices(selectedProject)" :key="n.service_type">{{serviceTypeLabel(n.service_type)}} · <button type="button" class="mp-copy-no" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button></div>
+              <template v-if="canWrite&&!['completed','cancelled'].includes(selectedProject.status)&&projectServices(selectedProject).length<serviceTypes.length">
+                <label>追加服务<select v-model="appendType" :disabled="busy"><option value="">请选择</option>
+                  <option v-for="t in serviceTypes.filter(t=>!projectServices(selectedProject).some(s=>s.service_type===t.value))" :value="t.value" :key="t.value">{{t.label}}</option>
+                </select></label><button type="button" class="secondary-button" :disabled="!appendType||busy" @click="appendService">追加并申请编号</button>
+              </template>
+            </div>
             <label>项目面积（㎡）<input v-model="projectForm.areaSqm" type="number" inputmode="decimal" min="0" max="999999999999.99" step="0.01" placeholder="选填" :disabled="!canWrite"></label>
           <label v-if="can('partner:read')">中间人（选填）
             <SearchSelect v-model="projectForm.partnerId" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" :disabled="!canWrite" />
@@ -722,7 +741,8 @@ onMounted(async () => {
                 <span>{{ p.project_no }}</span>
                 <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
               </button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
@@ -781,7 +801,8 @@ onMounted(async () => {
                 <span>{{ p.project_no }}</span>
                 <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
               </button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
@@ -838,7 +859,8 @@ onMounted(async () => {
                 <span>{{ p.project_no }}</span>
                 <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
               </button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
@@ -884,7 +906,8 @@ onMounted(async () => {
                 <span>{{ p.project_no }}</span>
                 <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
               </button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
@@ -924,7 +947,8 @@ onMounted(async () => {
                 <span>{{ p.project_no }}</span>
                 <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
               </button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceTypeLabel(p.service_type) }}</span>
+              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
+              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
             </div>
             <div class="m-card-grid">
               <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
@@ -951,13 +975,14 @@ onMounted(async () => {
     <template #default="{step,finish}">
       <form class="mp-form" @submit.prevent="finish(createProject)">
         <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
-          <label>
-            服务类型
-            <select v-model="newProject.serviceType" :disabled="busy||reserving||changingType" @change="swapReservation(newProject.serviceType)">
-              <option v-for="t in serviceTypes" :key="t.value" :value="t.value">{{ t.label }}</option>
-            </select>
-          </label>
-          <label>项目编号<input :value="changingType ? '正在分配编号…' : (reservation?.number||'')" disabled></label>
+          <fieldset class="wide tech-services"><legend>服务类型（可多选）及项目编号</legend>
+            <label v-for="t in serviceTypes" :key="t.value"><input type="checkbox"
+              :checked="newProject.serviceTypes.includes(t.value)" :disabled="busy||reserving||changingType||(newProject.serviceTypes.length===1&&newProject.serviceTypes[0]===t.value)"
+              @change="toggleService(t.value,$event.target.checked)"> {{t.label}}
+              <small v-if="reservations[t.value]">{{reservations[t.value].number}}</small>
+            </label>
+            <small>各服务分别编号，共享同一份项目资料。</small>
+          </fieldset>
           <label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
           <div v-if="similar.length" class="wide" aria-live="polite">
             <strong>项目可能已创建，打开已有项目可沿用编号并释放本次预留。</strong>
@@ -998,6 +1023,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.tech-services{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-width:0}
+.tech-services label{display:inline-flex;align-items:center;gap:6px}
+.tech-services input[type=checkbox]{width:1rem;height:1rem;margin:0}
+
 .contract-project-row{display:flex;flex-wrap:wrap;gap:8px;width:100%;margin-top:6px;padding:10px;text-align:left;cursor:pointer;background:transparent;color:var(--erp-text);border:1px solid var(--erp-border);border-radius:8px}
 .contract-project-row span{flex:1;min-width:12em;overflow-wrap:anywhere}
 .contract-project-row b,.contract-project-row small{color:var(--erp-accent)}
