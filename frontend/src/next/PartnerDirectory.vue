@@ -15,10 +15,16 @@ const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return r
 watch(pageSize,()=>{page.value=1})
 watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({name:'',contact:'',region:''})
+let loadSeq=0
 async function load(resetPage=false){
+ const seq=++loadSeq
  loading.value=true;error.value=''
- try{rows.value=await api('/business/partners?q='+encodeURIComponent(q.value));if(resetPage)page.value=1}
- catch(e){error.value=e.message}finally{loading.value=false}
+ try{
+  const result=await api('/business/partners?q='+encodeURIComponent(q.value))
+  if(seq!==loadSeq)return
+  rows.value=result;if(resetPage)page.value=1
+ }catch(e){if(seq===loadSeq)error.value=e.message}
+ finally{if(seq===loadSeq)loading.value=false}
 }
 let detailSeq=0
 async function show(id,event){
@@ -97,14 +103,14 @@ watch([canEdit,busy],()=>{
  if(!setMobileTopbarAction)return
  setMobileTopbarAction(canEdit.value?{label:'＋ 新建',disabled:busy.value,onClick:()=>edit()}:null)
 },{immediate:true})
-onBeforeUnmount(()=>{++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
+onBeforeUnmount(()=>{++loadSeq;++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
 onMounted(load)
 </script>
 <template>
 <section class="panel partner-page">
- <div class="partner-toolbar"><div><h3>中间人列表 <span class="muted">· {{rows.length}} 人</span></h3><p>记录业务介绍人及合作方的基本联系资料。</p></div>
+ <div class="partner-toolbar"><div><h3>中间人列表 <span class="muted">· 当前 {{rows.length}} 人</span></h3><p>记录业务介绍人及合作方的基本联系资料。每次最多显示 500 条，可能还有更多；可输入 #档案ID 精确查找（如 #505）。</p></div>
   <div class="partner-actions">
-   <input v-model="q" aria-label="搜索中间人" placeholder="搜索姓名、联系方式或地区" @keyup.enter="load(true)">
+   <input v-model="q" aria-label="搜索中间人" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="load(true)">
    <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
    <button v-if="canEdit" type="button" class="primary-button m-desktop-only" @click="edit()">＋ 新建中间人</button>
   </div>
@@ -112,7 +118,7 @@ onMounted(load)
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th class="partner-col-action">操作</th></tr></thead>
   <tbody><tr v-for="r in pagedRows" :key="r.id">
-   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><b class="partner-ellipsis" :title="r.name">{{r.name}}</b></div></td>
+   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><b class="partner-ellipsis" :title="r.name">{{r.name}}</b><small>#{{r.id}}</small></div></div></td>
    <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
    <td class="partner-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
@@ -121,7 +127,7 @@ onMounted(load)
   <div v-if="rows.length" class="m-card-list">
    <article v-for="r in pagedRows" :key="'mp-'+r.id" class="m-card">
     <div class="m-card-head">
-     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><h4 class="m-card-title">{{r.name}}</h4></div>
+     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title">{{r.name}}</h4><small>#{{r.id}}</small></div></div>
      <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
     </div>
     <div class="m-card-grid">
@@ -159,8 +165,9 @@ onMounted(load)
  <div class="partner-detail operation">
   <p>来源：<strong>{{operationSource.name}}（#{{operationSource.id}}）</strong>。关联 {{operationSource.contracts?.length||0}} 份合同、{{operationSource.projectCount||0}} 个项目。</p>
   <template v-if="operation==='merge'">
-   <label>查找保留档案<input v-model="targetQuery" :disabled="busy" placeholder="姓名、联系方式或地区" @keyup.enter="searchTargets"></label>
+   <label>查找保留档案<input v-model="targetQuery" :disabled="busy" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="searchTargets"></label>
    <button type="button" class="secondary-button" :disabled="busy" @click="searchTargets">查找目标</button>
+   <p>每次最多查询 500 条，可能还有更多；输入 #档案ID（如 #505）可精确定位。</p>
    <label>要保留的中间人<select v-model="targetId" :disabled="searching||busy">
     <option :value="null" disabled>{{searching?'查询中…':'请选择目标档案'}}</option>
     <option v-for="r in targets" :key="r.id" :value="r.id">{{r.name}}（#{{r.id}}）· {{r.contact||'无联系方式'}} · {{r.region||'无地区'}}</option>
@@ -191,6 +198,7 @@ onMounted(load)
 </FormDialog>
 </template>
 <style scoped>
+.partner-identity{min-width:0;display:grid;gap:3px}.partner-identity small{font-size:12px;color:var(--erp-muted);overflow-wrap:anywhere}
 .manage-actions{display:flex;flex-wrap:wrap;gap:10px}.destructive{color:var(--erp-danger,#ad2828)}.operation{display:grid;gap:12px}.operation p{margin:0;overflow-wrap:anywhere}.operation label{display:grid;gap:6px;min-width:0}.operation input,.operation select{max-width:100%;min-width:0;box-sizing:border-box}.operation>button{justify-self:start}
 
 .partner-page{min-height:calc(100dvh - 142px);padding:24px;display:flex;flex-direction:column;gap:22px}
