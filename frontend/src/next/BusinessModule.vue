@@ -364,6 +364,16 @@ onMounted(async ()=>{
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
           <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
+          <dl class="archive-customer-fields">
+            <div><dt>甲方名称</dt><dd>{{selectedCustomer.name||'—'}}</dd></div>
+            <div><dt>统一社会信用代码</dt><dd>{{selectedCustomer.credit_code||'—'}}</dd></div>
+            <div><dt>类型</dt><dd>{{customerTypeNames[selectedCustomer.customer_type]||selectedCustomer.customer_type||'—'}}</dd></div>
+            <div><dt>联系电话</dt><dd>{{selectedCustomer.phone||'—'}}</dd></div>
+            <div><dt>负责人</dt><dd>{{selectedCustomer.owner_name||employees.find(e=>String(e.id)===String(selectedCustomer.owner_employee_id))?.full_name||(selectedCustomer.owner_employee_id?'已分配（姓名未加载）':'未分配')}}</dd></div>
+            <div><dt>状态</dt><dd>{{customerStatusNames[selectedCustomer.status]||selectedCustomer.status||'未知'}}</dd></div>
+            <div><dt>地址</dt><dd>{{selectedCustomer.address||'—'}}</dd></div>
+            <div><dt>备注</dt><dd>{{selectedCustomer.notes||'—'}}</dd></div>
+          </dl>
           <FormDialog :draft="customerEditForm" v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveCustomer())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">

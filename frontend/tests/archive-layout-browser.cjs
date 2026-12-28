@@ -14,7 +14,7 @@ const routes=[
 const rows={
  employees:[{id:1,full_name:'合成员工甲',employee_type:'engineer',gender:'female',phone:'12345',certificate_no:'C00001',documents:[],extra_fields:[]}],
  partners:[{id:1,name:'同名中间人',contact:'联络甲',region:'区域甲',contract_count:1,projectCount:1,contracts:[]},{id:2,name:'同名中间人',contact:'联络乙',region:'区域乙',contract_count:0,contracts:[]}],
- customers:[{id:1,name:'模拟甲方消防物业',customer_code:'CUS1',customer_type:'enterprise',status:'active',phone:'012345',credit_code:'CREDIT1',owner_name:'合成员工甲',contact_count:1,contract_count:2,contacts:[],contracts:[]}],
+ customers:[{id:1,name:'模拟甲方消防物业',customer_code:'CUS1',customer_type:'enterprise',status:'active',phone:'012345',credit_code:'CREDIT1',owner_employee_id:1,contact_count:1,contract_count:2,contacts:[],contracts:[]}],
  contracts:[
   {id:1,title:'科创园消防设施维护保养合同（涵盖园区一至三期及附属办公楼）',contract_no:'ZJWB-2026-001',customer_name:'模拟甲方消防物业',amount:12500.48,service_types:'maintenance',serviceTypes:['maintenance'],files:[],projects:[]},
   {id:2,title:'新城商业楼消防检测及消防评定服务',contract_no:'ZJJC-2026-002',customer_name:'模拟甲方消防物业',amount:24600,service_types:'fire_inspection,fire_assessment',serviceTypes:['fire_inspection','fire_assessment'],files:[],projects:[]}
@@ -39,7 +39,7 @@ async function run(){
     if(p==='/bootstrap/status')return json({initialized:true})
     if(p==='/auth/me')return json({id:42,displayName:'虚构场景',permissions})
     if(p==='/business/overview')return json({})
-    if(/\/history\//.test(p))return json({items:[],total:0})
+    if(/\/history\//.test(p))return json({rows:[],hasMore:false})
     const match=p.match(/^\/business\/(employees|partners|customers|contracts)(?:\/(page|\d+))?$/)
     if(match){
      const [_,key,tail]=match
@@ -94,6 +94,15 @@ async function run(){
      await name.focus();await page.keyboard.press('Enter')
      const dialog=page.locator('dialog[open]').filter({has:page.locator('.archive-detail-content')})
      await dialog.waitFor()
+     await page.waitForFunction(()=>[...document.querySelectorAll('dialog[open]')].some(dialog=>{
+       const panel=dialog.querySelector('.erp-dialog-panel'),content=dialog.querySelector('.archive-detail-content')
+       return panel&&content&&getComputedStyle(panel).opacity==='1'&&panel.getBoundingClientRect().width>0&&content.getBoundingClientRect().height>0
+     }))
+     const expected=key==='contracts'?rows[key][0].contract_no:(rows[key][0].full_name||rows[key][0].name)
+     await dialog.getByRole('heading',{level:2,name:new RegExp(expected)}).waitFor()
+     const content=dialog.locator('.archive-detail-content');assert.ok(await content.isVisible())
+     assert.ok((await content.innerText()).trim().length>0,'archive detail must render real fields')
+     if(key==='customers'){await content.getByText('CREDIT1',{exact:true}).waitFor();await content.getByText(/合成员工甲|已分配（姓名未加载）/).waitFor()}
      assert.ok(await scrollCheck(),key+' '+width+' detail overflow')
      if(!writer){
       assert.equal(await dialog.getByRole('button',{name:/编辑|合并到其他档案|删除档案/}).count(),0)

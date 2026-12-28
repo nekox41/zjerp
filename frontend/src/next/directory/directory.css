@@ -104,3 +104,13 @@ dialog.erp-dialog:has(.archive-detail-content) .archive-detail-content {min-widt
  :root[data-erp-theme] .workspace:has(.archive-directory.archive-nav-collapsed)>.sidebar{display:none}
  :root[data-erp-theme] .workspace:has(.archive-directory.archive-nav-collapsed) .workspace-main{min-width:0}
 }
+
+:root[data-erp-theme] :is(.archive-detail-content .destructive,.archive-directory .employee-delete) {
+ color:var(--erp-danger);border-color:color-mix(in srgb,var(--erp-danger) 55%,var(--erp-border));
+ background:var(--erp-surface);
+}
+
+.archive-customer-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:0 0 24px}
+.archive-customer-fields dt {color:var(--erp-muted);font-size:var(--erp-type-meta);margin-bottom:5px}
+.archive-customer-fields dd {margin:0;overflow-wrap:anywhere;font-size:var(--erp-type-body);white-space:pre-wrap}
+@media(max-width:767.98px){.archive-customer-fields{grid-template-columns:1fr;gap:12px}}

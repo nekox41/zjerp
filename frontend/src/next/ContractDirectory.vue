@@ -637,7 +637,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .contract-count-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--erp-subtle);color:var(--erp-muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .table-wrap{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .contract-table{width:100%;min-width:860px;table-layout:fixed;border-collapse:separate;border-spacing:0}
-.contract-table col.col-no{width:130px}
+.contract-table col.col-no{width:150px}
 .contract-table col.col-ext{width:11%}
 .contract-table col.col-title{width:24%}
 .contract-table col.col-customer{width:18%}
@@ -650,7 +650,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .contract-table th{font-size:11px;color:var(--erp-muted);font-weight:650;background:var(--erp-subtle);white-space:nowrap}
 .contract-table th.num-col,.contract-table td.num-col{text-align:right;white-space:nowrap}
 .contract-table tbody tr:hover{background:var(--erp-subtle)}
-.contract-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.contract-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 .contract-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .contract-title-cell{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .contract-title-text{margin-right:6px}

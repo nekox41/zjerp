@@ -46,6 +46,7 @@ async function run() {
     if(p==='/business/projects/1/maintenance')return json({contractHistory:contracts})
     if(p==='/maintenance/projects/1/contracts/1')return json({...cards,project_name:project.name,starts_on:project.planned_start,ends_on:project.planned_end,contract_no:'C1'})
     if(p==='/maintenance/projects/1')return json(project)
+    if(p==='/maintenance/projects/page')return json({items:[project],total:1,page:1,pageSize:20})
     if(p==='/maintenance/projects'||p==='/business/projects')return json([project])
     if(p==='/maintenance/contacts')return ++contacts===1?fail():json([{id:9,name:'甲',active:true,phone:'13800000001'}])
     if(p==='/maintenance/projects/1/preview')assert.equal(req.postDataJSON().leader,'李亚')
