@@ -43,6 +43,29 @@ const filters = ref({
 })
 
 const selectedIds = ref([])
+const listError = ref('')
+const filtersPending = ref(false)
+let listGeneration = 0
+const filterQuery = computed(() => {
+  const params = new URLSearchParams()
+  if (filters.value.q.trim()) params.set('q', filters.value.q.trim())
+  if (filters.value.type) params.set('type', filters.value.type)
+  if (filters.value.status) params.set('status', filters.value.status)
+  return params.toString()
+})
+
+// Editing a filter invalidates the previous result immediately. The pending
+// query cannot select or print records belonging to an older filter.
+watch(filterQuery, () => {
+  listGeneration++
+  loading.value = false
+  filtersPending.value = true
+  listError.value = ''
+  items.value = []
+  selectedIds.value = []
+  printItems.value = []
+  eqPage.value = 1
+}, { flush: 'sync' })
 
 // Selection is page-scoped by default. Cross-page selection is only available
 // through the explicit “select all filtered results” action below.
@@ -121,26 +144,30 @@ function formatTime(iso) {
 }
 
 async function loadList() {
+  const generation = ++listGeneration
+  const qs = filterQuery.value
   loading.value = true
+  filtersPending.value = false
+  listError.value = ''
   error.value = ''
+  const previousSelection = selectedIds.value.slice()
+  items.value = []
+  selectedIds.value = []
   try {
-    const params = new URLSearchParams()
-    if (filters.value.q.trim()) params.set('q', filters.value.q.trim())
-    if (filters.value.type) params.set('type', filters.value.type)
-    if (filters.value.status) params.set('status', filters.value.status)
-    const qs = params.toString()
     const data = await api('/equipment' + (qs ? `?${qs}` : ''))
+    if (generation !== listGeneration) return
     items.value = data.items || []
     summary.value = data.summary || { total: 0, available: 0, inUse: 0 }
     existingTypes.value = data.types || []
     historyHolders.value = data.holders || []
 
     const validIds = new Set(items.value.map((it) => it.id))
-    selectedIds.value = selectedIds.value.filter((id) => validIds.has(id))
+    selectedIds.value = previousSelection.filter((id) => validIds.has(id))
   } catch (e) {
-    error.value = e.message || '加载设备列表失败'
+    if (generation !== listGeneration) return
+    listError.value = e.message || '加载设备列表失败'
   } finally {
-    loading.value = false
+    if (generation === listGeneration) loading.value = false
   }
 }
 
@@ -509,12 +536,13 @@ function openPrintSingle(item) {
 }
 
 function openPrintBatch() {
-  if (!selectedEquipmentList.value.length) return
+  if (loading.value || filtersPending.value || listError.value || !selectedEquipmentList.value.length) return
   printItems.value = [...selectedEquipmentList.value]
 }
 
 onMounted(loadList)
 onBeforeUnmount(() => {
+  listGeneration++
   if (copiedCodeTimer) clearTimeout(copiedCodeTimer)
 })
 </script>
@@ -585,7 +613,7 @@ onBeforeUnmount(() => {
 
         <div class="eq-actions">
           <button
-            v-if="selectedIds.length > 0"
+            v-if="selectedIds.length > 0 && !loading && !filtersPending && !listError"
             type="button"
             class="secondary-button"
             @click="openPrintBatch"
@@ -597,6 +625,12 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+
+      <div v-if="listError" class="message error" role="alert">
+        设备列表加载失败：{{ listError }}
+        <button type="button" class="secondary-button" @click="applyFiltersAndLoad">重试</button>
+      </div>
+      <p v-else-if="filtersPending" class="muted" role="status">筛选条件已修改，请点击搜索。</p>
 
       <div v-if="items.length" class="eq-selection-toolbar" role="group" aria-label="设备选择范围">
         <p class="eq-selection-summary" role="status">
@@ -659,7 +693,7 @@ onBeforeUnmount(() => {
             <tr v-if="loading && !items.length">
               <td colspan="7" class="empty">正在加载设备台账…</td>
             </tr>
-            <tr v-else-if="!items.length">
+            <tr v-else-if="!items.length && !listError && !filtersPending">
               <td colspan="7" class="empty">暂无符合条件的设备记录</td>
             </tr>
             <tr v-for="item in pagedItems" :key="item.id">
@@ -741,7 +775,7 @@ onBeforeUnmount(() => {
       <!-- Mobile Card List (< 768px) -->
       <div class="m-only">
         <div v-if="loading && !items.length" class="empty">正在加载设备台账…</div>
-        <div v-else-if="!items.length" class="empty">暂无符合条件的设备记录</div>
+        <div v-else-if="!items.length && !listError && !filtersPending" class="empty">暂无符合条件的设备记录</div>
         <div v-else class="m-card-list">
           <article v-for="item in pagedItems" :key="'m-'+item.id" class="m-card eq-m-card">
             <div class="m-card-head">
