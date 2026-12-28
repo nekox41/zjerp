@@ -65,6 +65,18 @@ async function run(){
      const search=shell.getByLabel(label,{exact:true});await search.waitFor()
      assert.ok((await search.boundingBox()).height>=(width<768?44:38))
      if(width>=768) assert.equal(await shell.locator('.archive-create button:visible').count(),writer?1:0)
+     if(width>=768&&width<=1024){
+       const collapse=shell.getByRole('button',{name:'收起导航',exact:true})
+       await collapse.click();assert.ok(!await page.locator('.sidebar').isVisible())
+       await shell.getByRole('button',{name:'展开导航',exact:true}).click()
+       assert.ok(await page.locator('.sidebar').isVisible())
+     }
+     if(key==='contracts'&&width<768){
+       const more=shell.locator('summary').first();await more.click()
+       assert.ok(await shell.getByRole('button',{name:'刷新',exact:true}).isVisible())
+       assert.equal(await shell.getByRole('button',{name:'快速生成合同',exact:true}).count(),writer?1:0)
+       await more.click()
+     }
      const card=width<1024
      const record=shell.locator(card?'.archive-card-record:visible':'tbody tr:visible').first()
      const name=record.locator(card?'.archive-card-name':'.archive-name')

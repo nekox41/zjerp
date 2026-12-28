@@ -322,7 +322,7 @@ onMounted(async ()=>{
       <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th class="customer-col-action">操作</th></tr></thead>
       <tbody>
         <tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':selectedCustomer?.id===r.id}">
-          <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><button type="button" class="archive-name" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
+          <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><button type="button" class="archive-name" :data-route-row="r.id" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
           <td class="customer-ellipsis" :title="r.credit_code||''">{{r.credit_code||'—'}}</td>
           <td>{{customerTypeNames[r.customer_type]||'其他'}}</td>
           <td>{{r.phone||'—'}}</td>
@@ -342,7 +342,7 @@ onMounted(async ()=>{
         <div class="m-card-head">
           <div class="m-card-title-wrap">
             <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
-            <h4 class="m-card-title"><button type="button" class="archive-card-name" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button></h4>
+            <h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button></h4>
           </div>
           <span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span>
         </div>

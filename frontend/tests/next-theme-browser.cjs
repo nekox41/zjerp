@@ -78,12 +78,13 @@ async function run() {
         await page.emulateMedia({colorScheme:appearance});await theme(appearance)
         // Statistics and navigation have separate mobile compositions.
         if(!mobile){
-          await visit('overview')
+          await visit('overview');await theme(appearance)
+          await page.locator('.overview-heading p').waitFor()
           notes[appearance+'-nav']=await contrast(page.locator('.side-caption').first(),'side caption')
           notes[appearance+'-stat']=await contrast(page.locator('.overview-heading p'),'statistics caption')
           if(width===1440)await shot(appearance+'-overview')
         }
-        await visit('business/contracts')
+        await visit('business/contracts');await theme(appearance)
         const tab=page.getByRole('tab',{selected:true}).first()
         await tab.waitFor()
         notes[appearance+'-tab']=await contrast(tab,'selected contract tab')
@@ -98,11 +99,14 @@ async function run() {
           const create=page.getByRole('button',{name:'＋ 新建合同',exact:true});await create.waitFor()
           assert.equal((await create.boundingBox()).height,(await input.boundingBox()).height,'primary and input must align')
           notes[appearance+'-primary']=await contrast(create,'primary button')
+        }
+        if(width>=1024){
           const th=page.locator('.contract-table th').first()
           notes[appearance+'-th']=await contrast(th,'table header')
           assert.equal(await th.evaluate(el=>getComputedStyle(el).fontSize),'12px')
           assert.equal(await page.locator('.contract-money').first().evaluate(el=>getComputedStyle(el).textAlign),'right')
         }
+        if(width<1024)assert.ok(await page.locator('.archive-card-name:visible').first().isVisible())
         await input.focus();await page.keyboard.press('Tab')
         assert.ok(await search.evaluate(el=>el===document.activeElement&&el.matches(':focus-visible')&&getComputedStyle(el).outlineStyle!=='none'))
         notes[appearance+'-focus']=await contrast(search,'keyboard focus','outlineColor',3)

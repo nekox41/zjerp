@@ -1,4 +1,6 @@
 <script setup>
+import {ref} from "vue"
+const navCollapsed=ref(false)
 defineProps({
   title: { type: String, required: true },
   total: { type: Number, default: null },
@@ -7,10 +9,11 @@ defineProps({
 })
 </script>
 <template>
-  <section class="panel archive-directory">
+  <section class="panel archive-directory" :class="{'archive-nav-collapsed':navCollapsed}">
     <div class="archive-toolbar">
       <div class="archive-heading">
         <h2>{{ title }} <span v-if="total!==null" class="archive-count">共 {{total}} {{unit}}</span></h2>
+        <button type="button" class="secondary-button archive-nav-toggle" :aria-expanded="!navCollapsed" @click="navCollapsed=!navCollapsed">{{navCollapsed?'展开导航':'收起导航'}}</button>
         <p v-if="description" class="archive-hint">{{description}}</p>
       </div>
       <div class="archive-tools">

@@ -54,3 +54,14 @@
 此次基线六个视口均无整页横向溢出。实测浅/深两组，侧栏说明 6.22/8.33，统计说明 5.70/9.30，选中服务类别 6.34/6.59，表头 5.59/7.25；输入框边界 3.91/4.43。测量基于此 fixture 的 computed style，包括实际元素及其祖先背景色；不代表第三方内容或所有页面都已审计。
 
 暗色实心操作不能固定白色前景，使用 accent/on-accent 配对。上传标签保留原生 input（视觉隐藏但不禁用键盘聚焦），`focus-within` 显示标签焦点，disabled 对应实际 input。照片导入真实入口实测浅/深文字对比 7.16/8.56，桌面和手机均以键盘打开文件选择并在虚构接口上传；手机主题开关最小高度 44px。
+
+## 档案页面（#76）
+四类档案使用 `directory/DirectoryShell.vue` 的真实总数、统一搜索、新建、筛选与次要操作插槽；目录保持独立权限/业务查询。详情使用 `DirectoryDetail.vue` 包装原有原生 ModalDialog，保留关闭与焦点恢复，不改表单或路由状态逻辑。宽屏从右侧展开并标记列表选中行，窄桌面用宽详情窗，手机用全高详情；768–1024px 提供导航收放，较窄平板使用卡片。合同手机列表优先名称、甲方、金额，保留编号复制、全部服务类型、中间人、附件等摘要；低频工具收在“更多”，不取消原权限或功能。
+
+实际入口 + 虚构数据截图（依次员工、中间人、甲方、合同）：
+- [桌面浅色列表](assets/archive/desktop-light.webp)
+- [桌面深色详情](assets/archive/desktop-dark-details.webp)
+- [手机浅色列表](assets/archive/mobile-light.webp)
+- [手机深色详情](assets/archive/mobile-dark-details.webp)
+
+运行 `CHROMIUM_PATH=/path/to/chromium node frontend/tests/archive-layout-browser.cjs` （先构建前端；可设置 ARCHIVE_SCREENSHOTS）。六种宽度、两种主题、四类真实入口通过验证，手机390px两条合同名称在首屏可见；320px使用只读账号验证不显示新建/修改/合并操作。为保证业务行为，继续运行现有分页、表单草稿、远程选择器、中间人合并、综合服务项目及路由权限回归。

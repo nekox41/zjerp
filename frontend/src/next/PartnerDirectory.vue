@@ -109,7 +109,7 @@ onMounted(load)
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th class="partner-col-action">操作</th></tr></thead>
   <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':detail?.id===r.id}">
-   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><button type="button" class="archive-name" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button><small>#{{r.id}}</small></div></div></td>
+   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><button type="button" class="archive-name" :data-route-row="r.id" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button><small>#{{r.id}}</small></div></div></td>
    <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
    <td class="partner-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
@@ -118,7 +118,7 @@ onMounted(load)
   <div v-if="rows.length" class="m-card-list">
    <article v-for="r in rows" :key="'mp-'+r.id" class="m-card archive-card-record">
     <div class="m-card-head">
-     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title"><button type="button" class="archive-card-name" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button></h4><small>#{{r.id}}</small></div></div>
+     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button></h4><small>#{{r.id}}</small></div></div>
      <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
     </div>
     <div class="m-card-grid">

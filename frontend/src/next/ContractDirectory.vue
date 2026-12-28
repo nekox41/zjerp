@@ -416,7 +416,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':selected?.id===r.id}">
     <td class="contract-number" :title="r.contract_no">{{r.contract_no}}</td>
     <td class="contract-ellipsis" :title="r.external_contract_no||''">{{r.external_contract_no||'—'}}</td>
-    <td class="contract-title-cell" :title="r.title"><button type="button" class="contract-title-text archive-name" :title="r.title" @click="show(r.id,$event)">{{r.title}}</button><span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td>
+    <td class="contract-title-cell" :title="r.title"><button type="button" class="contract-title-text archive-name" :data-route-row="r.id" :title="r.title" @click="show(r.id,$event)">{{r.title}}</button><span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td>
     <td class="contract-ellipsis" :title="r.customer_name||''"><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
     <td><div class="contract-service-tags"><span v-for="name in serviceLabels(r)" :key="name" class="contract-service-tag">{{name}}</span></div></td>
     <td class="contract-money num-col">{{money(r.amount)}}</td>
@@ -431,7 +431,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <div v-if="rows.length" class="m-card-list">
     <article v-for="r in rows" :key="'m-'+r.id" class="m-card archive-card-record">
      <div class="m-card-head">
-      <h4 class="m-card-title"><button type="button" class="archive-card-name" :title="r.title" @click="show(r.id,$event)">{{r.title}}</button> <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></h4>
+      <h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.title" @click="show(r.id,$event)">{{r.title}}</button> <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></h4>
       <span v-if="r.customer_name" class="contract-service-tag">{{serviceLabels(r)[0]||'合同'}}</span>
       <span v-else class="contract-pending-tag">甲方待确认</span>
      </div>

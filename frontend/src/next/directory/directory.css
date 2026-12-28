@@ -96,3 +96,11 @@ dialog.erp-dialog:has(.archive-detail-content) .archive-detail-content {min-widt
 .archive-merge-compare section:first-child {background:var(--erp-danger-soft);color:var(--erp-danger)}
 .archive-merge-compare section:last-child {background:var(--erp-success-soft);color:var(--erp-success)}
 @media(max-width:767.98px){.archive-overflow-desktop{display:none}.archive-overflow-mobile{display:block}.archive-merge-compare{grid-template-columns:minmax(0,1fr)}}
+
+:root[data-erp-theme] .archive-nav-toggle{display:none}
+@media(min-width:768px) and (max-width:1024px){
+ :root[data-erp-theme] .archive-nav-toggle{display:inline-flex;margin-top:6px}
+ :root[data-erp-theme] .workspace:has(.archive-directory.archive-nav-collapsed){grid-template-columns:minmax(0,1fr)}
+ :root[data-erp-theme] .workspace:has(.archive-directory.archive-nav-collapsed)>.sidebar{display:none}
+ :root[data-erp-theme] .workspace:has(.archive-directory.archive-nav-collapsed) .workspace-main{min-width:0}
+}
