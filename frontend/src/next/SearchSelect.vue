@@ -1,3 +1,6 @@
+<script>
+let selectId=0
+</script>
 <script setup>
 import {computed,inject,nextTick,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useViewport} from './useViewport'
@@ -14,9 +17,9 @@ const props=defineProps({
  required:Boolean,
  preserveType:Boolean,
  disabled:{type:Boolean,default:false},
- allowEmpty:{type:Boolean,default:true}
+ allowEmpty:{type:Boolean,default:true},remote:Object
 })
-const emit=defineEmits(['update:modelValue','change'])
+const emit=defineEmits(['update:modelValue','change','choose'])
 const {isMobile}=useViewport()
 const root=ref(null),query=ref(''),opened=ref(false)
 const list=ref(null),position=ref({})
@@ -24,15 +27,48 @@ const target=shallowRef('body')
 const mobileOpened=ref(false),mobileDialog=ref(null),mobileInput=ref(null)
 const wizardStep=inject('wizard-step',null)
 const control=ref(null)
+const uid='erp-select-'+(++selectId),optionId=i=>uid+'-option-'+i
 const keyOf=value=>String(props.valueKey ? value?.[props.valueKey] : value)
 const selectedKeys=computed(()=>new Set((props.multiple ? props.modelValue || [] : [props.modelValue]).map(keyOf)))
 const chosen=option=>selectedKeys.value.has(keyOf(option.id))
-const selection=computed(()=>props.options.filter(chosen))
-const display=computed(()=>props.freeText?props.modelValue:selection.value.map(item=>item.name).join('、'))
+const known=ref(new Map()),remoteRows=ref([]),remoteError=ref(''),remoteLoading=ref(false),remoteMore=ref(false)
+let requestSeq=0,lookupSeq=0,timer,remotePage=0
+const selection=computed(()=>props.remote?[...new Map([...props.options,...known.value.values()].filter(chosen).map(x=>[keyOf(x.id),x])).values()]:props.options.filter(chosen))
+function remember(items){known.value=new Map([...known.value,...items.map(x=>[keyOf(x.id),x])])}
+async function lookup(){
+ const seq=++lookupSeq
+ if(!props.remote)return
+ for(const id of selectedKeys.value){
+  if(!/^[1-9][0-9]*$/.test(id)||known.value.has(id)||props.options.some(x=>keyOf(x.id)===id))continue
+  try{const item=await props.remote.lookup(id);if(seq!==lookupSeq)return;if(item)remember([item])}catch{/* retain existing model identifier */}
+ }
+}
+watch([()=>props.remote,selectedKeys],lookup,{immediate:true})
+async function remoteSearch(append=false){
+ if(!props.remote)return
+ const seq=++requestSeq,next=append?remotePage+1:1
+ remoteLoading.value=true;remoteError.value=''
+ if(!append){remoteRows.value=[];remoteMore.value=false;remotePage=0;highlighted.value=-1}
+ try{
+  const result=await props.remote.search(query.value,next)
+  if(seq!==requestSeq)return
+  remoteRows.value=append?[...new Map([...remoteRows.value,...result.items].map(x=>[keyOf(x.id),x])).values()]:result.items
+  remotePage=next;remoteMore.value=result.more
+ }catch(e){if(seq===requestSeq)remoteError.value=e.message||'候选加载失败'}
+ finally{if(seq===requestSeq)remoteLoading.value=false}
+}
+watch([query,opened,mobileOpened,()=>props.remote],()=>{
+ clearTimeout(timer);requestSeq++
+ if(!props.remote||!(opened.value||mobileOpened.value)){remoteLoading.value=false;return}
+ remoteRows.value=[];remoteMore.value=false;remoteError.value='';remoteLoading.value=true
+ timer=setTimeout(()=>remoteSearch(),160)
+})
+
+const display=computed(()=>props.freeText?props.modelValue:selection.value.map(item=>item.name).join('、')||(props.remote?[...selectedKeys.value].filter(x=>/^[1-9][0-9]*$/.test(x)).map(x=>'#'+x).join('、'):''))
 const normalize=text=>String(text??'').normalize('NFKC').toLowerCase().replace(/\s/g,'')
 const filtered=computed(()=>{
  const q=normalize(query.value)
- return props.options.filter(x=>!x.disabled&&(!q||normalize(x.name).includes(q)))
+ return props.remote?remoteRows.value.filter(x=>!x.disabled):props.options.filter(x=>!x.disabled&&(!q||normalize(x.name).includes(q)||q==='#'+keyOf(x.id)))
 })
 watch([control,selection,display,()=>props.required],()=>{
  control.value?.setCustomValidity(props.required&&!String(display.value??'').trim()?'请从列表中选择一项':'')
@@ -63,16 +99,20 @@ function close(){
  highlighted.value=-1
  query.value=''
 }
-function closeMobile(){
+function closeMobile(restore=true){
+ const wasOpen=mobileOpened.value
  if(mobileDialog.value?.open)mobileDialog.value.close()
  mobileOpened.value=false
  query.value=''
+ if(wasOpen&&restore!==false)nextTick(()=>{if(control.value?.isConnected&&!control.value.disabled&&control.value.getClientRects().length)control.value.focus({preventScroll:true})})
 }
 function commit(value){
  emit('update:modelValue',value)
  emit('change',value)
 }
 function choose(option){
+ if(props.remote)remember([option])
+ emit('choose',option)
  if(props.multiple){
   const values=props.modelValue || []
   commit(chosen(option)?values.filter(v=>keyOf(v)!==keyOf(option.id)):[...values,option.id])
@@ -114,7 +154,6 @@ async function openMobileDrawer(){
 }
 function onControlFocus(event){
  if(isMobile.value){
-  event.target?.blur?.()
   return
  }
  open(props.freeText?display.value:'')
@@ -139,14 +178,20 @@ function open(value){
  positionList()
 }
 function onKeydown(event){
- if(event.isComposing)return
+ if(event.isComposing||event.keyCode===229)return
+ if(isMobile.value&&!mobileOpened.value){
+  if(['Enter',' ','ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();void openMobileDrawer()}
+  return
+ }
+ if(mobileOpened.value&&event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMobile();return}
  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
   event.preventDefault()
-  if(!opened.value)open('')
+  if(!opened.value&&!mobileOpened.value)open('')
   const size=filtered.value.length
+  if(event.key==='ArrowDown'&&remoteMore.value&&!remoteLoading.value&&highlighted.value===size-1){void remoteSearch(true);return}
   if(!size)return
   highlighted.value=event.key==='ArrowDown'?(highlighted.value+1)%size:(highlighted.value<=0?size-1:highlighted.value-1)
-  nextTick(()=>list.value?.querySelector('.highlighted')?.scrollIntoView({block:'nearest'}))
+  nextTick(()=>(mobileOpened.value?mobileDialog.value:list.value)?.querySelector('.highlighted')?.scrollIntoView({block:'nearest'}))
   return
  }
  if(event.key==='Escape'&&opened.value){
@@ -154,10 +199,12 @@ function onKeydown(event){
   event.stopPropagation()
   close()
  }
- else if(event.key==='Enter'&&opened.value){
+ else if(event.key==='Enter'&&(opened.value||mobileOpened.value)){
   event.preventDefault()
+  if(remoteError.value){void remoteSearch();return}
+  if(remoteLoading.value)return
   if(highlighted.value>=0&&filtered.value[highlighted.value])choose(filtered.value[highlighted.value])
-  else if(props.freeText)close()
+  else if(props.freeText){if(mobileOpened.value)commit(query.value.trim());close();closeMobile()}
   else if(filtered.value.length)choose(filtered.value[0])
 
  }
@@ -178,10 +225,10 @@ watch(opened,value=>{
  window.addEventListener('scroll',positionList,{capture:true,passive:true})
  window.addEventListener('animationend',positionList,true)
 },{flush:'sync'})
-if(wizardStep)watch(wizardStep,()=>{close();closeMobile()})
-watch(()=>props.disabled,value=>{if(value){close();closeMobile()}})
-watch(isMobile,mobile=>{if(mobile)close();else closeMobile()})
-onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)mobileDialog.value.close()})
+if(wizardStep)watch(wizardStep,()=>{close();closeMobile(false)})
+watch(()=>props.disabled,value=>{if(value){close();closeMobile(false)}})
+watch(isMobile,mobile=>{if(mobile)close();else closeMobile(false)})
+onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport();stopListening();if(mobileDialog.value?.open)mobileDialog.value.close()})
 </script>
 <template>
  <div ref="root" class="search-select" :class="{opened,disabled}">
@@ -196,13 +243,16 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
     aria-autocomplete="list"
     :aria-label="ariaLabel"
     :aria-expanded="isMobile?mobileOpened:opened"
+    :aria-controls="!isMobile&&opened?uid+'-list':undefined"
+    :aria-activedescendant="!isMobile&&opened&&highlighted>=0?optionId(highlighted):undefined"
+    @beforeinput="isMobile && $event.preventDefault()"
     :maxlength="maxlength"
     :placeholder="opened&&!freeText?'输入关键词筛选…':placeholder"
     :inputmode="isMobile?'none':'text'"
     :disabled="disabled"
     autocomplete="off"
     @focus="onControlFocus"
-    @input="if(!isMobile){open($event.target.value);if(freeText)commit($event.target.value)}"
+    @input="if(!isMobile&&!$event.isComposing){open($event.target.value);if(freeText)commit($event.target.value)}"
     @keydown="onKeydown"
     @blur="!isMobile&&close()"
    >
@@ -210,10 +260,10 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
    <span class="search-select-chevron" aria-hidden="true">⌄</span>
   </div>
   <Teleport v-if="opened&&!disabled&&!isMobile" :to="target">
-  <div ref="list" class="search-select-options" :style="position" role="listbox" :aria-multiselectable="multiple">
+  <div ref="list" class="search-select-options" :style="position" role="listbox" :id="uid+'-list'" :aria-multiselectable="multiple">
    <button v-if="allowEmpty" type="button" class="search-select-option search-select-empty" @mousedown.prevent @click="clear">{{emptyLabel}}</button>
-   <button v-for="(option,index) in filtered" :class="{highlighted:index===highlighted}" :key="keyOf(option.id)" type="button" role="option" :aria-selected="chosen(option)" class="search-select-option" @mousedown.prevent @click="choose(option)">{{multiple&&chosen(option)?'✓ ':''}}{{option.name}}</button>
-   <p v-if="!filtered.length" class="search-select-no-results"><slot name="no-results" :query="query.trim()" :choose="choose">没有匹配的结果</slot></p>
+   <button v-for="(option,index) in filtered" :id="optionId(index)" :class="{highlighted:index===highlighted}" :key="keyOf(option.id)" type="button" role="option" :aria-selected="chosen(option)" class="search-select-option" @mousedown.prevent @click="choose(option)">{{multiple&&chosen(option)?'✓ ':''}}{{option.name}}</button>
+   <p v-if="remoteLoading" role="status">加载候选…</p><p v-else-if="remoteError" role="alert">{{remoteError}} <button type="button" @mousedown.prevent @click="remoteSearch()">重试候选</button></p><button v-else-if="remoteMore" type="button" class="search-select-option" @mousedown.prevent @click="remoteSearch(true)">加载更多</button><p v-if="!filtered.length&&!remoteLoading&&!remoteError&&!remoteMore" class="search-select-no-results"><slot v-if="!remote||!query.trim().startsWith('#')" name="no-results" :query="query.trim()" :choose="choose">没有匹配的结果</slot><template v-else>没有匹配的档案编号</template></p>
   </div>
   </Teleport>
   <Teleport v-if="mobileOpened&&!disabled&&isMobile" to="body">
@@ -233,12 +283,15 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
         :maxlength="maxlength"
         :placeholder="freeText?placeholder:'输入关键词筛选…'"
         :aria-label="ariaLabel+'搜索框'"
+        role="combobox" aria-autocomplete="list" aria-expanded="true" :aria-controls="uid+'-mobile-list'"
+        :aria-activedescendant="highlighted>=0?optionId(highlighted):undefined"
+        @keydown="onKeydown"
         autocomplete="off"
        >
        <button v-if="query" type="button" class="ss-mobile-query-clear" aria-label="清空搜索词" @click="query=''">清空</button>
       </div>
       <button v-if="freeText&&query.trim()" class="ss-mobile-option" type="button" @click="commit(query.trim());closeMobile()">使用输入内容「{{query}}」</button>
-      <div class="ss-mobile-list" role="listbox" :aria-multiselectable="multiple" :aria-label="ariaLabel">
+      <div class="ss-mobile-list" :id="uid+'-mobile-list'" role="listbox" :aria-multiselectable="multiple" :aria-label="ariaLabel">
        <button
         v-if="allowEmpty"
         type="button"
@@ -251,7 +304,8 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
         <i v-if="modelValue===''||modelValue==null" aria-hidden="true">✓</i>
        </button>
        <button
-        v-for="option in filtered"
+        v-for="(option,index) in filtered"
+        :id="optionId(index)" :class="{highlighted:index===highlighted}"
         :key="keyOf(option.id)"
         type="button"
         role="option"
@@ -262,7 +316,7 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
         <span>{{option.name}}</span>
         <i v-if="chosen(option)" aria-hidden="true">✓</i>
        </button>
-       <p v-if="!filtered.length" class="ss-mobile-no-results"><slot name="no-results" :query="query.trim()" :choose="choose">没有匹配的结果</slot></p>
+       <p v-if="remoteLoading" role="status">加载候选…</p><p v-else-if="remoteError" role="alert">{{remoteError}} <button type="button" @mousedown.prevent @click="remoteSearch()">重试候选</button></p><button v-else-if="remoteMore" type="button" class="ss-mobile-option" @mousedown.prevent @click="remoteSearch(true)">加载更多</button><p v-if="!filtered.length&&!remoteLoading&&!remoteError&&!remoteMore" class="ss-mobile-no-results"><slot v-if="!remote||!query.trim().startsWith('#')" name="no-results" :query="query.trim()" :choose="choose">没有匹配的结果</slot><template v-else>没有匹配的档案编号</template></p>
       </div>
      </section>
     </div>
@@ -308,7 +362,7 @@ onBeforeUnmount(()=>{stopViewport();stopListening();if(mobileDialog.value?.open)
 .ss-mobile-option{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:11px 14px;border:0;border-radius:12px;background:transparent;color:var(--erp-text);text-align:left;font:inherit;font-size:15px;cursor:pointer;touch-action:manipulation}
 .ss-mobile-option span{overflow-wrap:anywhere;line-height:1.4}
 .ss-mobile-option i{font-style:normal;font-weight:800;color:var(--erp-accent);flex-shrink:0}
-.ss-mobile-option[aria-selected=true]{background:var(--erp-accent-soft);color:var(--erp-accent);font-weight:700}
+.ss-mobile-option.highlighted,.ss-mobile-option[aria-selected=true]{background:var(--erp-accent-soft);color:var(--erp-accent);font-weight:700}
 .ss-mobile-option-empty{color:var(--erp-muted);border:1px dashed var(--erp-border);margin-bottom:4px}
 .ss-mobile-no-results{margin:0;padding:24px 12px;text-align:center;color:var(--erp-muted);font-size:14px}
 @keyframes ss-sheet-up{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:translateY(0)}}

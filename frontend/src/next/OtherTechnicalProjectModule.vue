@@ -1,4 +1,5 @@
 <script setup>
+import {contractCandidates,activeCustomerCandidates,activeEngineerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import { similarProjects, matchSummary } from './project-match.mjs'
@@ -142,6 +143,10 @@ function contractServiceTypes(c) {
   return c?.service_type && c.service_type !== 'comprehensive' ? [c.service_type] : []
 }
 
+const remoteContracts=computed(()=>contractCandidates(newProject.value.serviceType,newProject.value.customerId))
+function cacheContractOption(option){
+ if(option.row&&!contracts.value.some(x=>String(x.id)===String(option.id)))contracts.value=[option.row,...contracts.value]
+}
 const availableContracts = computed(() => {
   const st = newProject.value.serviceType
   const cid = newProject.value.customerId
@@ -645,12 +650,12 @@ onMounted(async () => {
             <label>服务类型<input :value="serviceTypeLabel(selectedProject.service_type)" disabled></label>
             <label>项目面积（㎡）<input v-model="projectForm.areaSqm" type="number" inputmode="decimal" min="0" max="999999999999.99" step="0.01" placeholder="选填" :disabled="!canWrite"></label>
           <label v-if="can('partner:read')">中间人（选填）
-            <SearchSelect v-model="projectForm.partnerId" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" :disabled="!canWrite" />
+            <SearchSelect v-model="projectForm.partnerId" :remote="can('partner:read')?partnerCandidates:undefined" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" :disabled="!canWrite" />
           </label>
           <label>其他编号（选填）<input v-model.trim="projectForm.externalProjectNo" maxlength="160" placeholder="历史非标准编号或外部编号" :disabled="!canWrite"></label>
             <label v-if="can('customer:read')">
               所属甲方
-              <SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite" />
+              <SearchSelect v-model="projectForm.customerId" :remote="can('customer:read')?customerCandidates:undefined" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite" />
             </label>
             <label v-else>所属甲方<input :value="selectedProject.customer_name||'暂未指定'" disabled></label>
             <label>
@@ -662,12 +667,12 @@ onMounted(async () => {
             <label>服务日期<DatePicker v-model="projectForm.plannedStart" aria-label="服务日期" :disabled="!canWrite" /></label>
             <label v-if="canWrite&&can('employee:read')">
               项目负责人
-              <SearchSelect v-model="projectForm.managerEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions(projectForm.managerEmployeeId)).map(e=>({id:String(e.id),name:e.full_name}))"/>
+              <SearchSelect v-model="projectForm.managerEmployeeId" :remote="can('employee:read')?activeEngineerCandidates:undefined" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions(projectForm.managerEmployeeId)).map(e=>({id:String(e.id),name:e.full_name}))"/>
             </label>
             <label v-else>项目负责人<input :value="selectedProject.manager_name||'未分配'" disabled></label>
             <label v-if="canWrite&&can('employee:read')">
               技术负责人
-              <SearchSelect v-model="projectForm.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions(projectForm.technicalLeadEmployeeId)).map(e=>({id:String(e.id),name:e.full_name}))"/>
+              <SearchSelect v-model="projectForm.technicalLeadEmployeeId" :remote="can('employee:read')?activeEngineerCandidates:undefined" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions(projectForm.technicalLeadEmployeeId)).map(e=>({id:String(e.id),name:e.full_name}))"/>
             </label>
             <label v-else>技术负责人<input :value="selectedProject.technical_lead_name||'未分配'" disabled></label>
             <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
@@ -933,26 +938,26 @@ onMounted(async () => {
           </div>
           <label>项目面积（㎡）<input v-model="newProject.areaSqm" type="number" inputmode="decimal" min="0" max="999999999999.99" step="0.01" placeholder="选填"></label>
           <label v-if="can('partner:read')">中间人（选填）
-            <SearchSelect v-model="newProject.partnerId" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" />
+            <SearchSelect v-model="newProject.partnerId" :remote="can('partner:read')?partnerCandidates:undefined" :options="partners" placeholder="搜索中间人…" empty-label="无中间人" aria-label="项目中间人" />
           </label>
           <label>其他编号（选填）<input v-model.trim="newProject.externalProjectNo" maxlength="160" placeholder="如有外部或历史参考编号可填写"></label>
           <label v-if="can('customer:read')" class="wide">
             所属甲方
-            <SearchSelect v-model="newProject.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" />
+            <SearchSelect v-model="newProject.customerId" :remote="can('customer:read')?activeCustomerCandidates:undefined" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" />
           </label>
           <label v-if="can('contract:read')" class="wide">
             关联合同（选填）
-            <SearchSelect v-model="newProject.contractId" empty-label="暂不关联（无合同项目）" aria-label="选择合同" preserve-type placeholder="暂不关联（无合同项目）" :options="availableContracts.map(c=>({id:String(c.id),name:`${c.contract_no} · ${c.title}`}))"/>
+            <SearchSelect v-model="newProject.contractId" :remote="can('contract:read')?remoteContracts:undefined" @choose="cacheContractOption" empty-label="暂不关联（无合同项目）" aria-label="选择合同" preserve-type placeholder="暂不关联（无合同项目）" :options="availableContracts.map(c=>({id:String(c.id),name:`${c.contract_no} · ${c.title}`}))"/>
           </label>
         </div>
         <div v-show="step===1" class="wizard-fields" data-wizard-step="1">
           <label v-if="can('employee:read')">
             项目负责人
-            <SearchSelect v-model="newProject.managerEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions('')).map(e=>({id:String(e.id),name:e.full_name}))"/>
+            <SearchSelect v-model="newProject.managerEmployeeId" :remote="can('employee:read')?activeEngineerCandidates:undefined" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions('')).map(e=>({id:String(e.id),name:e.full_name}))"/>
           </label>
           <label v-if="can('employee:read')">
             技术负责人
-            <SearchSelect v-model="newProject.technicalLeadEmployeeId" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions('')).map(e=>({id:String(e.id),name:e.full_name}))"/>
+            <SearchSelect v-model="newProject.technicalLeadEmployeeId" :remote="can('employee:read')?activeEngineerCandidates:undefined" empty-label="未分配" aria-label="选择工程师" preserve-type placeholder="未分配" :options="(engineerOptions('')).map(e=>({id:String(e.id),name:e.full_name}))"/>
           </label>
           <label class="wide">服务日期<DatePicker v-model="newProject.plannedStart" aria-label="服务日期" /></label>
           <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label>

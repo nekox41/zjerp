@@ -1,4 +1,5 @@
 <script setup>
+import {employeeCandidates} from './remoteCandidates'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import FormDialog from './FormDialog.vue'
@@ -303,7 +304,7 @@ onMounted(async ()=>{
 <label>客户类型<select v-model="forms.customer.value.customerType"><option value="enterprise">企业</option><option value="government">政府/事业单位</option><option value="individual">个人</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>负责人<SearchSelect v-model="forms.customer.value.ownerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
+<label>负责人<SearchSelect v-model="forms.customer.value.ownerEmployeeId" :remote="can('employee:read')?employeeCandidates:undefined" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>联系电话<input v-model="forms.customer.value.phone"></label>
 <label>地址<input v-model="forms.customer.value.address"></label>
 <label>备注<input v-model="forms.customer.value.notes"></label>
@@ -367,7 +368,7 @@ onMounted(async ()=>{
 <label>客户类型<select v-model="customerEditForm.customerType"><option value="enterprise">企业</option><option value="government">政府/事业单位</option><option value="individual">个人</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>负责人<SearchSelect v-model="customerEditForm.ownerEmployeeId" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
+<label>负责人<SearchSelect v-model="customerEditForm.ownerEmployeeId" :remote="can('employee:read')?employeeCandidates:undefined" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
 <label>联系电话<input v-model="customerEditForm.phone"></label>
 <label>地址<input v-model="customerEditForm.address"></label>
 <label>状态<select v-model="customerEditForm.status"><option value="active">正常</option><option value="disabled">停用</option></select></label>
