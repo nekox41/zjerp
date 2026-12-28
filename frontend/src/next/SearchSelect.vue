@@ -361,9 +361,9 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
 <style>
 .ss-mobile-dialog{margin:0;padding:0;border:0;background:transparent;color:var(--erp-text);width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;inset:0}
 .ss-mobile-dialog:not([open]){display:none}
-.ss-mobile-dialog::backdrop{background:#101a30b0;backdrop-filter:blur(4px)}
+.ss-mobile-dialog::backdrop{background:#101a30b0;backdrop-filter:none}
 .ss-mobile-layout{width:100%;height:100%;display:flex;align-items:flex-end;justify-content:center}
-.ss-mobile-sheet{width:100%;max-height:88vh;max-height:88dvh;background:var(--erp-surface);border-radius:20px 20px 0 0;border-top:1px solid var(--erp-border);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -14px 40px #101a3040;animation:ss-sheet-up .22s cubic-bezier(.2,.8,.2,1) both}
+.ss-mobile-sheet{width:100%;max-height:88vh;max-height:88dvh;background:var(--erp-surface);border-radius:20px 20px 0 0;border-top:1px solid var(--erp-border);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -14px 40px #101a3040;animation:ss-sheet-up var(--erp-motion-enter) var(--erp-motion-ease) both}
 .ss-mobile-handle{width:40px;height:4px;border-radius:999px;background:var(--erp-border);margin:10px auto 2px;flex-shrink:0}
 .ss-mobile-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px 12px;border-bottom:1px solid var(--erp-border);flex-shrink:0}
 .ss-mobile-head h3{margin:0;font-size:16px;font-weight:700;color:var(--erp-text)}
@@ -380,5 +380,5 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
 .ss-mobile-option.highlighted,.ss-mobile-option[aria-selected=true]{background:var(--erp-accent-soft);color:var(--erp-accent);font-weight:700}
 .ss-mobile-option-empty{color:var(--erp-muted);border:1px dashed var(--erp-border);margin-bottom:4px}
 .ss-mobile-no-results{margin:0;padding:24px 12px;text-align:center;color:var(--erp-muted);font-size:14px}
-@keyframes ss-sheet-up{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:translateY(0)}}
+@keyframes ss-sheet-up{from{opacity:.7;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 </style>
