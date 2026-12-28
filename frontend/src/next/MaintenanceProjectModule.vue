@@ -1,5 +1,7 @@
 <script setup>
-import { inject,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
+import { inject,provide,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
+import {useRouteList} from './route-view'
+import {registerFormGuard} from './form-draft.mjs'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
@@ -10,12 +12,17 @@ import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
 import TablePager from './TablePager.vue'
 import { api,downloadFile,openPdfWindow } from './api'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
+const hasRouteParent=inject('has-route-parent',()=>false)
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const canRead=computed(()=>can('maintenance:read')||can('project:read'))
 const canWrite=computed(()=>can('maintenance:write')||can('project:write'))
 const tab=ref('projects'),q=ref(''),cardStatus=ref('all'),rows=ref([])
 const page=ref(1),pageSize=ref(20)
+const routeView=useRouteList('maintenance',{q,cardStatus})
+if([10,20,50,100].includes(routeView.seed.pageSize))pageSize.value=routeView.seed.pageSize
+if(Number.isSafeInteger(routeView.seed.page)&&routeView.seed.page>0)page.value=routeView.seed.page
+watch([page,pageSize],()=>routeView.write({page:page.value,pageSize:pageSize.value}))
 const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return rows.value.slice(start,start+pageSize.value)})
 watch([cardStatus,pageSize],()=>{page.value=1})
 watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
@@ -32,6 +39,11 @@ const projectDirty=computed(()=>{
   f.managerEmployeeId!==(p.manager_employee_id==null?'':String(p.manager_employee_id))||
   f.technicalLeadEmployeeId!==(p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id))
 })
+const inlineTransient=new Set()
+provide('wizard-transient-draft',readDirty=>{inlineTransient.add(readDirty);return ()=>inlineTransient.delete(readDirty)})
+const hasInlinePartial=()=>[...inlineTransient].some(readDirty=>readDirty())
+const removeRouteGuard=registerFormGuard(()=>({dirty:projectDirty.value||hasInlinePartial(),busy:!!selectedProject.value&&busy.value}))
+onBeforeUnmount(removeRouteGuard)
 const createOpen=ref(false),reserving=ref(false),reservation=ref(null)
 const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''})
 let disposed=false
@@ -65,8 +77,9 @@ async function releaseReservation(r=reservation.value){if(r?.id)try{await api('/
 onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);void releaseReservation()})
 async function loadList(){
  if(!canRead.value)return
+ routeView.capture()
  loading.value=true;error.value=''
- try{rows.value=await api('/maintenance/projects?q='+encodeURIComponent(q.value)+'&cardStatus='+encodeURIComponent(cardStatus.value))}
+ try{rows.value=await api('/maintenance/projects?q='+encodeURIComponent(q.value)+'&cardStatus='+encodeURIComponent(cardStatus.value));routeView.restore()}
  catch(e){error.value=e.message}finally{loading.value=false}
 }
 async function loadMaterialsLibrary(){
@@ -93,6 +106,7 @@ async function loadCardData(){
  if(id===selectedProject.value?.id)cardData.value=data
 }
 async function openWorkspace(id){
+ routeView.setFocus(id)
  tab.value='workspace';busy.value=true;error.value=''
  try{
   const p=await api('/maintenance/projects/'+id);selectedProject.value=p
@@ -203,7 +217,7 @@ async function downloadProjectMaterial(m){
  error.value=''
  try{await downloadFile(m.file_id,m.original_name||((m.title||'附带资料')+'.pdf'))}catch(e){error.value=e.message}
 }
-function backToList(){tab.value='projects';selectedProject.value=null;cardData.value=null}
+function backToList(){if(props.destination?.id&&hasRouteParent()){history.back();return}if(busy.value||((projectDirty.value||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？')))return;tab.value='projects';selectedProject.value=null;cardData.value=null}
 watch([canWrite,tab,reserving,busy],()=>{
  if(!setMobileTopbarAction)return
  if(canWrite.value&&tab.value==='projects'){
@@ -242,7 +256,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     <td class="mp-number">{{p.project_no}}</td><td class="mp-ellipsis" :title="p.external_project_no||''">{{p.external_project_no||'—'}}</td><td class="mp-name" :title="p.name">{{p.name}}</td><td class="mp-ellipsis" :title="p.customer_name||''">{{p.customer_name||'暂未指定'}}</td>
     <td class="mp-nowrap">{{date(p.planned_start)}} 至 {{date(p.planned_end)}}</td><td class="mp-ellipsis" :title="p.manager_name||'未分配'">{{p.manager_name||'未分配'}}</td><td class="mp-ellipsis" :title="p.technical_lead_name||'未分配'">{{p.technical_lead_name||'未分配'}}</td>
     <td><span class="mp-status" :class="{generated:p.card_generated,mailed:p.card_mailed}">{{cardLabel(p)}}</span><small v-if="p.card_count" class="mp-count">{{p.card_count}} 张</small></td>
-    <td class="mp-col-action"><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button></td>
+    <td class="mp-col-action"><button type="button" class="secondary-button" :data-route-row="p.id" @click="openWorkspace(p.id)">查看详情</button></td>
    </tr></tbody></table>
    <div v-if="!rows.length" class="mp-empty"><b>{{loading?'正在加载项目…':'暂无维保项目'}}</b><p v-if="!loading">合同甲方确认后，系统会自动创建对应维保项目；也可以手动新建。</p></div>
   </div>
@@ -267,7 +281,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
       <div class="m-card-kv"><span>维保卡</span><b>{{p.card_count||0}} 张</b></div>
      </div>
      <div class="m-card-actions">
-      <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">打开工作台 / 编辑</button>
+      <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">打开工作台 / 编辑</button>
      </div>
     </article>
    </div>
@@ -278,7 +292,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  <section v-else class="mp-workspace">
   <template v-if="selectedProject">
    <section class="panel mp-panel">
-    <div class="mp-workspace-head"><div><button type="button" class="mp-back" @click="backToList">← 返回维保项目</button><h3>{{selectedProject.name}}</h3><p>{{selectedProject.project_no}}<template v-if="selectedProject.external_project_no"> · 其他编号 {{selectedProject.external_project_no}}</template> · {{selectedProject.customer_name||'暂未指定甲方'}}</p></div>
+    <div class="mp-workspace-head"><div><button type="button" class="mp-back" @click="backToList">{{props.destination?.id&&hasRouteParent()?'← 返回上页':'← 返回维保项目'}}</button><h3>{{selectedProject.name}}</h3><p>{{selectedProject.project_no}}<template v-if="selectedProject.external_project_no"> · 其他编号 {{selectedProject.external_project_no}}</template> · {{selectedProject.customer_name||'暂未指定甲方'}}</p></div>
      <span class="mp-status" :class="{generated:workspaceCardGenerated,mailed:workspaceCardMailed}">{{workspaceCardLabel}}</span>
     </div>
     <form class="mp-form" @submit.prevent="saveProject">

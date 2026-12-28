@@ -6,6 +6,10 @@ export async function api(path, options = {}) {
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  // A business permission denial (403) is not proof that the session expired.
+  if([401,403].includes(response.status)&&token&&sessionStorage.getItem('erp-next-token')===token&&!path.startsWith('/auth/')&&!path.startsWith('/bootstrap/')){
+    window.dispatchEvent(new CustomEvent(response.status===401?'erp-session-invalid':'erp-permission-denied',{detail:{path}}))
+  }
   if (response.ok && options.download) {
     const url=URL.createObjectURL(await response.blob())
     const link=document.createElement('a')

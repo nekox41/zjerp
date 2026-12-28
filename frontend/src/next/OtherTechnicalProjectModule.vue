@@ -1,10 +1,11 @@
 <script setup>
+import {copyDraft,equalDraft,registerFormGuard} from './form-draft.mjs'
 import {contractMatchesServices,contractCandidates,activeCustomerCandidates,activeEngineerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
 import { projectServices, serviceNamesOf } from './project-services.mjs'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import { similarProjects, matchSummary } from './project-match.mjs'
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, provide, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
@@ -18,6 +19,7 @@ const props = defineProps({
   destination: { type: Object, default: null }
 })
 const emit = defineEmits(['navigate'])
+const hasRouteParent=inject('has-route-parent',()=>false)
 const setMobileTopbarAction = inject('setMobileTopbarAction', null)
 
 const can = p => props.permissions.includes(p)
@@ -61,7 +63,9 @@ const partners = ref([])
 const partnerNames = computed(()=>new Map(partners.value.map(p=>[String(p.id),p.name])))
 const partnerName = p => p.partner_id == null ? '无' : partnerNames.value.get(String(p.partner_id)) || '—'
 const areaLabel = p => p.area_sqm == null ? '—' : Number(p.area_sqm).toLocaleString('zh-CN')+' ㎡'
-const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadList,turn,resize,retry}=useDirectoryPage('/business/projects',()=>(projectQuery()))
+const {rememberRow,rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadList,turn,resize,retry}=useDirectoryPage('/business/projects',()=>(projectQuery()),{q,serviceType:serviceTypeFilter,status:statusFilter,delivery:deliveryFilter,deliveryStart,deliveryEnd,partnerId:partnerFilter})
+if(!serviceTypeFilter.value)serviceTypeFilter.value='all'
+if(!statusFilter.value)statusFilter.value='all'
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -107,6 +111,13 @@ const newProject = ref({
   description: ''
 })
 
+let workspaceBaseline=null
+function workspaceDirty(){return !!selectedProject.value&&!!workspaceBaseline&&!equalDraft(projectForm.value,workspaceBaseline)}
+const inlineTransient=new Set()
+provide('wizard-transient-draft',readDirty=>{inlineTransient.add(readDirty);return ()=>inlineTransient.delete(readDirty)})
+const hasInlinePartial=()=>[...inlineTransient].some(readDirty=>readDirty())
+const removeRouteGuard=registerFormGuard(()=>({dirty:workspaceDirty()||hasInlinePartial(),busy:!!selectedProject.value&&busy.value}))
+onBeforeUnmount(removeRouteGuard)
 let disposed = false
 let workspaceRequest = 0
 const copiedNo = ref('')
@@ -186,6 +197,7 @@ function projectQuery(){
     return params
 }
 
+
 async function deliverySaved() {
   const id=deliveryProject.value?.id
   if(id && selectedProject.value?.id===id) {
@@ -195,8 +207,10 @@ async function deliverySaved() {
         selectedProject.value.status=p.status
         selectedProject.value.progress=p.progress
         projectForm.value.status=p.status
+        if(workspaceBaseline)workspaceBaseline.status=p.status
       }
     }catch(e){error.value=e.message}
+
   }
   void loadList()
 }
@@ -225,6 +239,7 @@ async function loadAux() {
 }
 
 async function openWorkspace(id) {
+  rememberRow(id)
   const requestId = ++workspaceRequest
   tab.value = 'workspace'
   busy.value = true
@@ -257,6 +272,7 @@ async function openWorkspace(id) {
       technicalLeadEmployeeId: p.technical_lead_employee_id == null ? '' : String(p.technical_lead_employee_id),
       status: p.status || 'planned'
     }
+    workspaceBaseline=copyDraft(projectForm.value)
   } catch (e) {
     if (requestId === workspaceRequest) error.value = e.message
   } finally {
@@ -422,6 +438,8 @@ async function createProject() {
 }
 
 function backToList() {
+  if(props.destination?.id&&hasRouteParent()){history.back();return}
+  if(busy.value||((workspaceDirty()||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？')))return
   workspaceRequest++
   tab.value = 'projects'
   selectedProject.value = null
@@ -570,7 +588,7 @@ onMounted(async () => {
               <td>{{ p.manager_name || '未分配' }}</td>
               <td>{{ p.technical_lead_name || '未分配' }}</td>
               <td><span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span></td>
-              <td><button type="button" class="secondary-button" @click="openWorkspace(p.id)">查看详情</button>
+              <td><button type="button" class="secondary-button" :data-route-row="p.id" @click="openWorkspace(p.id)">查看详情</button>
               <button v-if="can('report:read')" type="button" class="secondary-button" title="交付登记" @click="deliveryProject=p">{{deliveryLabel(p)}}</button></td>
             </tr>
           </tbody>
@@ -606,7 +624,7 @@ onMounted(async () => {
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
             </div>
             <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
               <button v-if="can('report:read')" type="button" class="secondary-button" title="交付登记" @click="deliveryProject=p">{{deliveryLabel(p)}}</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
@@ -622,7 +640,7 @@ onMounted(async () => {
         <section class="panel mp-panel">
           <div class="mp-workspace-head">
             <div>
-              <button type="button" class="mp-back" @click="backToList">← 返回其他技术服务</button>
+              <button type="button" class="mp-back" @click="backToList">{{props.destination?.id&&hasRouteParent()?'← 返回上页':'← 返回其他技术服务'}}</button>
               <h3>{{ selectedProject.name }}</h3>
               <p class="mp-ws-meta">
                 <button
@@ -728,7 +746,7 @@ onMounted(async () => {
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
             </div>
             <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
           </article>
@@ -785,7 +803,7 @@ onMounted(async () => {
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
             </div>
             <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
           </article>
@@ -840,7 +858,7 @@ onMounted(async () => {
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
             </div>
             <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
           </article>
@@ -884,7 +902,7 @@ onMounted(async () => {
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
             </div>
             <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
           </article>
@@ -922,7 +940,7 @@ onMounted(async () => {
               <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
             </div>
             <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" @click="openWorkspace(p.id)">工作台 / 编辑</button>
+              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
               <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
             </div>
           </article>

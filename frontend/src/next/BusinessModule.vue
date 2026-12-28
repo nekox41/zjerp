@@ -32,7 +32,7 @@ let disposed=false
 const error = ref('')
 const notice = ref('')
 const q = ref('')
-const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadCustomers,turn,resize,retry}=useDirectoryPage('/business/customers',()=>({q:q.value}))
+const {rememberRow,rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadCustomers,turn,resize,retry}=useDirectoryPage('/business/customers',()=>({q:q.value}),{q})
 const employees = ref([])
 const identities = ref([])
 const projectLogs = ref([])
@@ -174,6 +174,7 @@ async function submit(kind) {
 }
 let detailSeq=0
 async function openCustomer(id,event) {
+  rememberRow(id)
   const seq=++detailSeq
   if(event?.currentTarget?.getBoundingClientRect)customerOrigin.value=event.currentTarget.getBoundingClientRect()
   try {
@@ -326,7 +327,7 @@ onMounted(async ()=>{
           <td>{{r.contact_count||0}} 人</td>
           <td>{{r.contract_count||0}} 份</td>
           <td><span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span></td>
-          <td class="customer-col-action"><button type="button" class="secondary-button" @click="openCustomer(r.id,$event)">查看档案</button></td>
+          <td class="customer-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="openCustomer(r.id,$event)">查看档案</button></td>
         </tr>
       </tbody>
     </table>
@@ -349,7 +350,7 @@ onMounted(async ()=>{
           <div class="m-card-kv"><span>负责人 / 合同</span><b>{{r.owner_name||'未分配'}} · {{r.contract_count||0}} 份</b></div>
         </div>
         <div class="m-card-actions">
-          <button type="button" class="m-btn-primary" @click="openCustomer(r.id,$event)">查看档案</button>
+          <button type="button" class="m-btn-primary" :data-route-row="r.id" @click="openCustomer(r.id,$event)">查看档案</button>
         </div>
       </article>
     </div>

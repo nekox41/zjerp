@@ -12,10 +12,11 @@ const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const canEdit=computed(()=>can('partner:write'))
 const q=ref(''),busy=ref(false),error=ref(''),notice=ref('')
-const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/partners',()=>({q:q.value}))
+const {rememberRow,focusResult,rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/partners',()=>({q:q.value}),{q})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({name:'',contact:'',region:''})
 let detailSeq=0
 async function show(id,event){
+  rememberRow(id)
  if(busy.value||detail.value||editor.value)return
  const seq=++detailSeq
  const rect=event?.currentTarget?.getBoundingClientRect()||null
@@ -76,14 +77,14 @@ async function applyOperation(){
  if(detail.value.id!==operationSource.value.id){opError.value='来源档案已改变，请取消后重新操作。';return}
  const merge=operation.value==='merge'
  if(merge&&!target.value)return
- const source=operationSource.value, name=source.name,kept=target.value?.name
+ const source=operationSource.value, name=source.name,kept=target.value?.name,keptId=merge?target.value?.id:null
  busy.value=true;opError.value=''
  try{
   const path='/business/partners/'+source.id
   const result=await api(merge?path+'/merge':path,merge?{method:'POST',body:JSON.stringify({targetId:targetId.value})}:{method:'DELETE'})
   ++detailSeq;++searchSeq;operation.value='';operationSource.value=null;detail.value=null
   notice.value=merge?`已将「${name}」合并到「${kept}」，转移 ${result.movedContracts} 份合同、${result.movedProjects} 个项目。`:`已删除「${name}」。`
-  await load()
+  await load();focusResult(keptId)
  }catch(e){opError.value=e.message}
  finally{busy.value=false}
 }
@@ -108,7 +109,7 @@ onMounted(load)
   <tbody><tr v-for="r in rows" :key="r.id">
    <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><b class="partner-ellipsis" :title="r.name">{{r.name}}</b><small>#{{r.id}}</small></div></div></td>
    <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
-   <td class="partner-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
+   <td class="partner-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
  <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/></div>
  <div class="m-only">
@@ -122,7 +123,7 @@ onMounted(load)
      <div class="m-card-kv"><span>联系方式</span><b>{{r.contact||'—'}}</b></div>
      <div class="m-card-kv"><span>地区</span><b>{{r.region||'—'}}</b></div>
     </div>
-    <div class="m-card-actions"><button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button></div>
+    <div class="m-card-actions"><button type="button" class="m-btn-primary" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button></div>
    </article>
   </div>
   <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/>

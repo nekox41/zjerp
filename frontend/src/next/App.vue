@@ -1,6 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { api } from './api'
+import {activeFormStatus} from './form-draft.mjs'
+import {startViews,forgetViews,enterView,viewStamp,isThisSession,currentViewKey} from './route-view'
 import { useViewport } from './useViewport'
 import BusinessModule from './BusinessModule.vue'
 import ServiceWorkflow from './ServiceWorkflow.vue'
@@ -34,6 +36,55 @@ let navigationRequest = 0
 let erpHistoryDepth = 0
 let originHistoryDepth = -1
 let isApplyingHistory = false
+let sessionRequest=0, workspaceRequest=0, undoEntry=null
+const verificationError=ref('')
+const permissionPending=ref(false),permissionShield=ref(null)
+let shieldObserver=null,suspendedFocus=null
+function raisePermissionShield(){
+ const el=permissionShield.value
+ if(!permissionPending.value||!el?.isConnected)return
+ if(el.open)el.close()
+ el.showModal()
+}
+function stopPermissionShield(restoreFocus=true){
+ shieldObserver?.disconnect();shieldObserver=null
+ document.documentElement.classList.remove('erp-permission-suspended')
+ if(permissionShield.value?.open)permissionShield.value.close()
+ const prior=suspendedFocus;suspendedFocus=null
+ if(restoreFocus&&prior?.isConnected)nextTick(()=>prior.focus?.({preventScroll:true}))
+}
+watch(permissionPending,pending=>{
+ if(!pending){stopPermissionShield();return}
+ suspendedFocus=document.activeElement
+ document.documentElement.classList.add('erp-permission-suspended')
+ raisePermissionShield()
+ // A request started before suspension may still open a native dialog.
+ shieldObserver=new MutationObserver(records=>{
+  if(records.some(record=>record.type==='attributes'&&record.target!==permissionShield.value&&record.target.matches('dialog[open]')))raisePermissionShield()
+ })
+ shieldObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']})
+},{flush:'sync'})
+onBeforeUnmount(()=>stopPermissionShield(false))
+provide('route-entry',currentViewKey)
+provide('has-route-parent',()=>erpHistoryDepth>0)
+function canLeave(){
+ const {dirty,busy}=activeFormStatus()
+ if(busy){error.value='正在保存，请稍后再离开。';return false}
+ return !dirty||window.confirm('有未保存的更改，确定放弃并离开？')
+}
+function beforeUnload(event){const {dirty,busy}=activeFormStatus();if(dirty||busy){event.preventDefault();event.returnValue=''}}
+function allowedTab(target,section,type){
+ switch(target){
+ case 'overview':return true
+ case 'equipment':case 'pdf-color-split':return can('workspace:read')
+ case 'identities':case 'migration':case 'system-status':return can('identity:write')
+ case 'inspection-templates':return can('report:template:write')
+ case 'service-workflow':return can('service:read')
+ case 'business':return section==='projects'&&type==='maintenance'?(can('project:read')||can('maintenance:read')):can(({customers:'customer:read',contracts:'contract:read',projects:'project:read',employees:'employee:read'})[section])
+ case 'partner-maintenance':return section==='maintenance'?can('maintenance:read')&&can('project:read'):section==='leadership'?can('project:read')&&can('project:write'):section==='links'?can('contract:read'):section==='partners'&&can('partner:read')
+ default:return false
+ }
+}
 
 provide('setMobileTopbarAction', (action) => {
   mobileTopbarAction.value = action
@@ -257,10 +308,12 @@ function snapshotState() {
 
 function syncHistory(mode = 'push') {
   if (isApplyingHistory || !user.value) return
-  const snap = snapshotState()
+  if(mode==='push')enterView()
+  const snap = {...snapshotState(),...viewStamp()}
   const hash = buildHash(snap)
   if (mode === 'replace') {
-    window.history.replaceState({ ...snap, erpDepth: erpHistoryDepth, originHistoryDepth }, '', hash)
+    const suffix=window.location.hash.split('?')[1]
+    window.history.replaceState({ ...snap, erpDepth: erpHistoryDepth, originHistoryDepth }, '', hash+(suffix&&window.location.hash.split('?')[0]===hash?'?'+suffix:''))
   } else {
     erpHistoryDepth += 1
     window.history.pushState({ ...snap, erpDepth: erpHistoryDepth, originHistoryDepth }, '', hash)
@@ -268,7 +321,7 @@ function syncHistory(mode = 'push') {
 }
 
 function applyHashOrDefault() {
-  const raw = window.location.hash.replace(/^#\/?/, '')
+  const raw = window.location.hash.split('?')[0].replace(/^#\/?/, '')
   if (!raw) {
     syncHistory('replace')
     return
@@ -315,9 +368,18 @@ function applyHashOrDefault() {
 function onPopState(event) {
   if (!user.value) return
   const st = event.state
+  if(undoEntry&&st?.viewId===undoEntry){undoEntry=null;return}
+  undoEntry=null
+  if(permissionPending.value||!canLeave()){
+    if(isThisSession(st)&&Number.isInteger(st.erpDepth)&&erpHistoryDepth!==st.erpDepth){
+      undoEntry=currentViewKey();window.history.go(erpHistoryDepth-st.erpDepth)
+    }else syncHistory('replace')
+    return
+  }
   isApplyingHistory = true
   mobileTopbarAction.value = null
-  if (st && st.tab) {
+  if(isThisSession(st)&&st.tab&&allowedTab(st.tab,st.destination?.section,st.destination?.serviceType)){
+    enterView(st)
     navigationRequest++
     tab.value = st.tab
     destination.value = st.destination || null
@@ -327,13 +389,17 @@ function onPopState(event) {
     if (typeof st.originHistoryDepth === 'number') originHistoryDepth = st.originHistoryDepth
     navigationKey.value++
     if (st.tab === 'overview' && !st.mobileHub) void loadWorkspace()
-  } else {
-    applyHashOrDefault()
+  }else if(st?.erpEpoch){
+    enterView();tab.value='overview';destination.value=null;mobileHub.value=null;erpHistoryDepth=0;originHistoryDepth=-1;navigationKey.value++;navigationRequest++
+    isApplyingHistory=false;syncHistory('replace')
+  }else{
+    enterView();isApplyingHistory=false;applyHashOrDefault()
   }
   isApplyingHistory = false
 }
 
 function switchMobileRoot(rootKey) {
+  if(!canLeave())return
   mobileTopbarAction.value = null
   navigationRequest++
   if (rootKey === 'business') {
@@ -356,7 +422,7 @@ function switchMobileRoot(rootKey) {
 
 function goBackMobile() {
   const targetHub = mobileOrigin.value || 'business'
-  if (originHistoryDepth >= 0 && erpHistoryDepth === originHistoryDepth + 1 && window.history.length > 1) {
+  if (erpHistoryDepth > 0 && window.history.length > 1) {
     window.history.back()
     return
   }
@@ -365,6 +431,7 @@ function goBackMobile() {
 
 async function navigate(target, section = null, id = null, serviceType = null, extra = null) {
   const fromHash = Boolean(extra && extra.__fromHash)
+  if(!fromHash&&!canLeave())return
   const cleanExtra = extra ? { ...extra } : null
   if (cleanExtra && '__fromHash' in cleanExtra) delete cleanExtra.__fromHash
   if (fromHash) {
@@ -381,20 +448,17 @@ async function navigate(target, section = null, id = null, serviceType = null, e
   }
   mobileTopbarAction.value = null
   if (!section && ['overview', 'equipment', 'identities', 'migration', 'system-status', 'pdf-color-split', 'inspection-templates'].includes(target)) {
-    sidebar(target, !fromHash)
+    sidebar(target, !fromHash, true)
     return
   }
-  const allowed = {
-    business: section ? (section === 'projects' && serviceType === 'maintenance' ? (can('project:read') || can('maintenance:read')) : can(({ customers: 'customer:read', contracts: 'contract:read', projects: 'project:read', employees: 'employee:read' })[section])) : false,
-    'partner-maintenance': section === 'maintenance' ? can('maintenance:read') && can('project:read') : section === 'leadership' ? can('project:read') && can('project:write') : section === 'links' ? can('contract:read') : can('partner:read'),
-    'service-workflow': can('service:read')
-  }
-  if (!allowed[target]) return
+  if(!allowedTab(target,section,serviceType))return
   const request = ++navigationRequest
+  let deferred=false
   if (target === 'business' && section === 'projects' && id && !serviceType) {
+    deferred=true
     try { serviceType = (await api('/business/projects/' + id)).service_type } catch (e) { if (request === navigationRequest) error.value = e.message; return }
   }
-  if (request !== navigationRequest) return
+  if (request !== navigationRequest || permissionPending.value || (deferred&&!canLeave())) return
   navigationKey.value++
   if ((target === 'business' && ['employees', 'customers'].includes(section)) || (target === 'partner-maintenance' && section === 'partners')) {
     navGroups.value.materials = true
@@ -407,7 +471,8 @@ async function navigate(target, section = null, id = null, serviceType = null, e
   syncHistory(fromHash ? 'replace' : 'push')
 }
 
-function sidebar(target, push = true) {
+function sidebar(target, push = true, checked=false) {
+  if(!allowedTab(target)||(!checked&&push&&!canLeave()))return
   if (!push) {
     mobileOrigin.value = defaultOriginFor(target)
     originHistoryDepth = -1
@@ -442,35 +507,79 @@ function activeBusiness(section, type = null) {
 const loginForm = ref({ username: '', password: '' })
 const bootstrapForm = ref({ token: '', username: 'admin', displayName: '系统管理员', password: '', confirm: '' })
 
-async function refresh() {
-  try {
-    const status = await api('/bootstrap/status')
-    initialized.value = status.initialized
-    const token = sessionStorage.getItem('erp-next-token')
-    if (token) {
-      try {
-        user.value = await api('/auth/me')
-        await loadWorkspace()
-        applyHashOrDefault()
-      } catch {
-        sessionStorage.removeItem('erp-next-token')
-        user.value = null
-      }
-    }
-  } catch (e) { error.value = e.message }
-  finally { loading.value = false }
+function clearSession(){
+ ++sessionRequest;++workspaceRequest;++navigationRequest
+ sessionStorage.removeItem('erp-next-token');forgetViews()
+ permissionPending.value=false;permissionCheck=null;user.value=null;overviewStats.value=null;overviewLoading.value=false;tab.value='overview';destination.value=null;mobileHub.value=null;mobileTopbarAction.value=null
+ mobileOrigin.value='business';erpHistoryDepth=0;originHistoryDepth=-1;undoEntry=null;verificationError.value='';loading.value=false
+ loginForm.value.password='';error.value='';notice.value=''
+ window.history.replaceState(null,'',window.location.pathname+window.location.search)
 }
-
-async function loadWorkspace() {
-  if (!can('workspace:read')) return
-  overviewLoading.value = true
-  try {
-    overviewStats.value = await api('/business/overview')
-  } catch (e) {
-    error.value = '部分首页统计数据未加载：' + e.message
-  } finally {
-    overviewLoading.value = false
+let permissionCheck=null
+function onPermissionDenied(event){
+ if(permissionCheck||!user.value)return
+ const seq=sessionRequest,previous=user.value
+ permissionPending.value=true;verificationError.value=''
+ ++workspaceRequest;overviewStats.value=null;overviewLoading.value=false
+ const check=api('/auth/me',{signal:AbortSignal.timeout(15000)}).then(me=>{
+  if(seq!==sessionRequest)return
+  if(!Array.isArray(me?.permissions))throw new Error('无法确认账户权限')
+  if(String(me.id??'')!==String(previous.id??'')){onUnauthorized();return}
+  if(JSON.stringify(me.permissions)!==JSON.stringify(previous.permissions)){
+   user.value=me;navigationKey.value++
+   notice.value='账户权限已变化。工作区已重新加载，请检查未保存操作。'
   }
+  if(!allowedTab(tab.value,destination.value?.section,destination.value?.serviceType)){
+   tab.value='overview';destination.value=null;mobileHub.value=null;enterView();navigationKey.value++;syncHistory('replace')
+  }
+  permissionPending.value=false
+  if(tab.value==='overview'&&!mobileHub.value&&event?.detail?.path!=='/business/overview')void loadWorkspace()
+ }).catch(e=>{
+  if(seq!==sessionRequest)return
+  if([401,403].includes(e.status))onUnauthorized()
+  else verificationError.value='暂时无法验证权限，请重试。'
+ }).finally(()=>{if(permissionCheck===check)permissionCheck=null})
+ permissionCheck=check
+}
+function retryPermissions(){if(user.value)onPermissionDenied();else void refresh()}
+function neutralRoute(){
+ tab.value='overview';destination.value=null;mobileHub.value=null;mobileOrigin.value='overview';originHistoryDepth=-1;erpHistoryDepth=0
+ navigationKey.value++;syncHistory('replace')
+}
+function onUnauthorized(){clearSession();notice.value='登录已失效，请重新登录。'}
+async function refresh(){
+ const seq=++sessionRequest
+ permissionPending.value=false;overviewStats.value=null;++workspaceRequest
+ loading.value=true;verificationError.value='';error.value=''
+ try{
+  const status=await api('/bootstrap/status',{signal:AbortSignal.timeout(15000)})
+  if(seq!==sessionRequest)return
+  if(typeof status?.initialized!=='boolean')throw new Error('初始化状态响应无效')
+  initialized.value=status.initialized
+  const token=sessionStorage.getItem('erp-next-token')
+  if(!initialized.value){if(token)clearSession();return}
+  if(!token)return
+  let me
+  try{me=await api('/auth/me',{signal:AbortSignal.timeout(15000)})}
+  catch(e){if(seq!==sessionRequest)return;if([401,403].includes(e.status)){onUnauthorized();return}throw e}
+  if(seq!==sessionRequest||sessionStorage.getItem('erp-next-token')!==token)return
+  if(!me||!Array.isArray(me.permissions))throw new Error('无法确认账户权限')
+  startViews(me)
+  const st=history.state;enterView(st);user.value=me
+  if(isThisSession(st)&&st.tab&&allowedTab(st.tab,st.destination?.section,st.destination?.serviceType)){
+   tab.value=st.tab;destination.value=st.destination||null;mobileHub.value=st.mobileHub||null
+   mobileOrigin.value=st.mobileOrigin||defaultOriginFor(st.tab);erpHistoryDepth=st.erpDepth||0;originHistoryDepth=st.originHistoryDepth??-1
+  }else if(st?.erpEpoch)neutralRoute();else applyHashOrDefault()
+  if(tab.value==='overview'&&!mobileHub.value)void loadWorkspace()
+ }catch(e){if(seq===sessionRequest){user.value=null;verificationError.value='暂时无法验证工作空间：'+(e.message||'网络连接失败')}}
+ finally{if(seq===sessionRequest)loading.value=false}
+}
+async function loadWorkspace(){
+ if(!can('workspace:read'))return
+ const seq=++workspaceRequest;overviewLoading.value=true
+ try{const result=await api('/business/overview');if(seq===workspaceRequest)overviewStats.value=result}
+ catch(e){if(seq===workspaceRequest)error.value='部分首页统计数据未加载：'+e.message}
+ finally{if(seq===workspaceRequest)overviewLoading.value=false}
 }
 
 async function bootstrap() {
@@ -493,21 +602,21 @@ async function login() {
   error.value = ''; notice.value = ''; submitting.value = true
   try {
     const result = await api('/auth/login', { method: 'POST', body: JSON.stringify(loginForm.value) })
+    if(!result?.token||!Array.isArray(result.permissions))throw new Error('登录响应无效，请重试')
+    const staleRoute=Boolean(history.state?.erpEpoch)
+    ++sessionRequest;permissionCheck=null;permissionPending.value=false;startViews(result,true);enterView();loginForm.value.password=''
     sessionStorage.setItem('erp-next-token', result.token)
     user.value = { id: result.id, username: result.username, displayName: result.displayName, permissions: result.permissions }
-    await loadWorkspace()
-    syncHistory('replace')
+    if(staleRoute)neutralRoute();else applyHashOrDefault();if(tab.value==='overview')void loadWorkspace()
   } catch (e) { error.value = e.message }
   finally { submitting.value = false }
 }
 
-async function logout() {
-  try { await api('/auth/logout', { method: 'POST' }) } catch { /* local session is still cleared */ }
-  sessionStorage.removeItem('erp-next-token')
-  user.value = null; overviewStats.value = null; tab.value = 'overview'; destination.value = null; mobileHub.value = null; mobileTopbarAction.value = null
-  if (window.location.hash) {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search)
-  }
+async function logout(force=false){
+ if(force!==true&&!canLeave())return
+ // Capture the current Authorization header before clearing the local session.
+ const remote=api('/auth/logout',{method:'POST'}).catch(()=>{})
+ clearSession();await remote
 }
 
 watch(isMobile, (mobile) => {
@@ -518,10 +627,16 @@ watch(isMobile, (mobile) => {
 
 onMounted(() => {
   window.addEventListener('popstate', onPopState)
+  window.addEventListener('beforeunload',beforeUnload)
+  window.addEventListener('erp-session-invalid',onUnauthorized)
+  window.addEventListener('erp-permission-denied',onPermissionDenied)
   void refresh()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('popstate', onPopState)
+  window.removeEventListener('beforeunload',beforeUnload)
+  window.removeEventListener('erp-session-invalid',onUnauthorized)
+  window.removeEventListener('erp-permission-denied',onPermissionDenied)
 })
 </script>
 
@@ -540,7 +655,13 @@ onBeforeUnmount(() => {
     <section class="auth-main"><div class="auth-theme"><ThemeSwitch /></div>
       <div class="auth-card">
         <div class="mobile-brand"><img class="brand-icon" src="/next-favicon.svg" alt="" width="32" height="32"><b>众基 ERP</b></div>
-        <template v-if="!initialized">
+        <template v-if="verificationError">
+          <h2>工作空间暂不可用</h2><p role="alert">{{verificationError}}</p>
+          <p class="muted">连接恢复后可重试。验证完成前不会显示业务数据。</p>
+          <button class="primary-button" @click="refresh">重新验证</button>
+          <button class="secondary-button" @click="logout(true)">退出并重新登录</button>
+        </template>
+        <template v-else-if="!initialized">
           <span class="eyebrow">FIRST-TIME SETUP</span>
           <h2>创建系统管理员</h2>
           <p class="muted">这是新系统首次初始化。请向部署管理员获取一次性初始化凭据。</p>
@@ -571,7 +692,7 @@ onBeforeUnmount(() => {
     </section>
   </main>
 
-  <main v-else class="workspace">
+  <main v-else v-show="!permissionPending" :inert="permissionPending" class="workspace">
     <aside class="sidebar">
       <div class="brand"><img class="brand-icon" src="/next-favicon.svg" alt="" width="36" height="36"><span>众基 ERP</span></div>
       <div class="side-caption">工作空间</div>
@@ -759,7 +880,7 @@ onBeforeUnmount(() => {
 
           <OverviewStats :stats="overviewStats" :permissions="user.permissions" @navigate="navigate" />
         </template>
-        <AccountManagement v-else-if="tab==='identities'&&can('identity:write')" :user-id="user.id" @self-changed="logout" @updated="loadWorkspace"/>
+        <AccountManagement v-else-if="tab==='identities'&&can('identity:write')" :user-id="user.id" @self-changed="logout(true)" @updated="loadWorkspace"/>
         <MigrationConsole v-else-if="tab==='migration'&&can('identity:write')" @migrated="loadWorkspace" @navigate="navigate" />
         <SystemStatus v-else-if="tab==='system-status'&&can('identity:write')" />
         <EquipmentManagement v-else-if="tab==='equipment'&&can('workspace:read')" />
@@ -812,6 +933,11 @@ onBeforeUnmount(() => {
       </nav>
     </section>
   </main>
+<dialog ref="permissionShield" class="permission-shield" aria-label="验证账户权限" @cancel.prevent>
+ <div v-if="!verificationError" class="loader"></div>
+ <span v-if="!verificationError">正在重新验证账户权限…</span>
+ <template v-else><p role="alert">{{verificationError}}</p><button class="primary-button" @click="retryPermissions">重新验证</button><button class="secondary-button" @click="logout()">退出并重新登录</button></template>
+</dialog>
 </template>
 <style scoped>
 .brand-icon{width:36px;height:36px;border-radius:10px;display:block;flex:0 0 36px;object-fit:contain}
@@ -1194,4 +1320,16 @@ onBeforeUnmount(() => {
     margin-top:16px;
   }
 }
+</style>
+
+<style>
+/* Keep teleported content and native modal top layers private until verification.
+   Preserve mounted forms and selected values rather than closing business dialogs. */
+html.erp-permission-suspended body > :not(#next-app),
+html.erp-permission-suspended body > :not(#next-app) *,
+html.erp-permission-suspended dialog:not(.permission-shield),
+html.erp-permission-suspended dialog:not(.permission-shield) * {visibility:hidden!important;pointer-events:none!important}
+html.erp-permission-suspended .permission-shield {visibility:visible!important;pointer-events:auto!important;display:grid;align-content:center;justify-items:center;gap:16px;position:fixed;inset:0;margin:0;border:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:var(--erp-surface);color:var(--erp-text)}
+.permission-shield::backdrop{background:var(--erp-surface)}
+.permission-shield:not([open]){display:none}
 </style>
