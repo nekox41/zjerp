@@ -130,7 +130,7 @@ onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
 .wizard-line.done{background:#bfdbfe}
 
 .wizard-body{padding:22px 26px;min-width:0}.wizard-body form{margin:0!important;padding:0!important;min-width:0;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px!important}
-.wizard-fields{display:grid;grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;min-width:0;align-items:start}.wizard-fields>*{min-width:0}.wizard-fields>div,.wizard-fields>section,.wizard-fields>p,.wizard-fields>h4,.wizard-fields>.wide{grid-column:1/-1}.wizard-body.forward .wizard-fields:not([style*="display: none"]){animation:erp-step-in .25s ease both}.wizard-body.back .wizard-fields:not([style*="display: none"]){animation:erp-step-back .25s ease both}
+.wizard-fields{display:grid;grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;min-width:0;align-items:start}.wizard-fields>*{min-width:0}.wizard-fields>div,.wizard-fields>section,.wizard-fields>p,.wizard-fields>h4,.wizard-fields>.wide{grid-column:1/-1}.wizard-body.forward .wizard-fields:not([style*="display: none"]){animation:erp-step-in var(--erp-motion-menu) var(--erp-motion-ease) both}.wizard-body.back .wizard-fields:not([style*="display: none"]){animation:erp-step-back var(--erp-motion-menu) var(--erp-motion-ease) both}
 .wizard-body form button:not([type]),.wizard-body form button[type=submit],.wizard-body form input[type=submit]{display:none!important}
 .wizard-body form label{display:grid;gap:7px;font-size:12px;color:var(--erp-muted);font-weight:600}.wizard-body form label:has(textarea){grid-column:1/-1}.wizard-body form input:not([type=checkbox]):not([type=radio]),.wizard-body form select,.wizard-body form textarea{width:100%;min-width:0;max-width:100%;background:var(--erp-surface);color:var(--erp-text);border:1px solid var(--erp-border);border-radius:12px;padding:11px 12px;font:inherit}.wizard-body form textarea{min-height:84px;resize:vertical}.wizard-body form input:focus,.wizard-body form select:focus,.wizard-body form textarea:focus{outline:2px solid var(--erp-accent);outline-offset:2px}.wizard-body form label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}.wizard-body form .muted{margin:0}
 .wizard-error{margin:0 26px 16px;color:var(--erp-danger);font-size:13px;line-height:1.6}
@@ -144,7 +144,7 @@ onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
 .wizard-next-btn{min-width:118px;justify-content:center}
 .wizard-nav-btn:disabled{opacity:.45}
 
-@keyframes erp-step-in{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}@keyframes erp-step-back{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
+@keyframes erp-step-in{from{opacity:.8;transform:translateX(6px)}to{opacity:1;transform:translateX(0)}}@keyframes erp-step-back{from{opacity:.8;transform:translateX(-6px)}to{opacity:1;transform:translateX(0)}}
 @media(max-width:767.98px){
  .wizard-body{padding:16px}
  .wizard-fields,.wizard-body form{grid-template-columns:1fr!important}
