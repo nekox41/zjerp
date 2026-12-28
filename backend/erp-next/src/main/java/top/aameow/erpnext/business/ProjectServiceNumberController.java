@@ -17,6 +17,10 @@ public class ProjectServiceNumberController {
     public ProjectServiceNumberController(JdbcTemplate db){this.db=db;}
     @PostMapping @Transactional @PreAuthorize("hasAuthority('project:write')")
     public List<Map<String,Object>> append(@PathVariable long id,@RequestBody Map<String,Object> body,Authentication auth){
+        // Use the same lock order as contract link/create/delete. Recheck links after locking
+        // the project so a newly linked contract cannot slip past service/coverage checks.
+        var contractIds=ProjectServiceNumbers.contracts(db,id);
+        for(long cid:contractIds)db.queryForList("SELECT id FROM erp_contract WHERE id=? FOR UPDATE",Long.class,cid);
         var project=db.queryForList("SELECT contract_id,service_type,status FROM erp_project WHERE id=? FOR UPDATE",id)
             .stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"未找到项目"));
         if(!ProjectServiceNumbers.TECHNICAL.contains(project.get("service_type")))throw ProjectServiceNumbers.bad("维保项目不支持附加技术服务");
@@ -24,10 +28,14 @@ public class ProjectServiceNumberController {
         var selected=ProjectServiceNumbers.read(body.get("serviceTypes"));
         if(!Collections.disjoint(selected,ProjectServiceNumbers.types(db,id)))throw ProjectServiceNumbers.conflict("项目已包含所选服务，请刷新核对");
         Long contract=(Long)project.get("contract_id");
-        // All linked contracts must permit the additional service.
-        for(long cid:db.queryForList("SELECT contract_id FROM erp_contract_project WHERE project_id=? UNION SELECT contract_id FROM erp_project WHERE id=? AND contract_id IS NOT NULL",Long.class,id,id)){
-            var allowed=db.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? UNION SELECT service_type FROM erp_contract WHERE id=? AND service_type<>'comprehensive'",String.class,cid,cid);
+        if(!contractIds.equals(ProjectServiceNumbers.contracts(db,id)))
+            throw ProjectServiceNumbers.conflict("合同关系已变化，请刷新项目后重试");
+        // All linked contracts must permit the additional service. Refuse a new duplicate
+        // service obligation if a separate historical project already covers it.
+        for(long cid:contractIds){
+            var allowed=ProjectServiceNumbers.contractTypes(db,cid);
             if(!allowed.containsAll(selected))throw ProjectServiceNumbers.bad("追加服务必须属于已关联的合同");
+            ProjectServiceNumbers.requireUnoccupied(db,cid,id,selected);
         }
         long actor=((CurrentUser)auth.getPrincipal()).id();
         // Append-only: no removal path for a number used as a business identifier.

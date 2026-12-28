@@ -174,7 +174,7 @@ async function removeRecord(project=null){
  const permanent=!project&&!!contract.cancelled_at
  const label=contract.contract_no+' · '+contract.title
  const message=project
-  ? '确认永久删除项目「'+project.project_no+' · '+project.name+'」？\n项目成员、里程碑、问题、进度和日志将一并删除，项目编号将释放。合同仍会保留。'
+  ? '确认永久删除项目「'+projectServices(project).map(n=>n.project_no).join(' / ')+' · '+project.name+'」？\n项目成员、里程碑、问题、进度和日志将一并删除，项目编号将释放。合同仍会保留。'
   : permanent
    ? '确认永久删除已注销合同「'+label+'」？\n合同资料、变更记录、中间人及附件关联将删除，编号可重新分配。此操作无法撤销。'+(contract.blank_batch?'\n请确认已收回或销毁对应纸质合同。':'')
    : '确认注销合同「'+label+'」？\n注销后不可编辑、补录或重新打印。合同记录和编号将保留，直至再次确认永久删除。'
@@ -292,15 +292,19 @@ async function save(){
    uploadedFileIds.value=[...fileIds]
   }
   const {links,...fields}=form.value
-  const existingProjectIds=selectedServiceTypes.value.map(t=>links[t]).filter(Boolean)
+  const existingProjectIds=[...new Set(selectedServiceTypes.value.map(t=>links[t]).filter(Boolean).map(String))]
   const body={...fields,existingProjectIds,serviceTypes:selectedServiceTypes.value,serviceType:contractNumberType.value,fileIds,numberReservationId:numberReservation.value.id}
   for(const key of Object.keys(body))if(body[key]==='')body[key]=null
   const awaitingCustomer=!form.value.customerId
   const created=await api('/business/contracts',{method:'POST',body:JSON.stringify(body)})
+  const existingIds=new Set(existingProjectIds)
+  const actualIds=[...new Set((created.projectIds||[]).map(String))]
+  const existingCount=actualIds.filter(id=>existingIds.has(id)).length
+  const createdCount=actualIds.length-existingCount
   numberReservation.value=null
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
-  notice.value='合同已创建，关联已有项目 '+existingProjectIds.length+' 个，新建项目 '+(selectedServiceTypes.value.length-existingProjectIds.length)+' 个'+(awaitingCustomer?'，补充甲方后会同步到项目':'')
+  notice.value='合同已创建，关联已有项目 '+existingCount+' 个，新建项目 '+createdCount+' 个'+(awaitingCustomer?'，补充甲方后会同步到项目':'')
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 function beginEdit(){

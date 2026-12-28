@@ -456,25 +456,32 @@ public class BusinessController {
         StringBuilder sql=new StringBuilder("""
           SELECT """ + " " + ProjectServiceNumbers.PROJECTION + """
                  ,p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
-                 delivery.total delivery_count
+                 delivery.total delivery_count,service_delivery.service_total,service_delivery.registered_service_total
           FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
           LEFT JOIN LATERAL (
             SELECT count(*) total
-            FROM erp_project_delivery WHERE project_id=p.id
+            FROM erp_project_delivery WHERE project_id=p.id AND (?='' OR service_type=?)
           ) delivery ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) service_total,count(*) FILTER (WHERE EXISTS(
+                SELECT FROM erp_project_delivery d WHERE d.project_id=s.project_id AND d.service_type=s.service_type
+            )) registered_service_total
+            FROM erp_project_service_number s WHERE s.project_id=p.id AND (?='' OR s.service_type=?)
+          ) service_delivery ON true
           LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
           LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
           WHERE (?='' OR p.name ILIKE ? OR EXISTS(SELECT FROM erp_project_service_number s WHERE s.project_id=p.id AND s.project_no ILIKE ?) OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)
             AND (?='' OR p.status=?)
             AND (?='' OR EXISTS(SELECT FROM erp_project_service_number s WHERE s.project_id=p.id AND s.service_type=?))
             AND (?='' OR NOT EXISTS(SELECT FROM erp_project_service_number s WHERE s.project_id=p.id AND s.service_type=?))
-            AND (?='' OR (delivery.total>0)=(?='registered'))
+            AND (?='' OR (service_delivery.service_total>0 AND service_delivery.registered_service_total=service_delivery.service_total)=(?='registered'))
           """);
         java.util.List<Object> args=new java.util.ArrayList<>(java.util.List.of(
-            q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
+            serviceType,serviceType,serviceType,serviceType,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
         ));
         if(startDate!=null||endDate!=null){
-            sql.append(" AND EXISTS (SELECT 1 FROM erp_project_delivery d WHERE d.project_id=p.id");
+            sql.append(" AND EXISTS (SELECT 1 FROM erp_project_delivery d WHERE d.project_id=p.id AND (?='' OR d.service_type=?)");
+            args.add(serviceType);args.add(serviceType);
             if(startDate!=null){sql.append(" AND d.registered_on>=?");args.add(startDate);}
             if(endDate!=null){sql.append(" AND d.registered_on<=?");args.add(endDate);}
             sql.append(")");
@@ -541,6 +548,7 @@ public class BusinessController {
         if(manager!=null)requireEngineer(manager);if(technical!=null)requireEngineer(technical);
         if(manager!=null&&manager.equals(technical))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
         if(selected==null)selected=List.of(service);
+        if(contract!=null)ProjectServiceNumbers.requireUnoccupied(jdbc,contract,0L,selected);
         var reservations=ProjectServiceNumbers.lockNumbers(jdbc,b,selected,actor(a));
         var reservation=reservations.get(service);
         jdbc.update("INSERT INTO erp_project(project_no,external_project_no,name,contract_id,customer_id,description,manager_employee_id,technical_lead_employee_id,planned_start,planned_end,service_type,progress,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,'planned')",
@@ -559,7 +567,7 @@ public class BusinessController {
     @PutMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> updateProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
         Map<String,Object> existing=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",id);
-        if(b.containsKey("serviceTypes")||b.containsKey("serviceType")||b.containsKey("numberReservationIds"))
+        if(b.containsKey("serviceTypes")||(b.containsKey("serviceType")&&!Objects.equals(b.get("serviceType"),existing.get("service_type")))||b.containsKey("numberReservationIds"))
             throw ProjectServiceNumbers.bad("项目编号不能通过编辑替换，请使用追加服务");
         saveTechnicalFields(id,existing.get("service_type").toString(),b,a);
         String name=b.containsKey("name")?required(b,"name"):Objects.toString(existing.get("name"),"");

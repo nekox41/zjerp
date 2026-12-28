@@ -72,7 +72,11 @@ const notice = ref('')
 
 const selectedProject = ref(null)
 const deliveryProject = ref(null)
-const deliveryLabel = p => Number(p.delivery_count) ? '已登记 '+p.delivery_count+' 份' : '交付登记'
+const deliveryLabel = p => {
+  const total=Number(p.service_total), registered=Number(p.registered_service_total)
+  if(total>1&&registered>0&&registered<total)return '部分登记 '+registered+'/'+total+' 项'
+  return Number(p.delivery_count) ? '已登记 '+p.delivery_count+' 份' : '交付登记'
+}
 const workPackages = ref([])
 const issues = ref([])
 const engineers = ref([])

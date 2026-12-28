@@ -57,12 +57,23 @@ class ProjectMultiServiceTest {
             assertThrows(ResponseStatusException.class,()->f.create(b));assertEquals(1,f.count("erp_project"));
             assertThrows(ResponseStatusException.class,()->f.post(id,null));assertThrows(ResponseStatusException.class,()->f.post(id,PG));
             f.post(id,JC);f.post(id,JC);
+            assertEquals(1,f.business.projects("","",JC,"maintenance","registered","",f.user).size());
+            assertEquals(0,f.business.projects("","",PD,"maintenance","registered","",f.user).size());
+            var pending=f.business.projects("","",PD,"maintenance","unregistered","",f.user);
+            assertEquals(1,pending.size());assertEquals(0L,pending.get(0).get("delivery_count"));
+            assertEquals(1,f.business.projects("","","","maintenance","unregistered","",f.user).size());
+            assertEquals(0,f.business.projects("","","","maintenance","registered","",f.user).size());
+            var dated=""+f.db.queryForObject("SELECT registered_on FROM erp_project_delivery LIMIT 1",java.sql.Date.class);
+            assertEquals(1,f.business.projects("","",JC,"maintenance","registered",dated,dated,"",f.user).size());
+            assertEquals(0,f.business.projects("","",PD,"maintenance","",dated,dated,"",f.user).size());
             assertEquals("in_progress",f.business.project(id).get("status"));
             assertThrows(ResponseStatusException.class,()->f.tx.execute(s->f.business.updateProject(id,Map.of("status","completed"),f.user)));
             f.tx.execute(s->f.append.append(id,Map.of("serviceTypes",List.of(PG)),f.user));
             assertThrows(ResponseStatusException.class,()->f.tx.execute(s->f.append.append(id,Map.of("serviceTypes",List.of(PG)),f.user)));
             f.post(id,PD);assertEquals("in_progress",f.business.project(id).get("status"));
             f.post(id,PG);assertEquals("completed",f.business.project(id).get("status"));
+            assertEquals(1,f.business.projects("","","","maintenance","registered","",f.user).size());
+            assertEquals(0,f.business.projects("","","","maintenance","unregistered","",f.user).size());
             assertEquals(100,f.db.queryForObject("SELECT progress FROM erp_project",Integer.class));
             assertThrows(ResponseStatusException.class,()->f.tx.execute(s->f.append.append(id,Map.of("serviceTypes",List.of(QT)),f.user)));
         }
@@ -95,6 +106,40 @@ class ProjectMultiServiceTest {
             f.tx.executeWithoutResult(s->new ContractRemovalController(f.db).deleteProject(cid,tech,f.user));
             assertEquals(1,f.count("erp_project_service_number"));
             assertEquals(3,f.db.queryForObject("SELECT count(*) FROM erp_number_reservation WHERE purpose='project' AND status='released'",Integer.class));
+        }
+    }
+
+    @Test void manualContractLinkAndAppendNeverReclassifyOrDuplicateIssuedNumbers()throws Exception{
+        try(var f=new Fixture(false)){
+            var link=new PartnerMaintenanceController(f.db);
+            f.db.execute("INSERT INTO erp_contract(contract_no,title,service_type) VALUES('C-JC','检测','fire_inspection'),('C-MULTI','综合','comprehensive'),('C-PD','评定','fire_assessment')");
+            f.db.execute("INSERT INTO erp_contract_service(contract_id,service_type) VALUES(2,'other'),(2,'fire_inspection'),(2,'fire_assessment')");
+            long id=(Long)f.create(Map.of("name","综合服务","serviceTypes",List.of(QT,JC),"numberReservationIds",Map.of(QT,f.reserve(QT,"project"),JC,f.reserve(JC,"project")))).get("id");
+            var before=ProjectServiceNumbers.rows(f.db,id);
+            f.post(id,QT);
+            for(long invalid:List.of(1L,3L)){
+                assertThrows(ResponseStatusException.class,()->f.tx.execute(s->link.linkProject(invalid,Map.of("projectId",id),f.user)));
+            }
+            assertNull(f.business.project(id).get("contract_id"));
+            f.tx.execute(s->link.linkProject(2,Map.of("projectId",id),f.user));
+            assertEquals(before,ProjectServiceNumbers.rows(f.db,id));
+            assertEquals(QT,f.business.project(id).get("service_type"));
+            assertEquals(QT,f.delivery.list(id,f.user).get(0).get("service_type"));
+            // Existing distinct historical project for the same contract is intentionally retained.
+            f.db.execute("INSERT INTO erp_project(project_no,name,contract_id,service_type) VALUES('OLD-PD','独立评定',2,'fire_assessment')");
+            long existing=f.db.queryForObject("SELECT id FROM erp_project WHERE project_no='OLD-PD'",Long.class);
+            f.db.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(2,?,'service')",existing);
+            int used=f.count("erp_number_reservation");
+            assertThrows(ResponseStatusException.class,()->f.tx.execute(s->f.append.append(id,Map.of("serviceTypes",List.of(PD)),f.user)));
+            assertEquals(used,f.count("erp_number_reservation"));
+            assertEquals(before,ProjectServiceNumbers.rows(f.db,id));
+            long other=(Long)f.create(Map.of("name","其他单项","serviceType",QT,"numberReservationId",f.reserve(QT,"project"))).get("id");
+            var original=ProjectServiceNumbers.rows(f.db,other);
+            assertThrows(ResponseStatusException.class,()->f.tx.execute(s->link.linkProject(1,Map.of("projectId",other),f.user)));
+            assertThrows(ResponseStatusException.class,()->f.tx.execute(s->link.linkProject(2,Map.of("projectId",other),f.user)));
+            assertEquals(original,ProjectServiceNumbers.rows(f.db,other));
+            assertEquals(QT,f.business.project(other).get("service_type"));
+            assertEquals(3,f.count("erp_project"));
         }
     }
 

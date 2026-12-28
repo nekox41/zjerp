@@ -34,6 +34,28 @@ final class ProjectServiceNumbers {
     static List<String> types(JdbcTemplate db,long project){
         return db.queryForList("SELECT service_type FROM erp_project_service_number WHERE project_id=? ORDER BY service_type",String.class,project);
     }
+    static List<String> contractTypes(JdbcTemplate db,long contract) {
+        var types=db.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,contract);
+        return types.isEmpty()?db.queryForList("SELECT service_type FROM erp_contract WHERE id=? AND service_type<>'comprehensive'",String.class,contract):types;
+    }
+    static List<Long> contracts(JdbcTemplate db,long project) {
+        return db.queryForList("""
+            SELECT contract_id FROM erp_contract_project WHERE project_id=?
+            UNION SELECT contract_id FROM erp_project WHERE id=? AND contract_id IS NOT NULL ORDER BY contract_id
+            """,Long.class,project,project);
+    }
+    // Caller holds the contract row lock. Never consolidate existing separate archives.
+    static void requireUnoccupied(JdbcTemplate db,long contract,long exceptProject,Collection<String> types) {
+        for(String type:types){
+            if("maintenance".equals(type))continue;
+            if(Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT FROM erp_project p JOIN erp_project_service_number s ON s.project_id=p.id
+                WHERE p.id<>? AND s.service_type=? AND (p.contract_id=? OR EXISTS(
+                    SELECT FROM erp_contract_project cp WHERE cp.project_id=p.id AND cp.contract_id=?)))
+                """,Boolean.class,exceptProject,type,contract,contract)))
+                throw conflict("该合同已有其他项目覆盖所选服务，请保留原项目及编号");
+        }
+    }
     static void add(JdbcTemplate db,long pid,Long cid,long actor,BusinessNumberPool.Reservation r){
         db.update("INSERT INTO erp_project_service_number(project_id,service_type,project_no) VALUES(?,?,?)",pid,r.serviceType(),r.number());
         BusinessNumberPool.consume(db,r.id().toString(),actor,cid,pid);
