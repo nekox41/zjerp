@@ -367,11 +367,10 @@ function applyHashOrDefault() {
 
 function onPopState(event) {
   if (!user.value) return
-  if(permissionPending.value){syncHistory('replace');return}
   const st = event.state
   if(undoEntry&&st?.viewId===undoEntry){undoEntry=null;return}
   undoEntry=null
-  if(!canLeave()){
+  if(permissionPending.value||!canLeave()){
     if(isThisSession(st)&&Number.isInteger(st.erpDepth)&&erpHistoryDepth!==st.erpDepth){
       undoEntry=currentViewKey();window.history.go(erpHistoryDepth-st.erpDepth)
     }else syncHistory('replace')

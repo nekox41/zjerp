@@ -9,7 +9,7 @@ async function fixture(browser,width,meStatus=200,bootstrapStatus=200){
   const url=new URL(route.request().url()),p=url.pathname
   if(url.origin!=='http://fixture.local')return route.abort()
   if(!p.startsWith('/next-api/'))return route.fulfill({path:path.join(__dirname,'../dist',p)})
-  const out=(data,status=200)=>route.fulfill({json:data,status}),me={id:state.username==='A'?1:2,username:state.username,displayName:'测试用户',permissions:['workspace:read','contract:read','contract:write','partner:read','project:read','project:write','employee:read']}
+  const out=(data,status=200)=>route.fulfill({json:data,status}),me={id:state.username==='A'?1:2,username:state.username,displayName:'测试用户',permissions:['workspace:read','contract:read','contract:write','partner:read','project:read','project:write','employee:read','customer:read','customer:write']}
   if(p.endsWith('/bootstrap/status'))return out({initialized:true},state.bootstrapStatus)
   if(p.endsWith('/auth/me')){if(state.delayMe){await new Promise(resolve=>state.resumeMe=resolve)}return state.meStatus===0?route.abort():out(me,state.meStatus)}
   if(p.endsWith('/auth/login'))return out({...me,token:'token-'+state.username})
@@ -18,11 +18,15 @@ async function fixture(browser,width,meStatus=200,bootstrapStatus=200){
   if(p.endsWith('/page')){
    const type=p.split('/').at(-2),n=+(url.searchParams.get('page')||1),s=+url.searchParams.get('pageSize')
    state.calls.push({type,n,s,q:url.searchParams.get('q'),serviceType:url.searchParams.get('serviceType')})
+   if(state.failCandidate&&type==='customers')return out({detail:'无权限'},403)
    if(state.failPage)return out({detail:'无权限'},state.failPage)
    return out({page:n,pageSize:s,total:100,items:[record]})
   }
-  if(/\/(contracts|partners)\/101$/.test(p))return out(record)
-  if(p.endsWith('/projects/7'))return out({id:7,name:'关联项目',project_no:'P-7',service_type:'other'})
+  if(/\/(contracts|partners|customers)\/101$/.test(p))return out(record)
+  if(p.endsWith('/history/projects'))return out({rows:[{id:7,title:'关联项目',project_no:'P-7',name:'关联项目'}],hasMore:false})
+  if(p.includes('/history/'))return out({rows:[],hasMore:false})
+  if(p.endsWith('/projects/7')){if(state.delayProject)await new Promise(resolve=>state.resumeProject=resolve);return out({id:7,name:'关联项目',project_no:'P-7',service_type:'other'})}
+  if(p.endsWith('/business/contracts')&&route.request().method()==='POST'&&state.failSave)return out({detail:'权限核验'},403)
   if(p.endsWith('/number-reservations')){
    if(state.delayReservation)await new Promise(resolve=>{state.resume=resolve})
    return out({id:'reserved-'+(state.calls.length+state.released),serviceType:route.request().postDataJSON().serviceType,number:'ZJFWX'})
@@ -88,6 +92,83 @@ async function main(){
   page.removeAllListeners('dialog');page.once('dialog',d=>d.accept());await page.evaluate(()=>history.back())
   await page.locator('.sidebar button.active').filter({hasText:'首页'}).waitFor()
   assert.equal(await page.getByRole('dialog').count(),0);await ctx.close();console.log('declined, busy and confirmed Back; no early release')
+ }
+ for(const width of [1280,390]){
+  const {page,ctx,state,go}=await fixture(browser,width)
+  await go('business/contracts')
+  await page.getByRole('button',{name:width===390?'＋ 新建':'＋ 新建合同',exact:true}).click()
+  const wizard=page.locator('dialog.erp-dialog'),field=wizard.getByLabel('合同名称',{exact:true})
+  await field.fill('需要保护的草稿')
+  state.delayMe=true;state.failCandidate=true
+  await wizard.getByRole('combobox',{name:'搜索并选择甲方'}).click()
+  await page.getByText('正在重新验证账户权限…').waitFor()
+  assert.equal(await page.locator('dialog.erp-dialog:visible').count(),0)
+  assert.equal(await page.locator('dialog.ss-mobile-dialog:visible').count(),0)
+  assert.equal(await page.locator('dialog.permission-shield:modal').count(),1)
+  state.meStatus=503;state.resumeMe();await page.getByRole('button',{name:'重新验证'}).waitFor()
+  state.delayMe=false;state.meStatus=200;state.failCandidate=false;await page.getByRole('button',{name:'重新验证'}).click()
+  await wizard.waitFor();assert.equal(await field.inputValue(),'需要保护的草稿')
+  assert.equal(state.released,0);await ctx.close();console.log('403 with open native modal hides and restores draft',width)
+ }
+ {
+  const {page,ctx,state,go}=await fixture(browser,1280)
+  await go('business/customers')
+  await page.locator('[data-route-row="101"]:visible').first().click()
+  await page.getByRole('button',{name:'项目',exact:true}).click()
+  state.delayProject=true
+  await page.getByRole('button',{name:'项目详情',exact:true}).click()
+  await page.getByRole('button',{name:'编辑客户',exact:true}).click()
+  const field=page.getByRole('dialog',{name:'编辑甲方'}).getByRole('textbox').first()
+  await field.fill('异步导航期间的草稿')
+  page.once('dialog',d=>d.dismiss());state.resumeProject()
+  await page.waitForTimeout(150);assert.equal(new URL(page.url()).hash,'#/business/customers')
+  assert.equal(await field.inputValue(),'异步导航期间的草稿')
+  await ctx.close();console.log('late async navigation rechecks newly dirty draft')
+ }
+ {
+  const {page,ctx,state,go}=await fixture(browser,1280)
+  await go('business/contracts');await page.getByRole('textbox',{name:'搜索合同'}).waitFor()
+  state.delayMe=true;state.failPage=403
+  await page.getByRole('button',{name:'刷新',exact:true}).click();await page.getByText('正在重新验证账户权限…').waitFor()
+  const old=state.resumeMe
+  await page.evaluate(()=>window.dispatchEvent(new Event('erp-session-invalid')))
+  state.username='B';state.delayMe=false;state.failPage=0
+  await page.getByLabel('账号',{exact:true}).fill('B');await page.getByLabel('密码',{exact:true}).fill('fixture');await page.getByRole('button',{name:'登录',exact:false}).click()
+  await page.locator('.sidebar button').filter({hasText:'合同管理'}).first().click()
+  await page.getByRole('textbox',{name:'搜索合同'}).waitFor()
+  state.delayMe=true;state.failPage=403
+  await page.getByRole('button',{name:'刷新',exact:true}).click();await page.getByText('正在重新验证账户权限…').waitFor()
+  old();await page.waitForTimeout(100);assert.equal(await page.locator('main.workspace:visible').count(),0)
+  state.resumeMe();await page.getByText('列表加载失败',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>sessionStorage.getItem('erp-next-token')),'token-B')
+  await ctx.close();console.log('delayed account A verification cannot suppress or unlock B verification')
+ }
+ {
+  const {page,ctx,state,go}=await fixture(browser,1280)
+  await go('overview')
+  await page.locator('.sidebar button').filter({hasText:'合同管理'}).click()
+  await page.getByRole('textbox',{name:'搜索合同'}).waitFor()
+  state.delayMe=true;state.failPage=403
+  await page.getByRole('button',{name:'刷新',exact:true}).click()
+  await page.getByText('正在重新验证账户权限…').waitFor()
+  await page.evaluate(()=>history.back());await page.waitForTimeout(150)
+  assert.equal(new URL(page.url()).hash,'#/business/contracts')
+  state.delayMe=false;state.failPage=0;state.resumeMe()
+  await page.getByRole('textbox',{name:'搜索合同'}).waitFor()
+  await page.evaluate(()=>history.back());await page.waitForFunction(()=>location.hash==='#/overview')
+  await ctx.close();console.log('blocked Back preserves original history entry')
+ }
+ {
+  const {page,ctx,state,go}=await fixture(browser,1280)
+  await go('business/contracts')
+  await page.locator('[data-route-row="101"]:visible').first().click()
+  await page.getByRole('dialog').getByRole('button',{name:/关联项目/}).click()
+  const field=page.getByRole('textbox',{name:'服务日期',exact:true})
+  await field.fill('2026-');let prompted=false
+  page.once('dialog',async d=>{prompted=true;await d.dismiss()})
+  await page.getByRole('button',{name:'← 返回上页',exact:true}).click();await page.waitForTimeout(150)
+  assert(prompted);assert(new URL(page.url()).hash.includes('/projects/'))
+  assert.equal(await field.inputValue(),'2026-')
+  await ctx.close();console.log('inline partial date protected on return')
  }
  {const {page,ctx,state,go}=await fixture(browser,1280,200,503);await go('overview')
   await page.getByRole('button',{name:'重新验证'}).waitFor();assert.equal(await page.locator('main.workspace').count(),0)
