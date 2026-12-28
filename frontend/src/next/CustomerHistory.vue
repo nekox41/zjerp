@@ -93,7 +93,7 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
       <button v-if="writeRepair" class="primary-button" type="button" :disabled="projectLoading||!!projectError||!ownProjects.length" @click="startRepair">登记维修记录</button>
       <p v-else-if="can('repair:write')" class="muted">登记维修还需要项目、员工和维修记录查看权限。</p>
       <p v-if="writeRepair&&projectLoading" role="status" class="muted">正在加载本甲方项目候选…</p><p v-else-if="writeRepair&&projectError" role="alert" class="message error">项目候选加载失败：{{projectError}} <button type="button" class="secondary-button" @click="loadProjectOptions">重试项目候选</button></p><p v-else-if="writeRepair&&!ownProjects.length" class="muted">暂无本甲方项目，不能登记维修记录。</p>
-      <FormDialog v-if="editor" title="登记 / 编辑维修记录" :steps="['维修基本信息','维修内容与人员']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editor=false">
+      <FormDialog :draft="form" v-if="editor" title="登记 / 编辑维修记录" :steps="['维修基本信息','维修内容与人员']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editor=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveRepair())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目<SearchSelect v-model="form.projectId" :disabled="!!editingId" required empty-label="选择本甲方项目" aria-label="选择项目" preserve-type placeholder="选择本甲方项目" :options="ownProjects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>

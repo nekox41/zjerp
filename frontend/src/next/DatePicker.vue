@@ -1,5 +1,5 @@
 <script setup>
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import {computed,inject,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 
 const props=defineProps({
  modelValue:{type:String,default:''},
@@ -16,6 +16,8 @@ const emit=defineEmits(['update:modelValue','change'])
 const root=ref(null),input=ref(null),popup=ref(null)
 const opened=ref(false),viewMode=ref('days'),viewDate=ref(new Date()),inputText=ref(''),suppressFocusOpen=ref(false)
 const teleportTarget=ref(null),popupStyle=ref({})
+const partial=ref(false)
+const removeTransient=inject('wizard-transient-draft',null)?.(()=>partial.value)
 const weekdays=['一','二','三','四','五','六','日']
 const months=['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月']
 const pad=n=>String(n).padStart(2,'0')
@@ -46,6 +48,7 @@ function displayDate(value){
  return d?d.getFullYear()+'年'+pad(d.getMonth()+1)+'月'+pad(d.getDate())+'日':''
 }
 function syncFromModel(value){
+ partial.value=false
  inputText.value=displayDate(value)
  const d=parseIso(value)
  if(d)viewDate.value=new Date(d.getFullYear(),d.getMonth(),1)
@@ -88,6 +91,7 @@ function selectDate(iso){
  if(!d)return
  if((props.min&&iso<props.min)||(props.max&&iso>props.max))return
  emit('update:modelValue',iso);emit('change',iso)
+ partial.value=false
  inputText.value=displayDate(iso)
  input.value?.setCustomValidity('')
  opened.value=false
@@ -95,7 +99,7 @@ function selectDate(iso){
 }
 function clearDate(){
  emit('update:modelValue','');emit('change','')
- inputText.value='';input.value?.setCustomValidity('')
+ partial.value=false;inputText.value='';input.value?.setCustomValidity('')
  opened.value=false;restoreInputFocus()
 }
 function selectToday(){if(canChooseToday.value)selectDate(todayIso.value)}
@@ -103,6 +107,7 @@ function onInput(event){
  const value=event.target.value
  inputText.value=value
  const parsed=parseText(value)
+ partial.value=parsed===null
  if(parsed!==null){
   emit('update:modelValue',parsed)
   input.value?.setCustomValidity('')
@@ -113,6 +118,7 @@ function onInput(event){
 function onBlur(){
  const parsed=parseText(inputText.value)
  if(parsed!==null){
+  partial.value=false
   inputText.value=displayDate(parsed)
   emit('update:modelValue',parsed)
  }else if(!inputText.value.trim()){
@@ -163,6 +169,7 @@ onMounted(()=>{
  window.addEventListener('scroll',onPositionChange,true)
 })
 onBeforeUnmount(()=>{
+ removeTransient?.()
  document.removeEventListener('pointerdown',onOutsidePointer,true)
  document.removeEventListener('keydown',onDocumentKeydown)
  window.removeEventListener('resize',onPositionChange)
@@ -174,7 +181,7 @@ onBeforeUnmount(()=>{
  <div ref="root" class="erp-date-picker" :class="{opened,disabled}" @keydown.down.prevent="openCalendar">
   <input ref="input" :id="id||undefined" :name="name||undefined" type="text" inputmode="numeric" autocomplete="off"
    :value="inputText" :placeholder="placeholder" :required="required" :disabled="disabled"
-   :aria-label="ariaLabel" :aria-haspopup="'dialog'" :aria-expanded="opened" @input="onInput" @blur="onBlur" @focus="onInputFocus">
+   :aria-label="ariaLabel" :aria-haspopup="'dialog'" :aria-expanded="opened" @keydown.enter="e=>{if(!e.isComposing&&e.keyCode!==229)e.preventDefault()}" @input="onInput" @blur="onBlur" @focus="onInputFocus">
   <button class="erp-date-trigger" type="button" :disabled="disabled" :aria-label="'打开'+ariaLabel" :aria-expanded="opened" @mousedown.prevent @click="toggleCalendar">
    <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M6.5 3.5v3M13.5 3.5v3M3 8.5h14"/></svg>
   </button>

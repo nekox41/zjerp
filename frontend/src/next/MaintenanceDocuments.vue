@@ -63,7 +63,7 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
      <b>已匹配项目负责人「{{data.leader}}」固定附带资料：{{unarchivedRecommended.map(m=>m.name).join('、')}}</b>
      <div class="md-actions"><button type="button" class="primary-button" :disabled="busy" @click="archive(unarchivedRecommended[0].id)">一键归档到本项目</button></div>
     </div>
-    <FormDialog v-if="can('maintenance:write')" title="归档附带资料" :steps="['选择资料']" :busy="busy" :error="error" @clear-error="error=''" save-label="归档">
+    <FormDialog :draft="materialId" @discard="materialId=$event" v-if="can('maintenance:write')" title="归档附带资料" :steps="['选择资料']" :busy="busy" :error="error" @clear-error="error=''" save-label="归档">
 <template #default="{step,finish}"><form class="md-actions" @submit.prevent="finish(()=>archive())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <SearchSelect aria-label="选择资料库原件" v-model="materialId" required empty-label="选择资料库原件" preserve-type placeholder="选择资料库原件" :options="(materials.filter(x=>x.active&&!archivedMaterialIds.has(x.id))).map(m=>({id:m.id,name:`${m.employee_name?`[${m.employee_name}] `:'[通用] '}${m.name}`}))"/>
@@ -72,7 +72,7 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
 </form></template></FormDialog>
     <article v-for="m in data.materials" :key="m.id" class="md-record"><b>{{m.title}}<template v-if="m.employee_name"> · {{m.employee_name}}（工程师）</template></b><div class="md-actions"><button v-if="can('file:read')" class="secondary-button" :disabled="busy" @click="openPdf(m.file_id)">预览 / 打印</button><button v-if="can('file:read')" class="secondary-button" :disabled="busy" @click="download(m.file_id,m.original_name)">下载原件</button><button v-if="can('maintenance:write')" class="secondary-button md-danger" :disabled="busy" @click="removeArchivedMaterial(m)">移除</button></div></article>
     <details @toggle="event=>event.target.open&&loadContacts()"><summary>联系人资源管理</summary><p v-if="contactError" role="alert">{{contactError}} <button type="button" @click="loadContacts">重试</button></p><article v-for="c in contacts" :key="c.id" class="md-record"><span>{{c.name}} · {{c.phone}} · {{c.active?'启用':'停用'}}</span><button v-if="can('maintenance:write')" class="secondary-button" @click="contact={...c,active:!!c.active};contactDialog?.open($event)">编辑</button></article>
-      <FormDialog v-if="can('maintenance:write')" ref="contactDialog" title="维护联系人资源" :steps="['联系人信息']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog :draft="contact" @discard="contact=$event" v-if="can('maintenance:write')" ref="contactDialog" title="维护联系人资源" :steps="['联系人信息']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="md-form" @submit.prevent="finish(()=>saveContact())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>姓名<input v-model="contact.name" maxlength="100" required></label>

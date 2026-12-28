@@ -343,7 +343,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div v-else class="panel mp-empty-workspace">请先在「维保项目」标签页选择一个项目，打开项目工作台。</div>
  </section>
 </section>
-<FormDialog v-if="createOpen" title="新建维保项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
+<FormDialog :draft="newProject" v-if="createOpen" title="新建维保项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createProject)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>项目编号<input :value="reservation?.number||''" disabled></label><label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>

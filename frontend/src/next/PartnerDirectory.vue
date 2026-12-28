@@ -174,7 +174,7 @@ onMounted(load)
   </div>
  </div>
 </ModalDialog>
-<FormDialog v-if="editor" :title="editor.id?'编辑中间人':'新建中间人'" :steps="['基本信息']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
+<FormDialog :draft="form" v-if="editor" :title="editor.id?'编辑中间人':'新建中间人'" :steps="['基本信息']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>姓名<input v-model.trim="form.name" required maxlength="240" autocomplete="off"></label>

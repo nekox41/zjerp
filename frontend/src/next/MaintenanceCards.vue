@@ -207,7 +207,7 @@ async function change(card,key) {
       <p v-for="h in data.history.filter(h=>h.card_id===c.id)" :key="h.file_id">{{h.code}} · 文件 #{{h.file_id}} · {{h.printed?'已打印':'未打印'}} · {{h.sent?'已邮寄':'未邮寄'}} · {{new Date(h.replaced_at).toLocaleString()}} 替换</p>
     </details>
   </article>
-  <FormDialog v-if="opened" auto-open :title="file?(editing?'替换原件':'上传维保卡 PDF'):(editing?'修改维保卡':'生成维保卡')"
+  <FormDialog :draft="[form,attach]" v-if="opened" auto-open :title="file?(editing?'替换原件':'上传维保卡 PDF'):(editing?'修改维保卡':'生成维保卡')"
     :steps="file?['核对原件与登记']:['归档合同及电话','维护保养内容']" :busy="busy" :error="dialogError"
     :save-label="file?(editing?'替换原件':'上传并归档'):editing?(original?'保存登记':'保存并重新生成'):'生成并归档'"
     @clear-error="dialogError=''" @close="close">

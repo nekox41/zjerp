@@ -43,6 +43,7 @@ async function run(){
  let select=dlg.getByRole('combobox',{name:'选择项目'});await select.fill('P201')
  await dlg.getByRole('option',{name:'P201 · 项目201'}).click()
  assert.equal(await select.inputValue(),'P201 · 项目201')
+ page.once('dialog',async d=>{assert.match(d.message(),/放弃未保存/);await d.accept()})
  await dlg.getByRole('button',{name:'关闭'}).click().catch(async()=>{await page.keyboard.press('Escape')})
  await btn('编辑维修').click()
  dlg=page.locator('dialog[open]').last();select=dlg.getByRole('combobox',{name:'选择项目'})

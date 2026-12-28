@@ -388,7 +388,7 @@ onBeforeUnmount(releasePreviews)
     <label>服务工作包<SearchSelect :model-value="workPackage?.id||''" @change="selectPackage(Number($event)||null)" :disabled="busy||!project" empty-label="选择服务工作包" aria-label="选择服务工作包" preserve-type placeholder="选择服务工作包" :options="packages.map(w=>({id:w.id,name:`${w.package_no} · ${w.title}`}))"/></label>
   </div>
   <div v-if="project&&can('service:write')" class="sw-bottom-actions"><button :disabled="busy" @click="newPackage">新建服务工作</button></div>
-  <FormDialog v-if="project&&packageOpen&&can('service:write')" title="新建服务工作" :steps="['工作资料','计划与说明']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="packageOpen=false" save-label="创建">
+  <FormDialog :draft="packageForm" v-if="project&&packageOpen&&can('service:write')" title="新建服务工作" :steps="['工作资料','计划与说明']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="packageOpen=false" save-label="创建">
 <template #default="{step,finish}"><form class="sw-panel sw-form" @submit.prevent="finish(()=>createPackage())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>编号<input v-model="packageForm.packageNo" required maxlength="80"></label>
@@ -411,7 +411,7 @@ onBeforeUnmount(releasePreviews)
 
     <div v-if="tab==='visits'" class="sw-panel">
       <div class="sw-panel-title"><h3>多次现场服务记录</h3><span>{{ visits.length }} 次</span></div>
-      <FormDialog v-if="can('service:visit:write')" title="登记现场服务" :steps="['现场信息','现场情况与结果']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog :draft="visitForm" @discard="visitForm=$event" v-if="can('service:visit:write')" title="登记现场服务" :steps="['现场信息','现场情况与结果']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createVisit())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>到场日期<input v-model="visitForm.visitDate" type="date" required></label>
@@ -433,7 +433,7 @@ onBeforeUnmount(releasePreviews)
 
     <div v-if="tab==='issues'" class="sw-panel">
       <div class="sw-panel-title"><h3>问题清单与整改跟踪</h3><span>{{ issues.length }} 项</span></div>
-      <FormDialog title="登记问题" :steps="['问题基本信息','整改与说明']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog :draft="issueForm" @discard="issueForm=$event" title="登记问题" :steps="['问题基本信息','整改与说明']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createIssue())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>问题标题<input v-model="issueForm.title" required></label>
@@ -455,7 +455,7 @@ onBeforeUnmount(releasePreviews)
     <div v-if="tab==='photos'" class="sw-panel">
       <div class="sw-panel-title"><h3>现场照片批次</h3><span>{{ batches.length }} 批</span></div>
       <div v-if="!batch" class="sw-two">
-        <FormDialog v-if="can('report:photo:write')" title="新建照片批次" :steps="['批次信息']" :busy="busy" :error="error" @clear-error="error=''">
+        <FormDialog :draft="batchForm" @discard="batchForm=$event" v-if="can('report:photo:write')" title="新建照片批次" :steps="['批次信息']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createBatch())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>批次名称<input v-model="batchForm.title" required></label>
@@ -513,7 +513,7 @@ onBeforeUnmount(releasePreviews)
     <div v-if="tab==='reports'" class="sw-panel">
       <div class="sw-panel-title"><h3>检测报告与交付</h3><span>{{ reports.length }} 份</span></div>
       <div v-if="!report" class="sw-two">
-        <FormDialog v-if="can('report:write')" title="新建报告草稿" :steps="['报告信息','检测范围与方法','检测发现与结论']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建草稿">
+        <FormDialog :draft="[reportForm,inspectionVersion]" @discard="reportForm=$event[0];inspectionVersion=$event[1]" v-if="can('report:write')" title="新建报告草稿" :steps="['报告信息','检测范围与方法','检测发现与结论']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建草稿">
 <template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createReport())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>报告编号<input v-model="reportForm.reportNo" required></label>
@@ -539,7 +539,7 @@ onBeforeUnmount(releasePreviews)
       </div>
       <div v-else class="sw-report-view">
         <div class="sw-panel-title"><div><button class="back" @click="report=null;inspectionVersion=''">← 报告列表</button><h3>{{ report.title }}</h3><small>{{ report.report_no }} · 版本 {{ report.current_version_no }} · 修订 {{ report.revision_no }}</small></div><span class="sw-pill">{{ reportLabel(report.status) }}</span></div>
-        <div class="sw-form"><div class="wide" v-for="item in [['摘要','summary'],['检测范围','scope'],['检测方法','methods'],['检测发现','findings'],['服务结论','conclusion']]" :key="item[1]"><b>{{item[0]}}</b><p style="white-space:pre-wrap">{{report.content?.[item[1]]||'未填写'}}</p></div></div><FormDialog v-if="editableReport" title="编辑报告" :steps="['报告信息','摘要、范围与方法','检测发现与结论']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>saveReport())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label>报告标题<input v-model="reportForm.title" :disabled="!editableReport||busy"></label>
+        <div class="sw-form"><div class="wide" v-for="item in [['摘要','summary'],['检测范围','scope'],['检测方法','methods'],['检测发现','findings'],['服务结论','conclusion']]" :key="item[1]"><b>{{item[0]}}</b><p style="white-space:pre-wrap">{{report.content?.[item[1]]||'未填写'}}</p></div></div><FormDialog :draft="[reportForm,inspectionVersion]" @discard="reportForm=$event[0];inspectionVersion=$event[1]" v-if="editableReport" title="编辑报告" :steps="['报告信息','摘要、范围与方法','检测发现与结论']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>saveReport())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label>报告标题<input v-model="reportForm.title" :disabled="!editableReport||busy"></label>
 <label>报告编号<input :value="report.report_no" disabled></label>
 <label v-if="report.report_type==='inspection'" class="wide">检测资料版本<SearchSelect v-model="inspectionVersion" :disabled="!editableReport||busy" empty-label="暂不绑定" aria-label="选择版本" preserve-type placeholder="暂不绑定" :options="inspectionVersions.map(v=>({id:v.version_no,name:`资料 v${v.version_no} · ${v.created_at}`}))"/><small v-if="report.content?.inspectionProfile">已绑定资料 v{{report.content.inspectionProfile.versionNo}}，保存新报告版本才会变更。</small></label></div><div v-show="step===1" data-wizard-step="1" class="wizard-fields"><label class="wide">摘要<textarea v-model="reportForm.summary" :disabled="!editableReport||busy" rows="2"></textarea></label>
 <label class="wide">检测范围<textarea v-model="reportForm.scope" rows="2"></textarea></label>
@@ -569,7 +569,7 @@ onBeforeUnmount(releasePreviews)
         <section v-if="can('delivery:read')" class="sw-docx">
           <h4>报告邮寄 / 交付登记</h4>
           <p v-if="!issuedVersions.length" class="sw-disclaimer">暂无明确签发文件的版本，历史交付仍可查阅。</p>
-          <FormDialog v-if="can('delivery:write')&&issuedVersions.length" title="登记交付" :steps="['签发版本与交付方式','收件人信息','物流与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="登记交付"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createDelivery())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label class="wide">签发版本<SearchSelect v-model="deliveryVersion" :allow-empty="false" aria-label="选择版本" preserve-type placeholder="输入关键词搜索" :options="issuedVersions.map(v=>({id:v.version_no,name:`v${v.version_no} · ${v.title_snapshot||report.report_no} · 文件 #${v.submitted_artifact_id}`}))"/></label>
+          <FormDialog :draft="[deliveryForm,deliveryVersion]" @discard="deliveryForm=$event[0];deliveryVersion=$event[1]" v-if="can('delivery:write')&&issuedVersions.length" title="登记交付" :steps="['签发版本与交付方式','收件人信息','物流与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="登记交付"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createDelivery())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label class="wide">签发版本<SearchSelect v-model="deliveryVersion" :allow-empty="false" aria-label="选择版本" preserve-type placeholder="输入关键词搜索" :options="issuedVersions.map(v=>({id:v.version_no,name:`v${v.version_no} · ${v.title_snapshot||report.report_no} · 文件 #${v.submitted_artifact_id}`}))"/></label>
 <label>交付方式<select v-model="deliveryForm.deliveryMethod"><option value="courier">快递</option><option value="hand_delivery">现场交付</option><option value="electronic">电子交付</option></select></label></div><div v-show="step===1" data-wizard-step="1" class="wizard-fields"><label>收件人<input v-model="deliveryForm.recipientName" required></label>
 <label>收件单位<input v-model="deliveryForm.recipientOrganization"></label>
 <label>联系电话<input v-model="deliveryForm.recipientPhone"></label>

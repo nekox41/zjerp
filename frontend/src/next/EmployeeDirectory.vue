@@ -127,7 +127,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p>
  </div>
 </ModalDialog>
-<FormDialog v-if="editor" :title="editor.id?'编辑员工':'新建员工'" :steps="['基本信息','证书与身份证附件','其他资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
+<FormDialog :draft="form" v-if="editor" :title="editor.id?'编辑员工':'新建员工'" :steps="['基本信息','证书与身份证附件','其他资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
   <label>姓名<input v-model.trim="form.fullName" required maxlength="200"></label>
