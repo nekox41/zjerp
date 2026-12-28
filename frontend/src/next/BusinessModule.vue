@@ -1,4 +1,6 @@
 <script setup>
+import {useDirectoryPage} from './useDirectoryPage'
+import DirectoryEmpty from './DirectoryEmpty.vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -29,10 +31,7 @@ let disposed=false
 const error = ref('')
 const notice = ref('')
 const q = ref('')
-const customerPage=ref(1),customerPageSize=ref(20)
-const pagedCustomerRows=computed(()=>{const start=(customerPage.value-1)*customerPageSize.value;return rows.value.slice(start,start+customerPageSize.value)})
-watch([q,section,customerPageSize],()=>{customerPage.value=1})
-watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/customerPageSize.value));if(customerPage.value>max)customerPage.value=max})
+const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadCustomers,turn,resize,retry}=useDirectoryPage('/business/customers',()=>({q:q.value}))
 const employees = ref([])
 const identities = ref([])
 const projectLogs = ref([])
@@ -75,7 +74,7 @@ const forms = {
   project: ref({name:'',customerId:'',contractId:'',managerEmployeeId:'',technicalLeadEmployeeId:'',plannedStart:'',plannedEnd:'',description:''}),
   amendment: ref({amendmentNo:'',title:'',changeSummary:'',revisedAmount:'',effectiveOn:''})
 }
-const rows = ref([])
+
 watch(()=>[forms.contract.value.customerId,forms.contract.value.serviceType],()=>{forms.contract.value.existingProjectId=''})
 const customerTypeNames={enterprise:'企业',government:'政府 / 事业单位',individual:'个人'}
 const customerStatusNames={active:'正常',disabled:'已停用'}
@@ -92,22 +91,19 @@ const config=computed(()=>Object.fromEntries(Object.entries(allConfig).filter(([
 function ensureSection(){
   if(!config.value[section.value])section.value=Object.keys(config.value)[0]||'customers'
 }
-async function load() {
-  error.value=''; notice.value=''
-  try {
-    ensureSection()
-    if(section.value==='employees'||section.value==='contracts'||section.value==='projects')return
-    const [e,c,ct,p,ids] = await Promise.all([
-      can('employee:read')?api('/business/employees'):Promise.resolve([]),
-      can('customer:read')?api('/business/customers'):Promise.resolve([]),
-      can('contract:read')?api('/business/contracts'):Promise.resolve([]),
-      can('project:read')?api('/business/projects'):Promise.resolve([]),
-      can('identity:read')?api('/admin/identities'):Promise.resolve([])
-    ])
-    employees.value=e; customers.value=c; contracts.value=ct; projects.value=p; identities.value=ids
-    const cfg=config.value[section.value]
-    rows.value=cfg ? await api('/business'+cfg.endpoint+'?q='+encodeURIComponent(q.value)+(section.value==='projects'?'&serviceType='+encodeURIComponent(serviceType.value):'')) : []
-  } catch(e) { error.value=e.message }
+async function load(reset=false){
+  ensureSection()
+  if(section.value==='customers'&&can('customer:read')){
+    return loadCustomers(reset)
+  }
+}
+const auxError=ref('')
+let auxSeq=0
+async function loadCustomerAux(){
+  const seq=++auxSeq
+  auxError.value=''
+  try{const result=can('employee:read')?await api('/business/employees'):[];if(seq===auxSeq&&!disposed)employees.value=result}
+  catch(e){if(seq===auxSeq&&!disposed)auxError.value=e.message}
 }
 const initialForms=Object.fromEntries(Object.entries(forms).map(([k,v])=>[k,{...v.value}]))
 async function releaseProjectReservation(reservation=projectReservation.value){
@@ -175,10 +171,14 @@ async function submit(kind) {
     if(kind==='project') await openProject(created.id)
   } catch(e) { error.value=e.message } finally { busy.value=false }
 }
+let detailSeq=0
 async function openCustomer(id,event) {
+  const seq=++detailSeq
   if(event?.currentTarget?.getBoundingClientRect)customerOrigin.value=event.currentTarget.getBoundingClientRect()
   try {
-    selectedCustomer.value=await api('/business/customers/'+id)
+    const record=await api('/business/customers/'+id)
+    if(seq!==detailSeq||disposed||String(record.id)!==String(id))return
+    selectedCustomer.value=record
     contacts.value=selectedCustomer.value.contacts||[]
     customerEditForm.value={
       name:selectedCustomer.value.name||'',creditCode:selectedCustomer.value.credit_code||'',
@@ -188,7 +188,7 @@ async function openCustomer(id,event) {
       notes:selectedCustomer.value.notes||''
     }
     customerEditOpen.value=false
-  } catch(e){error.value=e.message}
+  } catch(e){if(seq===detailSeq&&!disposed)error.value=e.message}
 }
 async function saveCustomer(){
   if(!selectedCustomer.value)return
@@ -260,7 +260,7 @@ async function saveProject(){
     projectEditOpen.value=false;notice.value='项目档案已更新'
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
-watch(section,()=>{q.value='';load()})
+watch(section,()=>{q.value='';if(section.value==='customers')void loadCustomerAux();load(true)})
 watch(()=>props.permissions,()=>{ensureSection();load()})
 watch([section,()=>props.permissions],()=>{
  if(!setMobileTopbarAction)return
@@ -270,10 +270,11 @@ watch([section,()=>props.permissions],()=>{
   setMobileTopbarAction(null)
  }
 },{immediate:true})
-onBeforeUnmount(()=>{disposed=true;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
+onBeforeUnmount(()=>{disposed=true;++auxSeq;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
 onMounted(async ()=>{
   const target=props.destination
   if(target?.section&&config.value[target.section])section.value=target.section
+  if(section.value==='customers')void loadCustomerAux()
   await load()
   if(!target?.id||section.value!==target.section)return
   if(section.value==='customers')await openCustomer(target.id)
@@ -288,8 +289,9 @@ onMounted(async ()=>{
   <MaintenanceProjectModule v-else-if="section==='projects'&&serviceType==='maintenance'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <OtherTechnicalProjectModule v-else-if="section==='projects'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <div v-else-if="section==='customers'" class="panel customer-page">
+  <p v-if="auxError" class="muted" role="status">员工候选加载失败。<button @click="loadCustomerAux">重试候选</button></p>
   <div class="customer-toolbar">
-    <div><h3>甲方列表 <span class="muted">· {{rows.length}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>
+    <div><h3>甲方列表 <span class="muted">· {{totalRows}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>
     <div class="customer-actions">
       <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
       <button type="button" class="secondary-button" @click="load">搜索</button>
@@ -314,7 +316,7 @@ onMounted(async ()=>{
     <table class="customer-table">
       <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th class="customer-col-action">操作</th></tr></thead>
       <tbody>
-        <tr v-for="r in pagedCustomerRows" :key="r.id">
+        <tr v-for="r in rows" :key="r.id">
           <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><b>{{r.name}}</b><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
           <td class="customer-ellipsis" :title="r.credit_code||''">{{r.credit_code||'—'}}</td>
           <td>{{customerTypeNames[r.customer_type]||'其他'}}</td>
@@ -327,11 +329,11 @@ onMounted(async ()=>{
         </tr>
       </tbody>
     </table>
-    <div v-if="!rows.length" class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击右上角「新建甲方」添加第一家客户。</p></div>
+    <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="甲方" @retry="retry" @clear="q='';load(true)"/>
   </div>
   <div class="m-only">
     <div v-if="rows.length" class="m-card-list">
-      <article v-for="r in pagedCustomerRows" :key="'mc-'+r.id" class="m-card">
+      <article v-for="r in rows" :key="'mc-'+r.id" class="m-card">
         <div class="m-card-head">
           <div class="m-card-title-wrap">
             <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
@@ -350,9 +352,9 @@ onMounted(async ()=>{
         </div>
       </article>
     </div>
-    <div v-else class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击上方「＋ 新建」添加第一家客户。</p></div>
+    <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="甲方" @retry="retry" @clear="q='';load(true)"/>
   </div>
-  <TablePager v-model:page="customerPage" v-model:page-size="customerPageSize" :total="rows.length" label="甲方列表分页"/>
+  <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="甲方列表分页"/>
   <ModalDialog v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" wide :busy="busy" @close="selectedCustomer=null">
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
@@ -405,7 +407,7 @@ onMounted(async ()=>{
 <button class="primary-button">添加联系人</button>
 </div>
 </form></template></FormDialog>
-          <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :projects="projects" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
+          <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
         </div>
     </div>
   </ModalDialog>

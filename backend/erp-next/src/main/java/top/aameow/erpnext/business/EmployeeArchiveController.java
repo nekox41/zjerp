@@ -8,6 +8,7 @@ import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
@@ -35,11 +36,19 @@ public class EmployeeArchiveController {
     private void privateResponse(HttpServletResponse r){r.setHeader(HttpHeaders.CACHE_CONTROL,"private, no-store");}
     private static final String BASIC="id,full_name,gender,age,employee_type,status,(NULLIF(BTRIM(certificate_no),'') IS NOT NULL) AS has_certificate";
     @GetMapping @PreAuthorize("hasAuthority('employee:read')")
-    public List<Map<String,Object>> list(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="") String type,HttpServletResponse response){
-        privateResponse(response);
+    public List<Map<String,Object>> list(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="") String type,HttpServletResponse response) {
+        privateResponse(response); return listQuery(q, type).candidates(jdbc);
+    }
+    @GetMapping("/page") @PreAuthorize("hasAuthority('employee:read')")
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> listPage(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="") String type,HttpServletResponse response, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        privateResponse(response); return listQuery(q, type).page(jdbc,page,pageSize);
+    }
+    private DirectoryQuery listQuery(String q,String type) {
+
         if(!type.isBlank()&&!Set.of("operator","engineer").contains(type))throw bad("员工类型无效");
         String term="%"+q.trim()+"%";
-        return jdbc.queryForList("SELECT "+BASIC+",phone,certificate_no FROM erp_employee WHERE (?='' OR employee_type=?) AND (full_name ILIKE ? OR phone ILIKE ? OR certificate_no ILIKE ?) ORDER BY id DESC LIMIT 500",type,type,term,term,term);
+        return new DirectoryQuery("SELECT "+BASIC+",phone,certificate_no FROM erp_employee WHERE (?='' OR employee_type=?) AND (full_name ILIKE ? OR phone ILIKE ? OR certificate_no ILIKE ?)","id DESC",type,type,term,term,term);
     }
     @DeleteMapping("/{id}") @PreAuthorize("hasAuthority('employee:write')") @Transactional
     public Map<String,Long> delete(@PathVariable long id){
