@@ -36,6 +36,13 @@
   --erp-row-control-size: 32px;
   --erp-row-size: 50px;
   --erp-icon-size: 20px;
+  /* Presentation timing; interaction state changes remain immediate. */
+  --erp-motion-fast: 100ms;
+  --erp-motion-menu: 160ms;
+  --erp-motion-enter: 200ms;
+  --erp-motion-exit: 140ms;
+  --erp-motion-ease: cubic-bezier(.2,.75,.3,1);
+  --erp-motion-spring: cubic-bezier(.2,1.12,.4,1);
   --erp-bg: var(--erp-canvas);
   --erp-focus: var(--erp-accent);
 }
