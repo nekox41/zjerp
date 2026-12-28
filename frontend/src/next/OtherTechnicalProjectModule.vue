@@ -585,7 +585,7 @@ onMounted(async () => {
                   class="mp-multi-no"
                   :title="projectServices(p).map(n => n.project_no).join('、')"
                   @click="numbersProject = p"
-                >【{{ projectServices(p).length }}个编号】</button>
+                > {{ projectServices(p).length }}个编号</button>
                 <button
                   v-else
                   type="button"
@@ -1046,7 +1046,7 @@ onMounted(async () => {
 .mp-tools-single>input,.mp-tools-single>select,.mp-tools-single>button{height:36px;box-sizing:border-box;padding-top:0;padding-bottom:0;font-size:12px}
 .mp-tools-single>input{min-width:170px;width:190px;flex:0 1 190px}
 .mp-tools-single>select{flex:0 0 auto;width:auto}
-.mp-date-range{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;flex:0 0 auto;margin-right:auto}
+.mp-date-range{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;flex:0 0 auto}
 .mp-date-box{position:relative;display:inline-flex;align-items:center;width:136px;min-width:136px;flex:0 0 136px}
 .mp-date-box :deep(.date-picker){width:100%;min-width:0}
 .mp-date-box :deep(.dp-trigger){height:36px;min-height:36px;padding:0 26px 0 9px;font-size:12px;box-sizing:border-box}
