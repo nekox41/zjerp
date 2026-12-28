@@ -1,4 +1,6 @@
 <script setup>
+import {useDirectoryPage} from './useDirectoryPage'
+import DirectoryEmpty from './DirectoryEmpty.vue'
 import { similarProjects, matchSummary } from './project-match.mjs'
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FormDialog from './FormDialog.vue'
@@ -57,14 +59,7 @@ const partners = ref([])
 const partnerNames = computed(()=>new Map(partners.value.map(p=>[String(p.id),p.name])))
 const partnerName = p => p.partner_id == null ? '无' : partnerNames.value.get(String(p.partner_id)) || '—'
 const areaLabel = p => p.area_sqm == null ? '—' : Number(p.area_sqm).toLocaleString('zh-CN')+' ㎡'
-let listRequest = 0
-const rows = ref([])
-const page = ref(1), pageSize = ref(20)
-const pagedRows = computed(() => { const start = (page.value - 1) * pageSize.value; return rows.value.slice(start, start + pageSize.value) })
-watch(pageSize, () => { page.value = 1 })
-watch(() => rows.value.length, n => { const max = Math.max(1, Math.ceil(n / pageSize.value)); if (page.value > max) page.value = max })
-
-const loading = ref(false)
+const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadList,turn,resize,retry}=useDirectoryPage('/business/projects',()=>(projectQuery()))
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -176,12 +171,12 @@ onBeforeUnmount(() => {
   void releaseReservation()
 })
 
-async function loadList() {
-  if (!canRead.value) return
-  const request = ++listRequest
-  loading.value = true
-  error.value = ''
-  try {
+function clearListFilters(){
+  q.value='';serviceTypeFilter.value='all';statusFilter.value='all'
+  deliveryFilter.value='';deliveryStart.value='';deliveryEnd.value='';partnerFilter.value=''
+  return loadList(true)
+}
+function projectQuery(){
     const params = new URLSearchParams()
     if (q.value.trim()) params.set('q', q.value.trim())
     if (statusFilter.value !== 'all') params.set('status', statusFilter.value)
@@ -191,15 +186,8 @@ async function loadList() {
     if (deliveryStart.value) params.set('deliveryStart', deliveryStart.value)
     if (deliveryEnd.value) params.set('deliveryEnd', deliveryEnd.value)
     if (partnerFilter.value) params.set('partnerId', partnerFilter.value)
-    const result = await api('/business/projects?' + params.toString())
-    if (request === listRequest) rows.value = result
-  } catch (e) {
-    if (request === listRequest) error.value = e.message
-  } finally {
-    if (request === listRequest) loading.value = false
-  }
+    return params
 }
-
 function deliverySaved() {
   if (selectedProject.value?.id === deliveryProject.value?.id && selectedProject.value) {
     selectedProject.value.status = 'completed'
@@ -232,7 +220,7 @@ async function openWorkspace(id) {
       can('project:read') ? api('/business/projects/' + id + '/issues') : Promise.resolve([]),
       loadAux()
     ])
-    if (disposed || requestId !== workspaceRequest) return
+    if (disposed || requestId !== workspaceRequest || String(p.id)!==String(id)) return
     if (p.service_type === 'maintenance') {
       emit('navigate', 'business', 'projects', p.id, 'maintenance')
       return
@@ -449,8 +437,7 @@ watch([canWrite, tab, reserving, busy], () => {
 }, { immediate: true })
 
 watch([serviceTypeFilter, statusFilter, deliveryFilter, deliveryStart, deliveryEnd, partnerFilter], () => {
-  page.value = 1
-  void loadList()
+  void loadList(true)
 })
 
 watch(
@@ -463,7 +450,7 @@ watch(
 )
 
 onMounted(async () => {
-  await loadList()
+  if (canRead.value)await loadList()
   if (can('partner:read')) {
     try { partners.value = await api('/business/project-partners') }
     catch (e) { error.value = e.message }
@@ -552,7 +539,7 @@ onMounted(async () => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="p in pagedRows" :key="p.id">
+            <tr v-for="p in rows" :key="p.id">
               <td class="mp-number">
                 <button
                   type="button"
@@ -581,14 +568,11 @@ onMounted(async () => {
             </tr>
           </tbody>
         </table>
-        <div v-if="!rows.length" class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
       <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -620,12 +604,9 @@ onMounted(async () => {
             </div>
           </article>
         </div>
-        <div v-else class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
-      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
+      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
 
     <section v-else class="mp-workspace">
@@ -707,7 +688,7 @@ onMounted(async () => {
           </div>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -736,12 +717,9 @@ onMounted(async () => {
             </div>
           </article>
         </div>
-        <div v-else class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
-      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
+      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
 
         <section v-if="can('service:read')" class="panel mp-panel">
@@ -766,7 +744,7 @@ onMounted(async () => {
           <p v-else class="mp-hint">尚未建立服务工作包，可前往「技术服务交付」创建并推进现场服务、照片与报告。</p>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -795,12 +773,9 @@ onMounted(async () => {
             </div>
           </article>
         </div>
-        <div v-else class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
-      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
+      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
 
         <section class="panel mp-panel">
@@ -823,7 +798,7 @@ onMounted(async () => {
           <p v-else class="mp-hint">当前项目暂无问题清单记录。</p>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -852,12 +827,9 @@ onMounted(async () => {
             </div>
           </article>
         </div>
-        <div v-else class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
-      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
+      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
 
         <section class="panel mp-panel">
@@ -869,7 +841,7 @@ onMounted(async () => {
           </div>
           <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -898,18 +870,15 @@ onMounted(async () => {
             </div>
           </article>
         </div>
-        <div v-else class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
-      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
+      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
       </template>
       <div v-else class="panel mp-empty-workspace">请先在「其他技术服务」标签页选择一个项目，打开项目工作台。</div>
       <div class="m-only">
         <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in pagedRows" :key="'m-'+p.id" class="m-card">
+          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
             <div class="m-card-head">
               <h4 class="m-card-title">{{ p.name }}</h4>
               <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
@@ -938,12 +907,9 @@ onMounted(async () => {
             </div>
           </article>
         </div>
-        <div v-else class="mp-empty">
-          <b>{{ loading ? '正在加载项目…' : '暂无其他技术服务项目' }}</b>
-          <p v-if="!loading">创建消防检测、消防评定、消防评估或其他技术服务合同后，系统会自动建立对应项目；也可以手动新建。</p>
-        </div>
+        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
       </div>
-      <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="技术服务项目分页"/>
+      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
   </section>
 

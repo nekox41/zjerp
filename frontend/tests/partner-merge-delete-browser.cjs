@@ -24,9 +24,11 @@ async function run(){
     if(p.endsWith('/bootstrap/status'))return json({initialized:true})
     if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions:writer?['partner:read','partner:write','project:write','contract:write']:['partner:read']})
     const suffix=p.split('/business/partners')[1]
-    if(suffix===''){const q=url.searchParams.get('q')||''
+    if(suffix===''||suffix==='/page'){const q=url.searchParams.get('q')||''
      if(q==='同名'&&!broadDelayed){broadDelayed=true;markBroad();await broadGate}
-     return json(rows.filter(x=>q.startsWith('#')?'#'+x.id===q:x.name.includes(q)).slice(0,500))}
+     const matched=rows.filter(x=>q.startsWith('#')?'#'+x.id===q:x.name.includes(q));
+     if(suffix==='')return json(matched.slice(0,500));
+     const pageSize=+url.searchParams.get('pageSize'),page=+url.searchParams.get('page');return json({items:matched.slice((page-1)*pageSize,page*pageSize),pageSize,page,total:matched.length})}
     if(req.method()==='GET'&&suffix==='/2'&&writer&&!lateSent){lateSent=true;markLate();await lateGate}
     if(req.method()==='GET'&&suffix)return json({...rows.find(x=>x.id===Number(suffix.slice(1))),contracts:[],projectCount:suffix==='/1'?1:0})
     if(suffix==='/1/merge'&&req.method()==='POST'){
@@ -44,7 +46,7 @@ async function run(){
     const scope=width<768?'.m-card:visible':'tbody tr:visible'
     await btn('查看详情',page.locator(scope).filter({hasText:name})).click()
    }
-   await page.getByText('每次最多显示 500 条',{exact:false}).waitFor()
+   await page.getByText('共 509 人',{exact:false}).waitFor()
    const query=page.getByLabel('搜索中间人')
    const search=async value=>{await query.fill(value);const done=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')===value);await btn('搜索').click();await (await done).finished()}
    // An older broad search is delayed while Enter submits a newer explicit ID.

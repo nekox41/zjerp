@@ -1,9 +1,9 @@
 <script setup>
 import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
-import { computed,ref,watch } from 'vue'
+import { computed,onBeforeUnmount,ref,watch } from 'vue'
 import { api } from './api'
-const props=defineProps({customerId:{type:Number,required:true},permissions:{type:Array,default:()=>[]},projects:{type:Array,default:()=>[]},employees:{type:Array,default:()=>[]}})
+const props=defineProps({customerId:{type:Number,required:true},permissions:{type:Array,default:()=>[]},employees:{type:Array,default:()=>[]}})
 const emit=defineEmits(['open-project','open-contract'])
 const can=p=>props.permissions.includes(p)
 const types=computed(()=>[
@@ -17,7 +17,27 @@ const types=computed(()=>[
 ].filter(t=>can(t.permission)))
 const kind=ref(''),rows=ref([]),offset=ref(0),more=ref(false),loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const limit=50
-const ownProjects=computed(()=>props.projects.filter(p=>Number(p.customer_id)===props.customerId))
+const ownProjects=ref([]),projectLoading=ref(false),projectError=ref('')
+let projectSeq=0
+async function loadProjectOptions(){
+  const seq=++projectSeq,customerId=props.customerId,options=new Map()
+  ownProjects.value=[];projectError.value='';projectLoading.value=true
+  try{
+    const limit=200
+    for(let offset=0;;offset+=limit){
+      const r=await api('/business/customers/'+customerId+'/history/projects?limit='+limit+'&offset='+offset)
+      if(seq!==projectSeq||customerId!==props.customerId||!writeRepair.value)return
+      if(!Array.isArray(r.rows)||r.hasMore&&r.rows.length!==limit)throw new Error('项目候选分页响应无效')
+      for(const item of r.rows)options.set(item.id,item)
+      if(!r.hasMore)break
+    }
+    ownProjects.value=[...options.values()]
+  }catch(e){if(seq===projectSeq)projectError.value=e.message}
+  finally{if(seq===projectSeq)projectLoading.value=false}
+}
+function invalidateProjects(){++projectSeq;projectLoading.value=false;projectError.value='';ownProjects.value=[]}
+onBeforeUnmount(()=>{invalidateProjects();++sequence})
+
 const writeRepair=computed(()=>can('repair:read')&&can('repair:write')&&can('project:read')&&can('employee:read'))
 const editor=ref(false),editingId=ref(null)
 const initial=()=>({projectId:'',repairDate:new Date().toLocaleDateString('sv-SE'),title:'',description:'',resultSummary:'',employeeIds:[]})
@@ -36,7 +56,7 @@ async function load(nextOffset=0){
   }catch(e){if(seq===sequence)error.value=e.message}
   finally{if(seq===sequence)loading.value=false}
 }
-function select(key){kind.value=key;editor.value=false;notice.value='';load(0)}
+function select(key){invalidateProjects();kind.value=key;editor.value=false;notice.value='';load(0);if(key==='repairs'&&writeRepair.value)void loadProjectOptions()}
 function startRepair(){editingId.value=null;form.value=initial();editor.value=true;error.value=''}
 async function editRepair(row){
   const customerId=props.customerId,seq=sequence
@@ -59,7 +79,7 @@ async function saveRepair(){
     editor.value=false;notice.value='维修记录已保存';await load(0)
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
-watch(()=>[props.customerId,types.value.map(x=>x.key).join(',')],()=>{editor.value=false;notice.value='';load(0)},{immediate:true})
+watch(()=>[props.customerId,types.value.map(x=>x.key).join(','),writeRepair.value],()=>{invalidateProjects();editor.value=false;notice.value='';load(0);if(kind.value==='repairs'&&writeRepair.value)void loadProjectOptions()},{immediate:true})
 const typeLabels={inspection:'现场检测',rectification_review:'整改复核',supplement:'补充采集',maintenance:'维护保养',other:'其他',fire_inspection:'消防检测',fire_assessment:'消防评定',fire_evaluation:'消防评估'}
 const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',completed:'已完成',terminated:'已终止',planned:'计划中',in_progress:'进行中',paused:'暂停',cancelled:'已取消',submitted:'已提交',reviewing:'审核中',returned:'已退回',approved:'已审核',issued:'已签发',archived:'已归档',withdrawn:'已撤回',prepared:'待交付',dispatched:'已寄出',delivered:'已签收'}
 </script>
@@ -70,8 +90,9 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
     <p v-if="!types.length" class="muted">当前账号没有关联业务的查看权限。</p>
     <p v-if="error" class="message error">{{error}}</p><p v-if="notice" class="message success">{{notice}}</p>
     <template v-if="kind==='repairs'">
-      <button v-if="writeRepair" class="primary-button" type="button" @click="startRepair">登记维修记录</button>
+      <button v-if="writeRepair" class="primary-button" type="button" :disabled="projectLoading||!!projectError||!ownProjects.length" @click="startRepair">登记维修记录</button>
       <p v-else-if="can('repair:write')" class="muted">登记维修还需要项目、员工和维修记录查看权限。</p>
+      <p v-if="writeRepair&&projectLoading" role="status" class="muted">正在加载本甲方项目候选…</p><p v-else-if="writeRepair&&projectError" role="alert" class="message error">项目候选加载失败：{{projectError}} <button type="button" class="secondary-button" @click="loadProjectOptions">重试项目候选</button></p><p v-else-if="writeRepair&&!ownProjects.length" class="muted">暂无本甲方项目，不能登记维修记录。</p>
       <FormDialog v-if="editor" title="登记 / 编辑维修记录" :steps="['维修基本信息','维修内容与人员']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editor=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveRepair())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
@@ -103,7 +124,7 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
       <div class="ch-actions">
         <button v-if="kind==='contracts'" type="button" class="secondary-button" @click="emit('open-contract',r.id)">合同详情</button>
         <button v-if="can('project:read')&&(kind==='projects'||r.project_id)" type="button" class="secondary-button" @click="emit('open-project',kind==='projects'?r.id:r.project_id)">项目详情</button>
-        <button v-if="kind==='repairs'&&writeRepair" type="button" class="secondary-button" @click="editRepair(r)">编辑维修</button>
+        <button v-if="kind==='repairs'&&writeRepair" type="button" class="secondary-button" :disabled="projectLoading||!!projectError||!ownProjects.some(p=>Number(p.id)===Number(r.project_id))" @click="editRepair(r)">编辑维修</button>
       </div>
     </div>
     <div v-if="offset>0||more" class="ch-row"><button type="button" class="secondary-button" :disabled="offset===0||loading" @click="load(Math.max(0,offset-limit))">上一页</button><small>第 {{Math.floor(offset/limit)+1}} 页</small><button type="button" class="secondary-button" :disabled="!more||loading" @click="load(offset+limit)">下一页</button></div>
