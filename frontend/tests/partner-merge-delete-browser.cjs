@@ -8,7 +8,7 @@ async function run(){
  try{
   for(const [width,writer] of [[1150,true],[375,true],[375,false]]){
    const page=await browser.newPage({viewport:{width,height:820},reducedMotion:'reduce'})
-   const rows=[{id:1,name:'来源甲'},{id:2,name:'保留乙'},{id:3,name:'无关联'}]
+   const rows=[{id:1,name:'来源甲'},{id:2,name:'保留乙'},{id:3,name:'无关联'},...Array.from({length:506},(_,i)=>({id:i+10,name:'同名',region:'地区'}))]
    let conflict=true,writes=[],releaseLate,markLate,lateSent=false
    const lateGate=new Promise(resolve=>releaseLate=resolve)
    const lateRequested=new Promise(resolve=>markLate=resolve)
@@ -21,15 +21,15 @@ async function run(){
     if(p.endsWith('/bootstrap/status'))return json({initialized:true})
     if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions:writer?['partner:read','partner:write','project:write','contract:write']:['partner:read']})
     const suffix=p.split('/business/partners')[1]
-    if(suffix==='')return json(rows.filter(x=>x.name.includes(url.searchParams.get('q')||'')))
+    if(suffix===''){const q=url.searchParams.get('q')||'';return json(rows.filter(x=>q.startsWith('#')?'#'+x.id===q:x.name.includes(q)).slice(0,500))}
     if(req.method()==='GET'&&suffix==='/2'&&writer&&!lateSent){lateSent=true;markLate();await lateGate}
     if(req.method()==='GET'&&suffix)return json({...rows.find(x=>x.id===Number(suffix.slice(1))),contracts:[],projectCount:suffix==='/1'?1:0})
     if(suffix==='/1/merge'&&req.method()==='POST'){
-     assert.deepEqual(req.postDataJSON(),{targetId:2});writes.push('merge')
+     assert.deepEqual(req.postDataJSON(),{targetId:515});writes.push('merge')
      if(conflict){conflict=false;return route.fulfill({status:409,json:{detail:'共同合同 C2，本次未作更改。'}})}
-     rows.shift();return json({targetId:2,movedContracts:0,movedProjects:1})
+     rows.shift();return json({targetId:515,movedContracts:0,movedProjects:1})
     }
-    if(suffix==='/3'&&req.method()==='DELETE'){writes.push('delete');rows.pop();return json({deleted:true})}
+    if(suffix==='/3'&&req.method()==='DELETE'){writes.push('delete');rows.splice(rows.findIndex(x=>x.id===3),1);return json({deleted:true})}
     return json([])
    })
    const btn=(name,root=page)=>root.getByRole('button',{name,exact:true})
@@ -39,6 +39,12 @@ async function run(){
     const scope=width<768?'.m-card:visible':'tbody tr:visible'
     await btn('查看详情',page.locator(scope).filter({hasText:name})).click()
    }
+   await page.getByText('每次最多显示 500 条',{exact:false}).waitFor()
+   const query=page.getByLabel('搜索中间人')
+   const search=async value=>{await query.fill(value);const done=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')===value);await btn('搜索').click();await (await done).finished()}
+   await search('#515')
+   await page.locator(width<768?'.m-card:visible':'tbody tr:visible').getByText('#515',{exact:true}).waitFor()
+   await search('')
    if(writer){await details('保留乙');await lateRequested}
    await details('来源甲')
    if(!writer){assert.equal(await btn('合并到其他档案').count(),0);assert.equal(await btn('删除档案').count(),0);await page.close();continue}
@@ -51,9 +57,18 @@ async function run(){
    assert.ok(lateSent);const late=page.waitForResponse(r=>r.url().endsWith('/business/partners/2'));releaseLate();await late;
    await (await late).finished();
    assert.ok(await active().getByText('来源甲（#1）',{exact:true}).isVisible())
-   await active().getByLabel('查找保留档案').fill('保留乙')
+   await active().getByText('每次最多查询 500 条',{exact:false}).waitFor()
+   await active().getByLabel('查找保留档案').fill('同名')
    await btn('查找目标',active()).click()
-   await active().getByLabel('要保留的中间人').selectOption('2')
+   await active().locator('option[value="509"]').waitFor({state:'attached'})
+   assert.equal(await active().locator('option[value="515"]').count(),0)
+   await active().getByLabel('查找保留档案').fill('#1')
+   await btn('查找目标',active()).click()
+   await active().getByText('没有匹配的其他档案，可以换个关键词查找。',{exact:true}).waitFor()
+   assert.ok(await btn('确认合并',active()).isDisabled())
+   await active().getByLabel('查找保留档案').fill('#515')
+   await btn('查找目标',active()).click()
+   await active().getByLabel('要保留的中间人').selectOption('515')
    await btn('确认合并',active()).click()
    await active().getByRole('alert').filter({hasText:'共同合同 C2'}).waitFor()
    await btn('确认合并',active()).click()

@@ -127,6 +127,20 @@ class PartnerMergeDeleteTest {
             db.update("DELETE FROM erp_contract_partner WHERE partner_id=4");
             assertEquals(true,controller.deletePartner(4).get("deleted"));
             assertEquals(404,assertThrows(ResponseStatusException.class,()->controller.deletePartner(4)).getStatusCode().value());
+
+            db.execute("INSERT INTO erp_partner(id,name,contact,region) SELECT n,'同名','电话','地区' FROM generate_series(10,515) n");
+            db.execute("INSERT INTO erp_partner(id,name,contact,region) VALUES(600,'单独','505','地区')");
+            var same=controller.partners("同名");
+            assertEquals(500,same.size());
+            assertEquals(509L,same.get(499).get("id"));
+            assertEquals(515L,controller.partners(" #515 ").get(0).get("id"));
+            assertEquals(600L,controller.partners("505").get(0).get("id"));
+            assertEquals(0,controller.partners("#0").size());
+            assertEquals(0,controller.partners("#9223372036854775808").size());
+            assertEquals(0,controller.partners("#99999").size());
+            assertEquals(0,controller.partners("#515 OR 1=1").size());
+            login("partner:write");
+            assertThrows(AccessDeniedException.class,()->controller.partners("#515"));
         } finally {SecurityContextHolder.clearContext();admin.execute("DROP SCHEMA "+schema+" CASCADE");}
     }
 }

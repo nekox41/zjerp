@@ -24,6 +24,14 @@ public class PartnerMaintenanceController {
     @GetMapping("/partners") @PreAuthorize("hasAuthority('partner:read')")
     public List<Map<String,Object>> partners(@RequestParam(defaultValue="") String q){
         String keyword=q==null?"":q.trim();
+        if(keyword.matches("#[0-9]+")){
+            // Only the explicit # prefix triggers ID mode; numeric names/phones stay text searches.
+            long id;
+            try{id=Long.parseLong(keyword.substring(1));}
+            catch(NumberFormatException ex){return List.of();}
+            if(id<=0)return List.of();
+            return jdbc.queryForList("SELECT p.*,(SELECT COUNT(*) FROM erp_contract_partner cp WHERE cp.partner_id=p.id) contract_count FROM erp_partner p WHERE p.id=?",id);
+        }
         return jdbc.queryForList("SELECT p.*,(SELECT COUNT(*) FROM erp_contract_partner cp WHERE cp.partner_id=p.id) contract_count FROM erp_partner p WHERE CAST(? AS TEXT)='' OR p.name ILIKE CONCAT('%',CAST(? AS TEXT),'%') OR COALESCE(p.contact,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%') OR COALESCE(p.region,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%') ORDER BY p.name,p.id LIMIT 500",keyword,keyword,keyword,keyword);
     }
     @GetMapping("/partners/{id}") @PreAuthorize("hasAuthority('partner:read')")
