@@ -521,12 +521,12 @@ onMounted(async () => {
       <div class="mp-toolbar">
         <div class="mp-tools mp-tools-single">
           <div class="mp-date-range" role="group" aria-label="交付登记时间范围">
-            <div class="mp-date-box">
+            <div class="mp-date-box" :class="{'has-value': !!deliveryStart}">
               <DatePicker v-model="deliveryStart" aria-label="交付登记开始日期" placeholder="交付开始日期" :max="deliveryEnd || ''" />
               <button v-if="deliveryStart" type="button" class="mp-date-x" aria-label="清除交付开始日期" title="清除" @click="deliveryStart=''">×</button>
             </div>
             <span class="mp-date-sep">至</span>
-            <div class="mp-date-box">
+            <div class="mp-date-box" :class="{'has-value': !!deliveryEnd}">
               <DatePicker v-model="deliveryEnd" aria-label="交付登记结束日期" placeholder="交付结束日期" :min="deliveryStart || ''" />
               <button v-if="deliveryEnd" type="button" class="mp-date-x" aria-label="清除交付结束日期" title="清除" @click="deliveryEnd=''">×</button>
             </div>
@@ -1047,10 +1047,12 @@ onMounted(async () => {
 .mp-tools-single>input{min-width:170px;width:190px;flex:0 1 190px}
 .mp-tools-single>select{flex:0 0 auto;width:auto}
 .mp-date-range{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;flex:0 0 auto}
-.mp-date-box{position:relative;display:inline-flex;align-items:center;width:136px;min-width:136px;flex:0 0 136px}
-.mp-date-box :deep(.date-picker){width:100%;min-width:0}
-.mp-date-box :deep(.dp-trigger){height:36px;min-height:36px;padding:0 26px 0 9px;font-size:12px;box-sizing:border-box}
-.mp-date-x{position:absolute;right:24px;top:50%;transform:translateY(-50%);width:18px;height:18px;padding:0;border:0;border-radius:999px;background:var(--erp-subtle);color:var(--erp-muted);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2}
+.mp-date-box{position:relative;display:inline-flex;align-items:center;width:142px;min-width:142px;flex:0 0 142px}
+.mp-date-box :deep(.erp-date-picker){width:100%;min-width:0}
+.mp-date-box :deep(.erp-date-picker>input){height:36px;padding:0 30px 0 9px!important;font-size:12px!important;box-sizing:border-box}
+.mp-date-box.has-value :deep(.erp-date-picker>input){padding-right:48px!important}
+.mp-date-box :deep(.erp-date-trigger){width:24px;height:24px;right:4px}
+.mp-date-x{position:absolute;right:29px;top:50%;transform:translateY(-50%);width:16px;height:16px;padding:0;border:0;border-radius:999px;background:var(--erp-subtle);color:var(--erp-muted);font-size:12px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2}
 .mp-date-x:hover{background:var(--erp-border);color:var(--erp-text)}
 .mp-date-sep{font-size:12px;color:var(--erp-muted);white-space:nowrap}
 .mp-table-wrap{overflow:auto}
