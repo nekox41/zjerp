@@ -12,6 +12,9 @@ async function run(){
    let conflict=true,writes=[],releaseLate,markLate,lateSent=false
    const lateGate=new Promise(resolve=>releaseLate=resolve)
    const lateRequested=new Promise(resolve=>markLate=resolve)
+   let releaseBroad,markBroad,broadDelayed=false
+   const broadGate=new Promise(resolve=>releaseBroad=resolve)
+   const broadRequested=new Promise(resolve=>markBroad=resolve)
    await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','fixture'))
    await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname
@@ -21,7 +24,9 @@ async function run(){
     if(p.endsWith('/bootstrap/status'))return json({initialized:true})
     if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions:writer?['partner:read','partner:write','project:write','contract:write']:['partner:read']})
     const suffix=p.split('/business/partners')[1]
-    if(suffix===''){const q=url.searchParams.get('q')||'';return json(rows.filter(x=>q.startsWith('#')?'#'+x.id===q:x.name.includes(q)).slice(0,500))}
+    if(suffix===''){const q=url.searchParams.get('q')||''
+     if(q==='同名'&&!broadDelayed){broadDelayed=true;markBroad();await broadGate}
+     return json(rows.filter(x=>q.startsWith('#')?'#'+x.id===q:x.name.includes(q)).slice(0,500))}
     if(req.method()==='GET'&&suffix==='/2'&&writer&&!lateSent){lateSent=true;markLate();await lateGate}
     if(req.method()==='GET'&&suffix)return json({...rows.find(x=>x.id===Number(suffix.slice(1))),contracts:[],projectCount:suffix==='/1'?1:0})
     if(suffix==='/1/merge'&&req.method()==='POST'){
@@ -42,8 +47,21 @@ async function run(){
    await page.getByText('每次最多显示 500 条',{exact:false}).waitFor()
    const query=page.getByLabel('搜索中间人')
    const search=async value=>{await query.fill(value);const done=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')===value);await btn('搜索').click();await (await done).finished()}
-   await search('#515')
-   await page.locator(width<768?'.m-card:visible':'tbody tr:visible').getByText('#515',{exact:true}).waitFor()
+   // An older broad search is delayed while Enter submits a newer explicit ID.
+   await query.fill('同名');await btn('搜索').click();await broadRequested
+   assert.ok(await btn('搜索').isDisabled())
+   await query.fill('#515')
+   const precise=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='#515')
+   await query.press('Enter');await (await precise).finished()
+   const directory=page.locator(width<768?'.m-card:visible':'tbody tr:visible')
+   await directory.getByText('#515',{exact:true}).waitFor()
+   assert.equal(await directory.count(),1)
+   const broad=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='同名')
+   releaseBroad();await (await broad).finished()
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   assert.equal(await directory.count(),1)
+   assert.ok(await directory.getByText('#515',{exact:true}).isVisible())
+   assert.ok(await btn('搜索').isEnabled())
    await search('')
    if(writer){await details('保留乙');await lateRequested}
    await details('来源甲')

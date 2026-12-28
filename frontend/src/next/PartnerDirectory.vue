@@ -15,10 +15,16 @@ const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return r
 watch(pageSize,()=>{page.value=1})
 watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({name:'',contact:'',region:''})
+let loadSeq=0
 async function load(resetPage=false){
+ const seq=++loadSeq
  loading.value=true;error.value=''
- try{rows.value=await api('/business/partners?q='+encodeURIComponent(q.value));if(resetPage)page.value=1}
- catch(e){error.value=e.message}finally{loading.value=false}
+ try{
+  const result=await api('/business/partners?q='+encodeURIComponent(q.value))
+  if(seq!==loadSeq)return
+  rows.value=result;if(resetPage)page.value=1
+ }catch(e){if(seq===loadSeq)error.value=e.message}
+ finally{if(seq===loadSeq)loading.value=false}
 }
 let detailSeq=0
 async function show(id,event){
@@ -97,7 +103,7 @@ watch([canEdit,busy],()=>{
  if(!setMobileTopbarAction)return
  setMobileTopbarAction(canEdit.value?{label:'＋ 新建',disabled:busy.value,onClick:()=>edit()}:null)
 },{immediate:true})
-onBeforeUnmount(()=>{++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
+onBeforeUnmount(()=>{++loadSeq;++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
 onMounted(load)
 </script>
 <template>
