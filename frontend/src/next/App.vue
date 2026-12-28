@@ -5,16 +5,18 @@ import {activeFormStatus} from './form-draft.mjs'
 import {startViews,forgetViews,enterView,viewStamp,isThisSession,currentViewKey} from './route-view'
 import { useViewport } from './useViewport'
 import BusinessModule from './BusinessModule.vue'
-import ServiceWorkflow from './ServiceWorkflow.vue'
-import InspectionTemplateLibrary from './InspectionTemplateLibrary.vue'
-import PartnerMaintenance from './PartnerMaintenance.vue'
-import AccountManagement from './AccountManagement.vue'
+import {lazyRoute} from './lazyRoute'
 import ThemeSwitch from './ThemeSwitch.vue'
 import OverviewStats from './OverviewStats.vue'
-import MigrationConsole from './MigrationConsole.vue'
-import SystemStatus from './SystemStatus.vue'
-import PdfColorSplit from './PdfColorSplit.vue'
-import EquipmentManagement from './EquipmentManagement.vue'
+// Keep common contract/project work eager; independent modules load on demand.
+const ServiceWorkflow=lazyRoute(()=>import('./ServiceWorkflow.vue'))
+const InspectionTemplateLibrary=lazyRoute(()=>import('./InspectionTemplateLibrary.vue'))
+const PartnerMaintenance=lazyRoute(()=>import('./PartnerMaintenance.vue'))
+const AccountManagement=lazyRoute(()=>import('./AccountManagement.vue'))
+const MigrationConsole=lazyRoute(()=>import('./MigrationConsole.vue'))
+const SystemStatus=lazyRoute(()=>import('./SystemStatus.vue'))
+const PdfColorSplit=lazyRoute(()=>import('./PdfColorSplit.vue'))
+const EquipmentManagement=lazyRoute(()=>import('./EquipmentManagement.vue'))
 
 const { isMobile } = useViewport()
 
@@ -966,7 +968,7 @@ onBeforeUnmount(() => {
   font-size:14px;
   line-height:1;
   color:var(--erp-fg-8b98ac);
-  transition:transform .2s ease;
+  transition:transform var(--erp-motion-menu) var(--erp-motion-ease);
 }
 .sidebar > button.side-toggle .side-chevron.open{
   transform:rotate(90deg);
@@ -1123,7 +1125,7 @@ onBeforeUnmount(() => {
   gap:2px;
   padding:4px 6px;
   touch-action:manipulation;
-  transition:color .16s, background .16s;
+  transition:color var(--erp-motion-fast), background var(--erp-motion-fast);
 }
 .mobile-tab-icon{
   font-size:18px;
