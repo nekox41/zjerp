@@ -52,30 +52,24 @@ public class MaintenanceProjectController {
             """,id));
         return result;
     }
-    private String cardFilterSql(String status){
-        return switch(status){
-            case "not_generated" -> " AND NOT EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)";
-            case "generated" -> " AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)";
-            case "mailed" -> " AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)";
-            case "all" -> "";
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"维保卡筛选状态无效");
-        };
-    }
     @GetMapping @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public List<Map<String,Object>> list(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="all") String cardStatus){
         String term="%"+q.trim()+"%";
+        String filter=MaintenanceOverviewScope.filter(cardStatus);
+        var params=new ArrayList<Object>(List.of(q.trim(),term,term,term,term));
+        if(MaintenanceOverviewScope.activeOnly(cardStatus)){var today=MaintenanceOverviewScope.today();params.add(today);params.add(today);}
         return jdbc.queryForList("""
             SELECT p.id,p.project_no,p.external_project_no,p.name,p.customer_id,c.name customer_name,p.service_type,p.planned_start,p.planned_end,p.status,
                    p.manager_employee_id,m.full_name manager_name,p.technical_lead_employee_id,t.full_name technical_lead_name,
                    (SELECT COUNT(*) FROM erp_maintenance_card mc WHERE mc.project_id=p.id) card_count,
-                   EXISTS(SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id) card_generated,
-                   EXISTS(SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE) card_mailed
+                   (mc.id IS NOT NULL) card_generated, (mc.sent IS TRUE) card_mailed
             FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id
             LEFT JOIN erp_employee m ON m.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
+            """+MaintenanceOverviewScope.CARD_JOIN+"""
             WHERE p.service_type='maintenance' AND (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)
-            """+cardFilterSql(cardStatus)+"""
+            """+filter+"""
             ORDER BY p.id DESC
-            """,q.trim(),term,term,term,term);
+            """,params.toArray());
     }
     @GetMapping("/{id}") @PreAuthorize("hasAuthority('maintenance:read') or hasAuthority('project:read')")
     public Map<String,Object> get(@PathVariable long id){return project(id);}

@@ -33,7 +33,7 @@ public class BusinessController {
 
     @GetMapping("/overview") @PreAuthorize("hasAuthority('workspace:read')")
     public Map<String,Object> overview(Authentication a) {
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        LocalDate today = MaintenanceOverviewScope.today();
         Map<String,Object> stats = new LinkedHashMap<>();
         stats.put("asOfDate", today.toString());
         if (hasAuthority(a, "contract:read")) {
@@ -82,30 +82,15 @@ public class BusinessController {
         }
         if (hasAuthority(a, "project:read") || hasAuthority(a, "maintenance:read")) {
             stats.put("totalMaintenanceProjects", count("SELECT COUNT(*) FROM erp_project WHERE service_type='maintenance'"));
-            stats.put("activeMaintenanceProjects", count("""
-                SELECT COUNT(*) FROM erp_project p
-                WHERE p.service_type='maintenance'
-                  AND p.status NOT IN ('completed','cancelled')
-                  AND p.planned_start IS NOT NULL
-                  AND p.planned_start <= CAST(? AS date)
-                  AND (p.planned_end IS NULL OR p.planned_end >= CAST(? AS date))
-                """, today, today));
-            stats.put("pendingMailMaintenanceProjects", count("""
-                SELECT COUNT(*) FROM erp_project p
-                WHERE p.service_type='maintenance'
-                  AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)
-                  AND NOT EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)
-                """));
-            stats.put("missingCardMaintenanceProjects", count("""
-                SELECT COUNT(*) FROM erp_project p
-                WHERE p.service_type='maintenance'
-                  AND NOT EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id)
-                """));
-            stats.put("mailedMaintenanceProjects", count("""
-                SELECT COUNT(*) FROM erp_project p
-                WHERE p.service_type='maintenance'
-                  AND EXISTS (SELECT 1 FROM erp_current_maintenance_card mc WHERE mc.project_id=p.id AND mc.sent=TRUE)
-                """));
+            // One snapshot partitions active projects into three disjoint actionable states.
+            var cards=jdbc.queryForMap("SELECT COUNT(*) AS active, COUNT(*) FILTER(WHERE "+MaintenanceOverviewScope.PENDING+
+                ") AS pending, COUNT(*) FILTER(WHERE "+MaintenanceOverviewScope.MISSING+") AS missing, COUNT(*) FILTER(WHERE "+
+                MaintenanceOverviewScope.MAILED+") AS mailed FROM erp_project p "+MaintenanceOverviewScope.CARD_JOIN+
+                " WHERE p.service_type='maintenance' AND "+MaintenanceOverviewScope.ACTIVE,today,today);
+            stats.put("activeMaintenanceProjects",cards.get("active"));
+            stats.put("pendingMailMaintenanceProjects",cards.get("pending"));
+            stats.put("missingCardMaintenanceProjects",cards.get("missing"));
+            stats.put("mailedMaintenanceProjects",cards.get("mailed"));
         }
         if (hasAuthority(a, "project:read")) {
             stats.put("totalProjects", count("SELECT COUNT(*) FROM erp_project"));
