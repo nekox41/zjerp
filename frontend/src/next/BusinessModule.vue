@@ -98,10 +98,12 @@ async function load(reset=false){
   }
 }
 const auxError=ref('')
+let auxSeq=0
 async function loadCustomerAux(){
+  const seq=++auxSeq
   auxError.value=''
-  try{employees.value=can('employee:read')?await api('/business/employees'):[]}
-  catch(e){if(!disposed)auxError.value=e.message}
+  try{const result=can('employee:read')?await api('/business/employees'):[];if(seq===auxSeq&&!disposed)employees.value=result}
+  catch(e){if(seq===auxSeq&&!disposed)auxError.value=e.message}
 }
 const initialForms=Object.fromEntries(Object.entries(forms).map(([k,v])=>[k,{...v.value}]))
 async function releaseProjectReservation(reservation=projectReservation.value){
@@ -268,7 +270,7 @@ watch([section,()=>props.permissions],()=>{
   setMobileTopbarAction(null)
  }
 },{immediate:true})
-onBeforeUnmount(()=>{disposed=true;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
+onBeforeUnmount(()=>{disposed=true;++auxSeq;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
 onMounted(async ()=>{
   const target=props.destination
   if(target?.section&&config.value[target.section])section.value=target.section
@@ -405,7 +407,7 @@ onMounted(async ()=>{
 <button class="primary-button">添加联系人</button>
 </div>
 </form></template></FormDialog>
-          <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :projects="projects" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
+          <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
         </div>
     </div>
   </ModalDialog>
