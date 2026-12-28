@@ -74,7 +74,7 @@ class PartnerMergeDeleteTest {
             assertEquals(409,overlap.getStatusCode().value());
             assertTrue(overlap.getReason().contains("C2"));
             var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders
-                .standaloneSetup(new PartnerMaintenanceController(db)).build();
+                .standaloneSetup(controller).build();
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/business/partners/1/merge")
                 .principal(auth).contentType("application/json").content("{\"targetId\":2}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict())
