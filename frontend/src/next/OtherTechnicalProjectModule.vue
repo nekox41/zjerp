@@ -772,7 +772,7 @@ onMounted(async () => {
                 <b>{{ w.package_no }} · {{ w.title }}</b>
                 <small>执行人：{{ w.assignee_name || '未分配' }} · 计划日期：{{ date(w.planned_start) }} 至 {{ date(w.planned_end) }}</small>
               </div>
-              <span class="mp-status" :class="w.status">{{ packageStatusLabels[w.status] || w.status }}</span>
+              <div class="mp-actions"><span class="mp-status" :class="w.status">{{ packageStatusLabels[w.status] || w.status }}</span><button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,selectedProject.id,null,{workPackageId:w.id})">打开此工作包</button></div>
             </article>
           </div>
           <p v-else class="mp-hint">尚未建立服务工作包，可前往「技术服务交付」创建并推进现场服务、照片与报告。</p>

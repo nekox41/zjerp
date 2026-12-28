@@ -1,5 +1,5 @@
 <script setup>
-import { inject,provide,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
+import { inject,provide,nextTick,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import {useDirectoryPage} from './useDirectoryPage'
 import {registerFormGuard} from './form-draft.mjs'
 import FormDialog from './FormDialog.vue'
@@ -12,6 +12,7 @@ import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
 import TablePager from './TablePager.vue'
 import { api,downloadFile,openPdfWindow } from './api'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:{type:Object,default:null}})
+const emit=defineEmits(['navigate'])
 const hasRouteParent=inject('has-route-parent',()=>false)
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
@@ -63,7 +64,18 @@ const cardLabel=p=>p.card_mailed?'本期已邮寄':p.card_generated?'本期已�
 const current=computed(()=>currentCard(cardData.value?.cards,selectedProject.value))
 const workspaceCardGenerated=computed(()=>!!current.value)
 const workspaceCardMailed=computed(()=>!!current.value?.sent)
-const workspaceCardLabel=computed(()=>current.value?.sent?'本期已邮寄':current.value?'本期已生成':'本期未生成')
+const workspaceCardLabel=computed(()=>!cardData.value?'本期状态待读取':current.value?.sent?'本期已邮寄':current.value?'本期已生成 · 待邮寄':'本期未生成')
+const currentContract=computed(()=>selectedProject.value?.contracts?.find(c=>String(c.id)===String(current.value?.contract_id??cardData.value?.contractId)))
+const cardBlockedReason=computed(()=>{
+ const p=selectedProject.value
+ if(!p)return ''
+ if(!p.contracts?.length)return '尚未关联维保合同，生成或上传前需要关联。'
+ if(!p.planned_start||!p.planned_end||p.planned_end<p.planned_start)return '尚未填写有效的维保服务起止日期。'
+ return ''
+})
+function jumpTo(section){
+ nextTick(()=>{let target=document.getElementById('mp-section-'+section);if(!target)return;if(target.tagName==='DETAILS'){target.open=true;target=target.querySelector('summary')||target}target.focus({preventScroll:true});const shell=document.querySelector('.mp-context');target.style.scrollMarginTop=(Math.round(shell?.getBoundingClientRect().height||0)+(innerWidth<768?65:80)+12)+'px';target.scrollIntoView({block:'start',behavior:'auto'})})
+}
 const archivedMaterialIds=computed(()=>new Set((cardData.value?.materials||[]).map(m=>m.material_id)))
 const recommendedMaterials=computed(()=>cardData.value?.recommendedMaterials||[])
 const unarchivedRecommendedMaterials=computed(()=>recommendedMaterials.value.filter(m=>!archivedMaterialIds.value.has(m.id)))
@@ -96,7 +108,7 @@ async function loadCardData(){
 }
 async function openWorkspace(id){
  rememberRow(id)
- tab.value='workspace';busy.value=true;error.value=''
+ tab.value='workspace';selectedProject.value=null;cardData.value=null;busy.value=true;error.value=''
  try{
   const p=await api('/maintenance/projects/'+id);selectedProject.value=p
   projectForm.value={name:p.name||'',description:p.description||'',customerId:p.customer_id==null?'':String(p.customer_id),plannedStart:date(p.planned_start)==='—'?'':date(p.planned_start),
@@ -104,6 +116,7 @@ async function openWorkspace(id){
    managerEmployeeId:p.manager_employee_id==null?'':String(p.manager_employee_id),
    technicalLeadEmployeeId:p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id)}
   await Promise.all([loadCardData(),loadAux()])
+  if(['active_pending_mail','active_missing','active_mailed'].includes(cardStatus.value)||props.destination?.focus==='cards')jumpTo('cards')
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function saveProject(){
@@ -150,6 +163,7 @@ function fillOneYear(target){
  target.plannedEnd=`${y+1}-${String(m).padStart(2,'0')}-${String(Math.min(d,last)).padStart(2,'0')}`
 }
 async function prepareCard(){
+ if(hasInlinePartial())throw new Error('请先补齐尚未输入完整的维保日期。')
  if(projectDirty.value){
   await saveProject()
   if(error.value||projectDirty.value)throw new Error(error.value||'请先保存项目资料')
@@ -229,7 +243,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 <template>
 <section class="maintenance-project-module">
  <div class="mp-tabs" role="group" aria-label="维保项目管理">
-  <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">维保项目</button>
+  <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab==='workspace'?backToList():null">维保项目</button>
   <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
  </div>
  <p v-if="error" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
@@ -288,10 +302,26 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  </section>
  <section v-else class="mp-workspace">
   <template v-if="selectedProject">
-   <section class="panel mp-panel">
+   <section class="panel mp-panel mp-context">
     <div class="mp-workspace-head"><div><button type="button" class="mp-back" @click="backToList">{{props.destination?.id&&hasRouteParent()?'← 返回上页':'← 返回维保项目'}}</button><h3>{{selectedProject.name}}</h3><p>{{selectedProject.project_no}}<template v-if="selectedProject.external_project_no"> · 其他编号 {{selectedProject.external_project_no}}</template> · {{selectedProject.customer_name||'暂未指定甲方'}}</p></div>
      <span class="mp-status" :class="{generated:workspaceCardGenerated,mailed:workspaceCardMailed}">{{workspaceCardLabel}}</span>
     </div>
+    <dl class="mp-context-grid"><div><dt>本期归档合同</dt><dd>{{currentContract?.contract_no||(cardData?'未指定本期归档合同':'正在读取合同')}}</dd></div><div><dt>项目负责人</dt><dd>{{selectedProject.manager_name||'未分配'}}</dd></div><div><dt>本期维保期限</dt><dd>{{date(selectedProject.planned_start)}} 至 {{date(selectedProject.planned_end)}}</dd></div></dl>
+    <nav class="mp-section-nav" aria-label="维保工作台分区">
+      <button type="button" class="primary-button" @click="jumpTo('cards')">{{workspaceCardMailed?'查看本期卡':workspaceCardGenerated?'查看本期卡 / 邮寄':'处理本期维保卡'}}</button>
+      <button type="button" class="secondary-button" @click="jumpTo('materials')">附带资料</button>
+      <button type="button" class="secondary-button" @click="jumpTo('details')">项目资料</button>
+      <button type="button" class="secondary-button" @click="jumpTo('history')">年度历史</button>
+    </nav>
+   </section>
+
+   <section class="panel mp-panel mp-anchor" id="mp-section-cards" tabindex="-1">
+    <div v-if="cardBlockedReason" class="mp-readonly-box" role="status">{{cardBlockedReason}} <button v-if="selectedProject.contracts?.length&&canWrite" class="secondary-button" @click="jumpTo('details')">去补齐日期</button><button v-else-if="!selectedProject.contracts?.length&&can('contract:read')" class="secondary-button" @click="emit('navigate','business','contracts')">去合同管理</button></div>
+    <p v-if="!selectedProject.manager_employee_id" class="muted">尚未分配负责人，联系人和附带资料可能需手动补充。 <button v-if="canWrite" class="secondary-button" @click="jumpTo('details')">去补齐负责人</button></p>
+    <MaintenanceCards :key="selectedProject.id" :project="selectedProject" :permissions="permissions" :data="cardData"
+      :prepare="prepareCard" :refresh="refreshCards" :recommended="unarchivedRecommendedMaterials" :disabled="busy"/>
+   </section>
+   <section class="panel mp-panel mp-anchor" id="mp-section-details" tabindex="-1"><h3>项目资料与关联合同</h3>
     <form class="mp-form" @submit.prevent="saveProject">
      <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
      <label>维保服务开始日期<DatePicker v-model="projectForm.plannedStart" aria-label="维保服务开始日期" :disabled="!canWrite" /></label>
@@ -303,11 +333,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     </form>
     <div class="mp-contracts"><b>关联合同</b><span v-for="c in selectedProject.contracts||[]" :key="c.id">{{c.contract_no}} · {{c.title}}</span><span v-if="!selectedProject.contracts?.length" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span></div>
    </section>
-   <section class="panel mp-panel">
-    <MaintenanceCards :key="selectedProject.id" :project="selectedProject" :permissions="permissions" :data="cardData"
-      :prepare="prepareCard" :refresh="refreshCards" :recommended="unarchivedRecommendedMaterials" :disabled="busy"/>
-   </section>
-   <section class="panel mp-panel">
+   <section class="panel mp-panel mp-anchor" id="mp-section-materials" tabindex="-1">
     <div class="mp-workspace-head">
      <div><h3>工程师附带资料</h3><p>与维保卡配套寄送甲方的工程师资质及说明文件（黑白打印，单独预览下载，不与维保卡合并；支持无合同项目关联）</p></div>
      <div class="mp-actions">
@@ -315,7 +341,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
      </div>
     </div>
     <div v-if="!selectedProject.manager_employee_id" class="mp-readonly-box">
-     暂未分配项目负责人；可在上方保存项目负责人以自动匹配其固定附带资料，或直接从下方选择资料关联。
+     暂未分配项目负责人；可在项目资料分区保存项目负责人以自动匹配其固定附带资料，或直接从下方选择资料关联。
     </div>
     <div v-else-if="!recommendedMaterials.length" class="mp-match-banner muted">
      <span>项目负责人「<b>{{selectedProject.manager_name}}</b>」尚未在资料库上传固定附带资料。</span>
@@ -436,4 +462,8 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  .mp-material-pick select{min-width:0;width:100%}
  .mp-back{min-height:36px;display:inline-flex;align-items:center}
 }
+</style>
+
+<style scoped>
+.mp-context{position:sticky;top:80px;z-index:2;background:var(--erp-surface);border-color:var(--erp-border);box-shadow:0 4px 12px color-mix(in srgb,var(--erp-text) 8%,transparent)}.mp-context-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}.mp-context-grid dt{font-size:12px;color:var(--erp-muted)}.mp-context-grid dd{margin:3px 0;font-size:14px;overflow-wrap:anywhere}.mp-section-nav{display:flex;gap:8px;flex-wrap:wrap}.mp-anchor{scroll-margin-top:270px}.mp-anchor:focus{outline:2px solid var(--erp-accent);outline-offset:2px}@media(max-width:767px){.mp-context{position:sticky;top:calc(58px + env(safe-area-inset-top,0px));padding:10px!important}.mp-context .mp-workspace-head{gap:4px;margin-bottom:4px}.mp-context .mp-workspace-head h3{font-size:15px;margin:0}.mp-context .mp-workspace-head p{font-size:11px;margin:2px 0}.mp-context-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0}.mp-context-grid dt{font-size:11px}.mp-context-grid dd{font-size:12px;margin:2px 0}.mp-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.mp-section-nav button{min-height:44px;font-size:12px;padding:4px}.mp-anchor{scroll-margin-top:340px}}
 </style>
