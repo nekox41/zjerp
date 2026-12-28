@@ -1,4 +1,5 @@
 <script setup>
+import {activeCustomerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
 import { projectServices } from './project-services.mjs'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
@@ -456,8 +457,8 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <label>其他编号（选填）<input v-model.trim="form.externalContractNo" maxlength="160" placeholder="甲方指定的合同编号"></label>
    <label class="wide">合同名称<input v-model.trim="form.title" required maxlength="240" autocomplete="off"></label>
     <div class="wide"><label>消防服务类型（可多选）</label><div class="contract-service-picker"><button v-for="t in serviceCategories" :key="t.id" type="button" class="contract-service-option" :class="{selected:selectedServiceTypes.includes(t.id)}" :disabled="changingServiceSelection||reservingNumber" @click="toggleServiceType(t.id)">{{t.name}}<span>{{selectedServiceTypes.includes(t.id)?'✓':'＋'}}</span></button></div><p class="muted">选择一种服务使用对应业务编号；选择多种服务时自动使用综合合同编号 ZJZH。</p></div>
-   <div class="wide"><label>甲方</label><div class="contract-select-with-action"><SearchSelect v-model="form.customerId" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
-   <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><SearchSelect v-model="form.partnerId" :options="partners" placeholder="输入中间人姓名搜索…" empty-label="无（公司自主签订）" aria-label="搜索并选择中间人"/><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
+   <div class="wide"><label>甲方</label><div class="contract-select-with-action"><SearchSelect v-model="form.customerId" :remote="can('customer:read')?activeCustomerCandidates:undefined" :options="customers" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方"/><button v-if="can('customer:write')" type="button" class="secondary-button" @click="relatedError='';customerCreateOpen=true">＋ 新建甲方</button></div></div>
+   <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><SearchSelect v-model="form.partnerId" :remote="can('partner:read')?partnerCandidates:undefined" :options="partners" placeholder="输入中间人姓名搜索…" empty-label="无（公司自主签订）" aria-label="搜索并选择中间人"/><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
    <p class="wide muted">甲方可以暂不指定，合同及对应项目仍会立即创建；之后补充或修改甲方时，关联项目会自动同步。中间人不选择时，合同记录为公司自主签订。</p>
   </div>
   <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p></div><div v-show="step===1" class="wizard-fields" data-wizard-step="1">
@@ -573,7 +574,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <label class="wide">合同名称<input v-model.trim="editForm.title" required maxlength="240"></label>
    <div class="wide">
     <label>甲方</label>
-    <SearchSelect v-model="editForm.customerId" :options="customers" :maxlength="240" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方">
+    <SearchSelect v-model="editForm.customerId" :remote="can('customer:read')?customerCandidates:undefined" :options="customers" :maxlength="240" placeholder="输入甲方名称搜索…" empty-label="暂不指定甲方" aria-label="搜索并选择甲方">
      <template #no-results="{query,choose}">
       没有匹配的结果<template v-if="query&&can('customer:write')&&can('customer:read')">，是否直接<button type="button" class="create-edit-customer" :disabled="busy" @mousedown.prevent @click="createEditCustomer(query,choose)">{{busy?'处理中…':'新建'}}</button></template>
      </template>

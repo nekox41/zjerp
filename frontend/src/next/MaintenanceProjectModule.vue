@@ -1,5 +1,5 @@
 <script setup>
-import { inject,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
+import { inject,provide,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import {useRouteList} from './route-view'
 import {registerFormGuard} from './form-draft.mjs'
 import FormDialog from './FormDialog.vue'
@@ -39,7 +39,10 @@ const projectDirty=computed(()=>{
   f.managerEmployeeId!==(p.manager_employee_id==null?'':String(p.manager_employee_id))||
   f.technicalLeadEmployeeId!==(p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id))
 })
-const removeRouteGuard=registerFormGuard(()=>({dirty:projectDirty.value,busy:!!selectedProject.value&&busy.value}))
+const inlineTransient=new Set()
+provide('wizard-transient-draft',readDirty=>{inlineTransient.add(readDirty);return ()=>inlineTransient.delete(readDirty)})
+const hasInlinePartial=()=>[...inlineTransient].some(readDirty=>readDirty())
+const removeRouteGuard=registerFormGuard(()=>({dirty:projectDirty.value||hasInlinePartial(),busy:!!selectedProject.value&&busy.value}))
 onBeforeUnmount(removeRouteGuard)
 const createOpen=ref(false),reserving=ref(false),reservation=ref(null)
 const newProject=ref({name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''})
@@ -214,7 +217,7 @@ async function downloadProjectMaterial(m){
  error.value=''
  try{await downloadFile(m.file_id,m.original_name||((m.title||'附带资料')+'.pdf'))}catch(e){error.value=e.message}
 }
-function backToList(){if(props.destination?.id&&hasRouteParent()){history.back();return}if(busy.value||(projectDirty.value&&!window.confirm('放弃未保存的项目资料？')))return;tab.value='projects';selectedProject.value=null;cardData.value=null}
+function backToList(){if(props.destination?.id&&hasRouteParent()){history.back();return}if(busy.value||((projectDirty.value||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？')))return;tab.value='projects';selectedProject.value=null;cardData.value=null}
 watch([canWrite,tab,reserving,busy],()=>{
  if(!setMobileTopbarAction)return
  if(canWrite.value&&tab.value==='projects'){

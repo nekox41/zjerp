@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { api } from './api'
 import {activeFormStatus} from './form-draft.mjs'
 import {startViews,forgetViews,enterView,viewStamp,isThisSession,currentViewKey} from './route-view'
@@ -38,7 +38,33 @@ let originHistoryDepth = -1
 let isApplyingHistory = false
 let sessionRequest=0, workspaceRequest=0, undoEntry=null
 const verificationError=ref('')
-const permissionPending=ref(false)
+const permissionPending=ref(false),permissionShield=ref(null)
+let shieldObserver=null,suspendedFocus=null
+function raisePermissionShield(){
+ const el=permissionShield.value
+ if(!permissionPending.value||!el?.isConnected)return
+ if(el.open)el.close()
+ el.showModal()
+}
+function stopPermissionShield(restoreFocus=true){
+ shieldObserver?.disconnect();shieldObserver=null
+ document.documentElement.classList.remove('erp-permission-suspended')
+ if(permissionShield.value?.open)permissionShield.value.close()
+ const prior=suspendedFocus;suspendedFocus=null
+ if(restoreFocus&&prior?.isConnected)nextTick(()=>prior.focus?.({preventScroll:true}))
+}
+watch(permissionPending,pending=>{
+ if(!pending){stopPermissionShield();return}
+ suspendedFocus=document.activeElement
+ document.documentElement.classList.add('erp-permission-suspended')
+ raisePermissionShield()
+ // A request started before suspension may still open a native dialog.
+ shieldObserver=new MutationObserver(records=>{
+  if(records.some(record=>record.type==='attributes'&&record.target!==permissionShield.value&&record.target.matches('dialog[open]')))raisePermissionShield()
+ })
+ shieldObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']})
+},{flush:'sync'})
+onBeforeUnmount(()=>stopPermissionShield(false))
 provide('route-entry',currentViewKey)
 provide('has-route-parent',()=>erpHistoryDepth>0)
 function canLeave(){
@@ -491,7 +517,7 @@ function clearSession(){
  window.history.replaceState(null,'',window.location.pathname+window.location.search)
 }
 let permissionCheck=null
-function onPermissionDenied(){
+function onPermissionDenied(event){
  if(permissionCheck||!user.value)return
  const seq=sessionRequest,previous=user.value
  permissionPending.value=true;verificationError.value=''
@@ -508,6 +534,7 @@ function onPermissionDenied(){
    tab.value='overview';destination.value=null;mobileHub.value=null;enterView();navigationKey.value++;syncHistory('replace')
   }
   permissionPending.value=false
+  if(tab.value==='overview'&&!mobileHub.value&&event?.detail?.path!=='/business/overview')void loadWorkspace()
  }).catch(e=>{
   if(seq!==sessionRequest)return
   if([401,403].includes(e.status))onUnauthorized()
@@ -907,11 +934,11 @@ onBeforeUnmount(() => {
       </nav>
     </section>
   </main>
-<main v-if="permissionPending && user" class="loading-screen">
+<dialog ref="permissionShield" class="permission-shield" aria-label="验证账户权限" @cancel.prevent>
  <div v-if="!verificationError" class="loader"></div>
  <span v-if="!verificationError">正在重新验证账户权限…</span>
  <template v-else><p role="alert">{{verificationError}}</p><button class="primary-button" @click="retryPermissions">重新验证</button><button class="secondary-button" @click="logout()">退出并重新登录</button></template>
-</main>
+</dialog>
 </template>
 <style scoped>
 .brand-icon{width:36px;height:36px;border-radius:10px;display:block;flex:0 0 36px;object-fit:contain}
@@ -1294,4 +1321,16 @@ onBeforeUnmount(() => {
     margin-top:16px;
   }
 }
+</style>
+
+<style>
+/* Keep teleported content and native modal top layers private until verification.
+   Preserve mounted forms and selected values rather than closing business dialogs. */
+html.erp-permission-suspended body > :not(#next-app),
+html.erp-permission-suspended body > :not(#next-app) *,
+html.erp-permission-suspended dialog:not(.permission-shield),
+html.erp-permission-suspended dialog:not(.permission-shield) * {visibility:hidden!important;pointer-events:none!important}
+html.erp-permission-suspended .permission-shield {visibility:visible!important;pointer-events:auto!important;display:grid;align-content:center;justify-items:center;gap:16px;position:fixed;inset:0;margin:0;border:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:var(--erp-surface);color:var(--erp-text)}
+.permission-shield::backdrop{background:var(--erp-surface)}
+.permission-shield:not([open]){display:none}
 </style>

@@ -24,6 +24,7 @@ async function run(){
     if(u.origin!=='http://fixture.local')return route.abort()
     if(!p.startsWith('/next-api/'))return route.fulfill({path:path.join(__dirname,'../dist',p)})
     const json=value=>route.fulfill({json:value})
+    if(p.endsWith('/business/customers/page'))return json({items:[{id:4,name:'甲方样本',status:'active'}],total:1,page:+u.searchParams.get('page')||1,pageSize:+u.searchParams.get('pageSize')||20})
     if(p.endsWith('/page'))return json({items:[],total:0,page:+u.searchParams.get('page')||1,pageSize:+u.searchParams.get('pageSize')||20})
     if(p.endsWith('/bootstrap/status'))return json({initialized:true})
     if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions})

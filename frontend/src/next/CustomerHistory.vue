@@ -1,4 +1,5 @@
 <script setup>
+import {activeEmployeeCandidates} from './remoteCandidates'
 import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
@@ -103,7 +104,7 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label class="ch-wide">维修内容<textarea v-model="form.description" required maxlength="10000" rows="3"></textarea></label>
 <label class="ch-wide">维修结果<textarea v-model="form.resultSummary" maxlength="10000" rows="2"></textarea></label>
-<label class="ch-wide">维修人员<SearchSelect multiple v-model="form.employeeIds" required empty-label="清空已选人员" aria-label="选择员工" preserve-type placeholder="输入关键词搜索" :options="(employees.filter(x=>x.status==='active'||form.employeeIds.includes(x.id))).map(e=>({id:e.id,name:e.full_name}))"/></label>
+<label class="ch-wide">维修人员<SearchSelect multiple v-model="form.employeeIds" :remote="can('employee:read')?activeEmployeeCandidates:undefined" required empty-label="清空已选人员" aria-label="选择员工" preserve-type placeholder="输入关键词搜索" :options="(employees.filter(x=>x.status==='active'||form.employeeIds.includes(x.id))).map(e=>({id:e.id,name:e.full_name}))"/></label>
 <div class="report-actions"><button class="primary-button" :disabled="busy">保存维修记录</button><button type="button" class="secondary-button" @click="editor=false">取消</button></div>
 </div>
 </form></template></FormDialog>
