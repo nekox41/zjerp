@@ -64,7 +64,7 @@ const cardLabel=p=>p.card_mailed?'本期已邮寄':p.card_generated?'本期已�
 const current=computed(()=>currentCard(cardData.value?.cards,selectedProject.value))
 const workspaceCardGenerated=computed(()=>!!current.value)
 const workspaceCardMailed=computed(()=>!!current.value?.sent)
-const workspaceCardLabel=computed(()=>!cardData.value?'本期状态待读取':current.value?.sent?'本期已邮寄':current.value?'本期已生成':'本期未生成')
+const workspaceCardLabel=computed(()=>!cardData.value?'本期状态待读取':current.value?.sent?'本期已邮寄':current.value?'本期已生成 · 待邮寄':'本期未生成')
 const currentContract=computed(()=>selectedProject.value?.contracts?.find(c=>String(c.id)===String(current.value?.contract_id??cardData.value?.contractId)))
 const cardBlockedReason=computed(()=>{
  const p=selectedProject.value
@@ -74,7 +74,7 @@ const cardBlockedReason=computed(()=>{
  return ''
 })
 function jumpTo(section){
- nextTick(()=>{let target=document.getElementById('mp-section-'+section);if(!target)return;if(target.tagName==='DETAILS'){target.open=true;target=target.querySelector('summary')||target}target.focus({preventScroll:true});target.scrollIntoView({block:'start',behavior:'auto'})})
+ nextTick(()=>{let target=document.getElementById('mp-section-'+section);if(!target)return;if(target.tagName==='DETAILS'){target.open=true;target=target.querySelector('summary')||target}target.focus({preventScroll:true});const shell=document.querySelector('.mp-context');target.style.scrollMarginTop=(Math.round(shell?.getBoundingClientRect().height||0)+(innerWidth<768?65:80)+12)+'px';target.scrollIntoView({block:'start',behavior:'auto'})})
 }
 const archivedMaterialIds=computed(()=>new Set((cardData.value?.materials||[]).map(m=>m.material_id)))
 const recommendedMaterials=computed(()=>cardData.value?.recommendedMaterials||[])
@@ -465,5 +465,5 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 </style>
 
 <style scoped>
-.mp-context{position:sticky;top:80px;z-index:2;background:var(--erp-surface);border-color:var(--erp-border);box-shadow:0 4px 12px color-mix(in srgb,var(--erp-text) 8%,transparent)}.mp-context-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}.mp-context-grid dt{font-size:12px;color:var(--erp-muted)}.mp-context-grid dd{margin:3px 0;font-size:14px;overflow-wrap:anywhere}.mp-section-nav{display:flex;gap:8px;flex-wrap:wrap}.mp-anchor{scroll-margin-top:270px}.mp-anchor:focus{outline:2px solid var(--erp-accent);outline-offset:2px}@media(max-width:767px){.mp-context{position:static}.mp-context-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.mp-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.mp-anchor{scroll-margin-top:90px}}
+.mp-context{position:sticky;top:80px;z-index:2;background:var(--erp-surface);border-color:var(--erp-border);box-shadow:0 4px 12px color-mix(in srgb,var(--erp-text) 8%,transparent)}.mp-context-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}.mp-context-grid dt{font-size:12px;color:var(--erp-muted)}.mp-context-grid dd{margin:3px 0;font-size:14px;overflow-wrap:anywhere}.mp-section-nav{display:flex;gap:8px;flex-wrap:wrap}.mp-anchor{scroll-margin-top:270px}.mp-anchor:focus{outline:2px solid var(--erp-accent);outline-offset:2px}@media(max-width:767px){.mp-context{position:sticky;top:calc(58px + env(safe-area-inset-top,0px));padding:10px!important}.mp-context .mp-workspace-head{gap:4px;margin-bottom:4px}.mp-context .mp-workspace-head h3{font-size:15px;margin:0}.mp-context .mp-workspace-head p{font-size:11px;margin:2px 0}.mp-context-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0}.mp-context-grid dt{font-size:11px}.mp-context-grid dd{font-size:12px;margin:2px 0}.mp-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.mp-section-nav button{min-height:44px;font-size:12px;padding:4px}.mp-anchor{scroll-margin-top:340px}}
 </style>

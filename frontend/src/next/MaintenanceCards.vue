@@ -178,7 +178,7 @@ async function change(card,key) {
     <template v-if="canWrite">
       <input ref="picker" type="file" hidden accept=".pdf,application/pdf" @change="picked">
       <button class="secondary-button" type="button" :disabled="blocked||!contracts.length" @click="choose()">上传维保卡 PDF</button>
-      <button class="primary-button" type="button" :disabled="blocked||!contracts.length" @click="open()">＋ 生成维保卡</button>
+      <button :class="activeCard?'secondary-button':'primary-button'" type="button" :disabled="blocked||!contracts.length" @click="open()">＋ 生成维保卡</button>
     </template>
   </div>
   <button v-if="!data&&!disabled" type="button" class="secondary-button" :disabled="busy" @click="refresh">重新读取维保卡</button>
@@ -203,7 +203,7 @@ async function change(card,key) {
         <button type="button" class="secondary-button" :disabled="blocked" @click="open(c)">修改</button>
         <button v-if="manual(c)" type="button" class="secondary-button" :disabled="blocked" @click="choose(c)">替换原件</button>
         <button type="button" class="secondary-button" :disabled="blocked" @click="change(c,'printed')">{{c.printed?'撤销打印登记':'登记已打印'}}</button>
-        <button type="button" class="secondary-button" :disabled="blocked" @click="change(c,'sent')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button>
+        <button type="button" :class="c.id===activeCard?.id&&!c.sent?'primary-button':'secondary-button'" :disabled="blocked" @click="change(c,'sent')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button>
         <button type="button" class="secondary-button" :disabled="blocked" @click="change(c)">删除</button>
       </template>
     </div>

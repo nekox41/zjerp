@@ -1,6 +1,8 @@
 // Actual built next.html; all project data and requests are synthetic. No printing or production calls.
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),path=require('node:path')
 const origin='http://fixture.local'
+const fs=require('node:fs')
+async function shot(page,width,theme,name){if(process.env.WORKFLOW_SHOTS&&[1440,390].includes(width)){fs.mkdirSync(process.env.WORKFLOW_SHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.WORKFLOW_SHOTS,name+'-'+theme+'-'+width+'.jpg'),type:'jpeg',quality:78})}}
 async function run(){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']})
  try{for(const width of [1440,768,390,320])for(const theme of ['light','dark']){
@@ -25,6 +27,9 @@ async function run(){
    if(k==='/maintenance/projects/page')return out({items:[project],total:1,page:1,pageSize:20})
    if(k==='/maintenance/projects/1')return out(project)
    if(k==='/maintenance/projects/1/cards')return out({contractId:1,cards,materials:[],recommendedMaterials:[],history:[]})
+   if(k==='/business/projects/8')return out({...tech[1],service_type:'fire_assessment',status:'planned'})
+   if(k==='/business/projects/page')return out({items:[{...tech[1],service_type:'fire_assessment',status:'planned'}],total:1,page:1,pageSize:20})
+   if(k==='/business/projects/8/work-packages')return out([pkg(81),pkg(82)])
    if(k==='/service-workflow/projects')return out(tech)
    if(k==='/service-workflow/projects/7/work-packages')return out([pkg(71)])
    if(k==='/service-workflow/projects/8/work-packages')return out([pkg(81),pkg(82)])
@@ -40,7 +45,7 @@ async function run(){
   await page.locator('[data-route-row="1"]:visible').click()
   await page.getByRole('heading',{name:'维保样本',exact:true}).waitFor()
   await page.getByText('CARD-2026', {exact:false}).first().waitFor()
-  assert.equal(await page.locator('#mp-section-history').evaluate(el=>el.open),false)
+  assert.equal(await page.locator('#mp-section-history').evaluate(el=>el.open),false);await shot(page,width,theme,'maintenance')
   await page.getByRole('button',{name:'年度历史',exact:true}).click()
   await page.getByText('CARD-2025',{exact:false}).first().waitFor()
   await page.getByRole('button',{name:'项目资料',exact:true}).click()
@@ -48,9 +53,13 @@ async function run(){
   await page.getByRole('button',{name:'附带资料',exact:true}).click()
   await page.getByRole('heading',{name:'工程师附带资料',exact:true}).waitFor()
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await page.goto(origin+'/next.html#/overview');await page.reload()
+  if(width<768)await page.locator('.mobile-tab-btn').filter({hasText:'业务'}).click()
+  const menu=width>=768?page.locator('.sidebar').getByRole('button',{name:'技术服务交付',exact:false}):page.getByRole('button',{name:/技术服务交付/}).first()
+  await menu.click();await page.getByText('先选择项目',{exact:true}).waitFor()
   // Project context entry via a deep link; a unique package loads only read endpoints.
   await page.goto(origin+'/next.html#/service-workflow/7');await page.reload()
-  await page.getByRole('heading',{name:'单工作包项目',exact:true}).waitFor()
+  await page.getByRole('heading',{name:'单工作包项目',exact:true}).waitFor();await shot(page,width,theme,'technical-service')
   await page.getByRole('button',{name:'照片批次',exact:true}).click()
   await page.getByRole('button',{name:'打开',exact:true}).click()
   const caption=page.getByRole('textbox',{name:'照片说明',exact:true})
@@ -66,6 +75,11 @@ async function run(){
   await combo.click();await page.getByRole('option',{name:/WP-82/}).click()
   await page.getByText('WP-82 · 工作包 82',{exact:false}).first().waitFor()
   assert(loadedPackages.some(x=>x.includes('/82/')))
+  await page.goto(origin+'/next.html#/business/projects/other/8');await page.reload()
+  const packageRow=page.locator('.mp-card').filter({hasText:'WP-81'}).first()
+  await packageRow.getByRole('button',{name:'打开此工作包',exact:true}).click()
+  await page.locator('.sw-context').getByText(/WP-81/).waitFor()
+  assert(loadedPackages.some(x=>x.includes('/81/')))
   assert.equal(writes,0)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   await ctx.close();console.log(width,theme,'daily workbench and guarded workflow passed')

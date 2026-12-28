@@ -1,4 +1,6 @@
 <script setup>
+import DirectoryShell from "./directory/DirectoryShell.vue"
+import DirectoryDetail from "./directory/DirectoryDetail.vue"
 import {activeCustomerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
 import { projectServices } from './project-services.mjs'
 import {useDirectoryPage} from './useDirectoryPage'
@@ -371,24 +373,33 @@ onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setM
 onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.message});await load();if(props.destination?.id)await show(props.destination.id)})
 </script>
 <template>
-<section class="contract-directory">
- <div class="contract-top">
-  <div class="contract-category-tabs" role="tablist" aria-label="合同服务类别">
+<DirectoryShell class="contract-directory" :title="category.name==='全部合同'?'全部合同':category.name+'合同'" :total="hasLoaded&&!loading&&!listError?totalRows:null">
+ <template #search>
+  <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load(true)">
+  <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
+ </template>
+ <template #create v-if="can('contract:write')"><button type="button" class="primary-button" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button></template>
+ <template #filters><div class="contract-category-tabs" role="tablist" aria-label="合同服务类别">
    <button v-for="t in categories" :key="t.id" type="button" role="tab" :disabled="reservingNumber" :aria-selected="activeType===t.id" :class="{active:activeType===t.id}" @click="activeType=t.id">{{t.name}}</button>
-  </div>
-  <div class="contract-tools">
-   <input v-model="q" aria-label="搜索合同" placeholder="搜索合同名称、编号或甲方" @keyup.enter="load(true)">
-   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
+  </div></template>
+ <template #secondary>
+  <div class="archive-overflow-desktop">
+   <button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button>
+   <button v-if="filtered" type="button" class="secondary-button" @click="q='';activeType='all';load(true)">清除筛选</button>
    <button v-if="can('contract:write')&&can('partner:read')" type="button" class="secondary-button" @click="blankOpen=true">批量空白维保合同</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button quick-draft" @click="pickDraft">快速生成合同</button>
-   <button v-if="can('contract:write')" type="button" class="primary-button m-desktop-only" :disabled="reservingNumber" @click="beginCreate">{{reservingNumber?'正在预留编号…':'＋ 新建合同'}}</button>
   </div>
- </div>
+  <details class="archive-more archive-overflow-mobile"><summary aria-label="更多合同操作">更多</summary><div class="archive-more-menu">
+   <button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button>
+   <button v-if="filtered" type="button" class="secondary-button" @click="q='';activeType='all';load(true)">清除筛选</button>
+   <button v-if="can('contract:write')&&can('partner:read')" type="button" class="secondary-button" @click="blankOpen=true">批量空白维保合同</button>
+   <button v-if="can('contract:write')" type="button" class="secondary-button quick-draft" @click="pickDraft">快速生成合同</button>
+  </div></details>
+ </template>
  <p v-if="error&&!createOpen&&!editOpen" class="message error" role="alert">{{error}}</p>
  <p v-if="notice" class="message success" role="status">{{notice}}</p>
  <p v-if="auxError" role="status" class="muted">关联候选加载失败，不影响合同列表。<button type="button" @click="loadAux().catch(e=>auxError=e.message)">重试候选</button></p>
- <section class="panel contract-table-panel">
-  <div class="contract-table-heading"><div class="contract-table-title"><h3>{{category.name==='全部合同'?'全部合同':category.name+'合同'}}</h3><span v-if="totalRows" class="contract-count-badge">共 {{totalRows}} 条</span></div><button type="button" class="secondary-button" :disabled="loading" @click="load(false)">刷新</button></div>
+ <div class="contract-table-panel">
   <div class="table-wrap m-desktop-only"><table class="contract-table">
    <colgroup>
     <col class="col-no">
@@ -402,10 +413,10 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
     <col class="col-action">
    </colgroup>
    <thead><tr><th>系统编号</th><th>其他编号</th><th>合同名称</th><th>甲方</th><th>消防服务类型</th><th class="num-col">合同金额</th><th>中间人</th><th class="num-col">附件</th><th class="contract-col-action">操作</th></tr></thead>
-   <tbody><tr v-for="r in rows" :key="r.id">
+   <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':selected?.id===r.id}">
     <td class="contract-number" :title="r.contract_no">{{r.contract_no}}</td>
     <td class="contract-ellipsis" :title="r.external_contract_no||''">{{r.external_contract_no||'—'}}</td>
-    <td class="contract-title-cell" :title="r.title"><span class="contract-title-text">{{r.title}}</span><span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td>
+    <td class="contract-title-cell" :title="r.title"><button type="button" class="contract-title-text archive-name" :data-route-row="r.id" :title="r.title" @click="show(r.id,$event)">{{r.title}}</button><span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></td>
     <td class="contract-ellipsis" :title="r.customer_name||''"><span v-if="r.customer_name">{{r.customer_name}}</span><span v-else class="contract-pending-tag">待确认</span></td>
     <td><div class="contract-service-tags"><span v-for="name in serviceLabels(r)" :key="name" class="contract-service-tag">{{name}}</span></div></td>
     <td class="contract-money num-col">{{money(r.amount)}}</td>
@@ -418,9 +429,9 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   </div>
   <div class="m-only">
    <div v-if="rows.length" class="m-card-list">
-    <article v-for="r in rows" :key="'m-'+r.id" class="m-card">
+    <article v-for="r in rows" :key="'m-'+r.id" class="m-card archive-card-record">
      <div class="m-card-head">
-      <h4 class="m-card-title">{{r.title}} <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></h4>
+      <h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.title" @click="show(r.id,$event)">{{r.title}}</button> <span v-if="r.cancelled_at" class="cancelled-tag">已注销</span></h4>
       <span v-if="r.customer_name" class="contract-service-tag">{{serviceLabels(r)[0]||'合同'}}</span>
       <span v-else class="contract-pending-tag">甲方待确认</span>
      </div>
@@ -431,12 +442,8 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
       </button>
       <span v-if="r.external_contract_no" class="muted">原号：{{r.external_contract_no}}</span>
      </div>
-     <div class="m-card-grid">
-      <div class="m-card-kv"><span>甲方</span><b>{{r.customer_name||'待确认'}}</b></div>
-      <div class="m-card-kv"><span>合同金额</span><b>{{money(r.amount)}}</b></div>
-      <div class="m-card-kv"><span>服务类型</span><b>{{serviceLabels(r).join('、')||'—'}}</b></div>
-      <div class="m-card-kv"><span>中间人 / 附件</span><b>{{r.intermediary_names||'自主签订'}} · {{r.file_count||0}} 份</b></div>
-     </div>
+     <div class="archive-summary"><span>甲方：{{r.customer_name||'待确认'}}</span><strong>{{money(r.amount)}}</strong></div>
+     <div class="archive-card-data"><span>服务：{{serviceLabels(r).join('、')||'—'}}</span><span>中间人：{{r.intermediary_names||'自主签订'}}</span><span>附件：{{r.file_count||0}} 份</span></div>
      <div class="m-card-actions">
       <button v-if="!r.cancelled_at&&can('contract:write')" type="button" class="secondary-button" @click="editFromRow(r,$event)">编辑</button>
       <button type="button" class="m-btn-primary" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button>
@@ -446,8 +453,8 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="合同" @retry="retry" @clear="q='';activeType='all';load(true)"/>
   </div>
   <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="合同列表分页"/>
- </section>
-</section>
+ </div>
+</DirectoryShell>
 <FormDialog :draft="[form,selectedServiceTypes,files]" v-if="createOpen" title="新建合同" :steps="['合同基本信息与服务类型','合同金额与附件']" :busy="busy||changingServiceSelection||reservingNumber" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
   <p v-if="renewedNumber===generatedHint && renewedNumber" class="wide" role="status">已重新预留：{{renewedNumber}}，请核对后再保存。</p>
@@ -500,7 +507,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   <button type="submit" class="primary-button">创建并选中中间人</button>
  </div></form></template>
 </FormDialog>
-<ModalDialog v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" wide :busy="busy" @close="selected=null">
+<DirectoryDetail v-if="selected" :title="selected.contract_no+' · 合同详情'" :origin="origin" :busy="busy" @close="selected=null">
  <div class="contract-detail">
   <p v-if="selected.cancelled_at" class="cancelled-tag">已注销 · {{date(selected.cancelled_at)}} · 编号保留至永久删除</p>
   <div v-else-if="selected.blank_batch">
@@ -545,7 +552,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <button type="button" class="secondary-button removal-btn" :disabled="busy||!!selected.projects?.length" @click="removeRecord()">{{selected.cancelled_at?'永久删除合同':'注销合同'}}</button>
   </section>
  </div>
-</ModalDialog>
+</DirectoryDetail>
 <ModalDialog v-if="pickingDraft" title="快速生成维保合同" @close="startDraft(null)">
  <section class="draft-picker">
   <button class="primary-button" type="button" @click="startDraft({serviceTypes:['maintenance'],title:'',contract_no:'',amount:''})">填写空白草稿</button>
@@ -623,14 +630,14 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .contract-category-tabs button.active{background:var(--erp-accent-soft);color:var(--erp-accent);border-color:color-mix(in srgb,var(--erp-accent) 22%,transparent)}
 .contract-tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-left:auto}
 .contract-tools input{min-width:240px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:10px 12px;font-size:13px}
-.contract-table-panel{padding:20px;display:grid;gap:14px;min-height:calc(100dvh - 185px);align-content:start;min-width:0}
+.contract-table-panel{padding:0;display:grid;gap:12px;align-content:start;min-width:0}
 .contract-table-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .contract-table-title{display:flex;align-items:center;gap:10px;min-width:0}
 .contract-table-heading h3{font-size:17px;margin:0}
 .contract-count-badge{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--erp-subtle);color:var(--erp-muted);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .table-wrap{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .contract-table{width:100%;min-width:860px;table-layout:fixed;border-collapse:separate;border-spacing:0}
-.contract-table col.col-no{width:130px}
+.contract-table col.col-no{width:150px}
 .contract-table col.col-ext{width:11%}
 .contract-table col.col-title{width:24%}
 .contract-table col.col-customer{width:18%}
@@ -643,7 +650,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .contract-table th{font-size:11px;color:var(--erp-muted);font-weight:650;background:var(--erp-subtle);white-space:nowrap}
 .contract-table th.num-col,.contract-table td.num-col{text-align:right;white-space:nowrap}
 .contract-table tbody tr:hover{background:var(--erp-subtle)}
-.contract-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.contract-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
 .contract-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .contract-title-cell{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .contract-title-text{margin-right:6px}
@@ -679,7 +686,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .contract-project-row{text-align:left;color:var(--erp-text);cursor:pointer}.contract-project-row:hover{border-color:var(--erp-accent)}
 .contract-project-row b{font-size:12px;color:var(--erp-accent);white-space:nowrap}.contract-project-row span{flex:1;font-size:12px}.contract-project-row small{font-size:10px;color:var(--erp-muted)}
 .contract-detail-actions{display:flex;justify-content:flex-end;margin-top:20px}
-@media(max-width:900px){.contract-top{align-items:stretch}.contract-tools{width:100%;margin-left:0}.contract-tools input{flex:1;min-width:150px}.contract-table-panel{padding:14px}.contract-fields{grid-template-columns:1fr}}
+@media(max-width:900px){.contract-top{align-items:stretch}.contract-tools{width:100%;margin-left:0}.contract-tools input{flex:1;min-width:150px}.contract-table-panel{padding:0}.contract-fields{grid-template-columns:1fr}}
 @media(max-width:767.98px){
  .contract-directory{grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;max-width:100%}
  .contract-top{min-width:0;max-width:100%}
@@ -689,7 +696,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
  .contract-category-tabs button.active{border-color:var(--erp-accent)}
  .contract-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-width:0;max-width:100%}
  .contract-tools input{min-width:0;width:100%;box-sizing:border-box}
- .contract-table-panel{grid-template-columns:minmax(0,1fr);min-height:auto;padding:12px;min-width:0;max-width:100%}
+ .contract-table-panel{grid-template-columns:minmax(0,1fr);min-height:auto;padding:0;min-width:0;max-width:100%}
  .contract-table-heading{min-width:0}
  .contract-select-with-action{flex-direction:column;align-items:stretch}
  .contract-select-with-action .secondary-button{width:100%;justify-content:center}
