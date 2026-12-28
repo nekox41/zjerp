@@ -33,7 +33,12 @@ const selectedKeys=computed(()=>new Set((props.multiple ? props.modelValue || []
 const chosen=option=>selectedKeys.value.has(keyOf(option.id))
 const known=ref(new Map()),remoteRows=ref([]),remoteError=ref(''),remoteLoading=ref(false),remoteMore=ref(false)
 let requestSeq=0,lookupSeq=0,timer,remotePage=0
-const selection=computed(()=>props.remote?[...new Map([...props.options,...known.value.values()].filter(chosen).map(x=>[keyOf(x.id),x])).values()]:props.options.filter(chosen))
+const selection=computed(()=>{
+ if(!props.remote)return props.options.filter(chosen)
+ const available=new Map([...props.options,...known.value.values()].map(x=>[keyOf(x.id),x]))
+ const values=props.multiple?(props.modelValue||[]):[props.modelValue]
+ return values.filter(value=>value!==''&&value!=null).map(value=>available.get(keyOf(value))||{id:value,name:'#'+keyOf(value)+'（资料暂不可查）'})
+})
 function remember(items){known.value=new Map([...known.value,...items.map(x=>[keyOf(x.id),x])])}
 async function lookup(){
  const seq=++lookupSeq
@@ -68,7 +73,13 @@ const display=computed(()=>props.freeText?props.modelValue:selection.value.map(i
 const normalize=text=>String(text??'').normalize('NFKC').toLowerCase().replace(/\s/g,'')
 const filtered=computed(()=>{
  const q=normalize(query.value)
- return props.remote?remoteRows.value.filter(x=>!x.disabled):props.options.filter(x=>!x.disabled&&(!q||normalize(x.name).includes(q)||q==='#'+keyOf(x.id)))
+ if(!props.remote)return props.options.filter(x=>!x.disabled&&(!q||normalize(x.name).includes(q)||q==='#'+keyOf(x.id)))
+ const rows=remoteRows.value.filter(x=>!x.disabled)
+ if(!props.multiple)return rows
+ const keys=new Set(rows.map(x=>keyOf(x.id)))
+ // Selected historical references remain individually removable even when
+ // they are no longer eligible, are off the current page, or detail is forbidden.
+ return [...selection.value.filter(x=>!keys.has(keyOf(x.id))).map(x=>({...x,disabled:false,removalOnly:true})),...rows]
 })
 watch([control,selection,display,()=>props.required],()=>{
  control.value?.setCustomValidity(props.required&&!String(display.value??'').trim()?'请从列表中选择一项':'')
@@ -111,11 +122,13 @@ function commit(value){
  emit('change',value)
 }
 function choose(option){
- if(props.remote)remember([option])
+ if(option.removalOnly&&!chosen(option))return
+ if(props.remote&&!option.removalOnly)remember([option])
  emit('choose',option)
  if(props.multiple){
   const values=props.modelValue || []
   commit(chosen(option)?values.filter(v=>keyOf(v)!==keyOf(option.id)):[...values,option.id])
+  highlighted.value=-1
   return
  }
  commit(props.preserveType?option.id:String(option.id))
@@ -201,6 +214,7 @@ function onKeydown(event){
  }
  else if(event.key==='Enter'&&(opened.value||mobileOpened.value)){
   event.preventDefault()
+  if(highlighted.value>=0&&filtered.value[highlighted.value]?.removalOnly){choose(filtered.value[highlighted.value]);return}
   if(remoteError.value){void remoteSearch();return}
   if(remoteLoading.value)return
   if(highlighted.value>=0&&filtered.value[highlighted.value])choose(filtered.value[highlighted.value])
