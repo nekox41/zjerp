@@ -19,7 +19,8 @@ async function fixture(browser,width,reducedMotion,behavior){
   if(p.endsWith('/bootstrap/status'))return out({initialized:true})
   if(p.endsWith('/auth/me'))return out({id:1,username:'fixture',displayName:'测试用户',permissions:state.canRead?['workspace:read','contract:read','contract:write','project:read','customer:read','employee:read']:[]})
   if(p.endsWith('/overview'))return out({asOfDate:'2026-12-01'})
-  if(p.endsWith('/equipment')){state.deviceRequests++;return out([])}
+  if(p.endsWith('/equipment')){state.deviceRequests++;return out({items:[],summary:{total:0,available:0,inUse:0},types:[],holders:[]})}
+  if(p.endsWith('/equipment/next-code'))return out({equipmentCode:'MOCK-01'})
   if(p.endsWith('/page'))return out({items:[],total:0,page:1,pageSize:20})
   return out([])
  })
@@ -47,6 +48,18 @@ async function main(){
    await deviceButton(page).click();await page.locator('.eq-module').waitFor()
    await page.waitForLoadState('networkidle')
    assert.equal(state.deviceRequests,1,'route mount should fetch once')
+   const create=page.getByRole('button',{name:/新增设备/});await create.click()
+   const dlg=page.locator('dialog.erp-dialog[open]');await dlg.waitFor()
+   const panel=dlg.locator('.erp-dialog-panel');await panel.waitFor()
+   const timing=await panel.evaluate(e=>({duration:getComputedStyle(e).animationDuration,blur:getComputedStyle(e.closest('dialog'),'::backdrop').backdropFilter}))
+   assert.equal(timing.duration,reducedMotion==='reduce'?'0s':'0.2s');assert.equal(timing.blur,'none')
+   if(reducedMotion==='no-preference'){
+    // Change the preference during the actual close animation: no artificial delay.
+    await dlg.getByRole('button',{name:'关闭',exact:true}).evaluate(button=>button.click())
+    await page.emulateMedia({reducedMotion:'reduce'})
+   }else await page.keyboard.press('Escape')
+   await dlg.waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.textContent.includes('新增设备'))
+   await page.emulateMedia({reducedMotion})
    const theme=page.getByRole('switch').filter({visible:true}).first();const before=await theme.getAttribute('aria-checked')
    await theme.click();assert.notEqual(await theme.getAttribute('aria-checked'),before)
    if(reducedMotion==='reduce')assert.equal(await theme.locator('.switch-thumb').evaluate(e=>getComputedStyle(e).transitionDuration),'0s')
