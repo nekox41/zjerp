@@ -1,5 +1,6 @@
 <script setup>
-import {ref,onMounted,onBeforeUnmount,watch} from 'vue'
+import {projectServices,technicalServiceLabels} from './project-services.mjs'
+import {ref,computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import ModalDialog from './ModalDialog.vue'
 import FileDropzone from './FileDropzone.vue'
 import {api,downloadFile,openContractPreview} from './api'
@@ -10,6 +11,8 @@ const can=p=>props.permissions.includes(p)
 const write=can('project:write')&&can('report:write')
 const upload=can('file:upload')&&can('report:photo:write')
 const path='/business/projects/'+props.project.id+'/deliveries'
+const services=computed(()=>projectServices(props.project))
+const remaining=computed(()=>services.value.filter(s=>!rows.value.some(r=>r.service_type===s.service_type)))
 const kinds={report:'报告照片',signature:'签字页照片'}
 const rows=ref([]), form=ref(null), files=ref({report:[],signature:[]})
 const busy=ref(false),error=ref(''),notice=ref(''),loaded=ref(false)
@@ -35,10 +38,12 @@ onMounted(load)
 function edit(row,copy=false){
   error.value=notice.value=''
   files.value={report:[],signature:[]}
+  const type=row?.service_type||remaining.value[0]?.service_type||services.value[0]?.service_type
   form.value={
+    serviceType:type,
     id:copy?null:row?.id, revision:copy?null:row?.revision,
     title:row?.title||props.project.name,
-    reportNo:row?.report_no||props.project.external_project_no||props.project.project_no,
+    reportNo:row?.report_no||(services.value.length===1?props.project.external_project_no:null)||services.value.find(s=>s.service_type===type)?.project_no,
     notes:copy?'':row?.notes||''
   }
   if(copy)notice.value='已沿用原报告名称和编号。请注明版本，重新上传照片。'
@@ -113,6 +118,9 @@ async function view(photo,download=false){
    <div v-if="notice" class="message success" role="status">{{notice}}</div>
    <form v-if="form" class="delivery-form" @submit.prevent="save">
     <fieldset :disabled="busy">
+     <label v-if="services.length>1">交付服务<select v-model="form.serviceType" :disabled="Boolean(form.id)" required @change="form.reportNo=services.find(s=>s.service_type===form.serviceType)?.project_no||''">
+       <option v-for="s in services" :key="s.service_type" :value="s.service_type">{{technicalServiceLabels[s.service_type]}} · {{s.project_no}}</option>
+     </select></label>
      <label>报告名称 / 版本<input v-model.trim="form.title" required maxlength="240"></label>
      <label>报告编号<input v-model.trim="form.reportNo" maxlength="120"></label>
      <p class="full">登记日期：{{form.id ? (rows.find(r=>r.id===form.id)?.registered_on || '历史日期未知') : '首次保存时自动记录'}}</p>
@@ -137,11 +145,12 @@ async function view(photo,download=false){
      <button v-if="write&&loaded" class="primary-button" @click="edit(null)">＋ 新增登记</button>
      <button v-if="!loaded&&!busy" class="secondary-button" @click="load">重试</button>
     </div>
+    <p v-if="loaded && services.length>1" role="status">已交付 {{services.length-remaining.length}} / {{services.length}} 项服务<span v-if="remaining.length"> · 待交付：{{remaining.map(s=>technicalServiceLabels[s.service_type]).join('、')}}</span></p>
     <p v-if="busy">正在读取登记…</p>
     <p v-else-if="loaded&&!rows.length">暂无交付登记。</p>
     <article v-for="r in rows" :key="r.id">
      <div class="bar"><b>{{r.title}}</b><strong>登记日期：{{r.registered_on || '历史日期未知'}}</strong></div>
-     <p>{{r.report_no||'未填写报告编号'}}</p>
+     <p>{{technicalServiceLabels[r.service_type]||'服务报告'}} · {{r.report_no||'未填写报告编号'}}</p>
      <div v-if="r.notes">{{r.notes}}</div>
      <div v-if="r.photos" class="groups">
       <section v-for="(label,k) in kinds" :key="k">

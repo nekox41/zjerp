@@ -36,18 +36,25 @@ final class ContractProjectCreation {
   List<String> types=j.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,cid);
   if(types.isEmpty()&&!"comprehensive".equals(c.get("service_type")))types=List.of(c.get("service_type").toString());
   if(types.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"合同服务类型资料缺失，无法创建项目");
-  List<Long> ids=new ArrayList<>();
+  LinkedHashSet<Long> ids=new LinkedHashSet<>();
+  Long newTechnicalId=null;
   for(String t:types){
    requireType(t);
-   List<Long> linked=j.queryForList("SELECT p.id FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id WHERE cp.contract_id=? AND p.service_type=? ORDER BY p.id",Long.class,cid,t);
+   List<Long> linked=j.queryForList("SELECT p.id FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id JOIN erp_project_service_number sn ON sn.project_id=p.id WHERE cp.contract_id=? AND sn.service_type=? ORDER BY p.id",Long.class,cid,t);
    if(!linked.isEmpty()){
     if("maintenance".equals(t))j.update("INSERT INTO erp_maintenance_project(project_id,updated_by) VALUES(?,?) ON CONFLICT (project_id) DO NOTHING",linked.get(0),actor);
     ids.add(linked.get(0));continue;
    }
    BusinessNumberPool.Reservation r=BusinessNumberPool.reserve(j,t,"project",BusinessNumberPool.defaultFormat(t,"project"),actor);
+   if(!"maintenance".equals(t)&&newTechnicalId!=null){
+    ProjectServiceNumbers.add(j,newTechnicalId,cid,actor,r);
+    j.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'updated',?)",newTechnicalId,actor,"合同追加"+label(t)+"服务编号 "+r.number());
+    continue;
+   }
    j.update("INSERT INTO erp_project(project_no,name,contract_id,customer_id,service_type,auto_from_contract,planned_start,planned_end) VALUES(?,?,?,?,?,TRUE,NULL,NULL)",
     r.number(),c.get("title"),cid,c.get("customer_id"),t);
    long pid=j.queryForObject("SELECT lastval()",Long.class);
+   if(!"maintenance".equals(t))newTechnicalId=pid;
    if(c.get("blank_batch")!=null)
     j.update("UPDATE erp_project SET manager_employee_id=?,technical_lead_employee_id=? WHERE id=?",
      c.get("blank_manager_id"),c.get("blank_technical_id"),pid);
@@ -60,7 +67,7 @@ final class ContractProjectCreation {
    if("maintenance".equals(t))j.update("INSERT INTO erp_maintenance_project(project_id,updated_by) VALUES(?,?) ON CONFLICT (project_id) DO NOTHING",pid,actor);
    BusinessNumberPool.consume(j,r.id().toString(),actor,cid,pid);ids.add(pid);
   }
-  return ids;
+  return List.copyOf(ids);
  }
  static Long createIfUnlinked(JdbcTemplate jdbc,long contractId,long actor){
   List<Long> ids=createForContract(jdbc,contractId,actor);return ids.isEmpty()?null:ids.get(0);

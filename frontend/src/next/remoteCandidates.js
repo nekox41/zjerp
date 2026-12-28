@@ -2,7 +2,7 @@ import {api} from './api'
 
 export function pageSource(entity,label,params={},allowed=()=>true){
  const path='/business/'+entity
- const asOption=row=>({id:entity==='employees'&&params.type==='engineer'?String(row.id):row.id,name:label(row),row})
+ const asOption=row=>({id:entity==='contracts'||entity==='employees'&&params.type==='engineer'?String(row.id):row.id,name:label(row),row})
  async function lookup(id,validate=allowed){
   if(!/^[1-9][0-9]{0,18}$/.test(String(id)))return null
   try{
@@ -36,10 +36,14 @@ export const employeeCandidates=pageSource('employees',employeeName)
 export const activeEngineerCandidates=pageSource('employees',employeeName,{type:'engineer'},r=>r.employee_type==='engineer'&&r.status==='active')
 export const activeEmployeeCandidates=pageSource('employees',employeeName,{},r=>r.status==='active')
 
-export function contractCandidates(serviceType,customerId){
- const valid=r=>{
-  const types=Array.isArray(r.serviceTypes)?r.serviceTypes:String(r.service_types||r.service_type||'').split(',')
-  return (!serviceType||types.includes(serviceType))&&(!customerId||r.customer_id==null||String(r.customer_id)===String(customerId))
- }
- return pageSource('contracts',r=>r.contract_no+' · '+r.title+id(r),{serviceType},valid)
+export function contractMatchesServices(row,serviceTypes,customerId){
+ const requested=Array.isArray(serviceTypes)?serviceTypes:[serviceTypes].filter(Boolean)
+ const listed=Array.isArray(row.serviceTypes)?row.serviceTypes:String(row.service_types||'').split(',').filter(Boolean)
+ const types=listed.length?listed:[row.service_type].filter(t=>t&&t!=='comprehensive')
+ return requested.every(t=>types.includes(t))&&(!customerId||row.customer_id==null||String(row.customer_id)===String(customerId))&&!row.cancelled_at&&(!row.blank_batch||row.blank_returned_at)
+}
+export function contractCandidates(serviceTypes,customerId){
+ // Page through all keyword matches: an older single-service contract may
+ // lack service relation rows, while a composite contract must cover every type.
+ return pageSource('contracts',r=>r.contract_no+' · '+r.title+id(r),{},r=>contractMatchesServices(r,serviceTypes,customerId))
 }

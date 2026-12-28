@@ -111,10 +111,10 @@ public class BusinessController {
             stats.put("totalProjects", count("SELECT COUNT(*) FROM erp_project"));
             stats.put("inProgressProjects", count("SELECT COUNT(*) FROM erp_project WHERE status IN ('planned','in_progress')"));
             stats.put("otherServiceProjects", count("SELECT COUNT(*) FROM erp_project WHERE service_type<>'maintenance'"));
-            stats.put("fireInspectionProjects", count("SELECT COUNT(*) FROM erp_project WHERE service_type='fire_inspection'"));
-            stats.put("fireAssessmentProjects", count("SELECT COUNT(*) FROM erp_project WHERE service_type='fire_assessment'"));
-            stats.put("fireEvaluationProjects", count("SELECT COUNT(*) FROM erp_project WHERE service_type='fire_evaluation'"));
-            stats.put("otherProjects", count("SELECT COUNT(*) FROM erp_project WHERE service_type='other'"));
+            stats.put("fireInspectionProjects", count("SELECT COUNT(*) FROM erp_project_service_number WHERE service_type='fire_inspection'"));
+            stats.put("fireAssessmentProjects", count("SELECT COUNT(*) FROM erp_project_service_number WHERE service_type='fire_assessment'"));
+            stats.put("fireEvaluationProjects", count("SELECT COUNT(*) FROM erp_project_service_number WHERE service_type='fire_evaluation'"));
+            stats.put("otherProjects", count("SELECT COUNT(*) FROM erp_project_service_number WHERE service_type='other'"));
         }
         if (hasAuthority(a, "customer:read")) {
             stats.put("totalCustomers", count("SELECT COUNT(*) FROM erp_customer WHERE status='active'"));
@@ -336,9 +336,11 @@ public class BusinessController {
             String type=(String)project.get("service_type");
             Long projectCustomer=optionalLong(project,"customer_id");
             boolean maintenance="maintenance".equals(type);
-            if(!serviceTypes.contains(type)||!linkedTypes.add(type)||(maintenance&&customer==null)
+            var covered=ProjectServiceNumbers.types(jdbc,existing);
+            if(!serviceTypes.containsAll(covered)||!Collections.disjoint(linkedTypes,covered)||(maintenance&&customer==null)
                     ||(projectCustomer!=null&&!projectCustomer.equals(customer)))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"每种服务只能关联一个甲方及服务类型相符的项目");
+            linkedTypes.addAll(covered);
             if(!maintenance && (project.get("contract_id")!=null || Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT EXISTS(SELECT 1 FROM erp_contract_project WHERE project_id=?)",Boolean.class,existing))))
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"项目已关联合同，请重新选择");
@@ -427,7 +429,8 @@ public class BusinessController {
     @GetMapping("/project-candidates") @PreAuthorize("hasAuthority('project:read')")
     public List<Map<String,Object>> projectCandidates(){
         return jdbc.queryForList("""
-            SELECT p.id,p.name,p.project_no,p.service_type,p.customer_id,c.name customer_name,
+            SELECT """ + " " + ProjectServiceNumbers.PROJECTION + """
+            ,p.id,p.name,p.project_no,p.service_type,p.customer_id,c.name customer_name,
                    p.contract_id IS NOT NULL OR EXISTS(
                        SELECT 1 FROM erp_contract_project cp WHERE cp.project_id=p.id
                    ) AS linked
@@ -494,26 +497,34 @@ public class BusinessController {
         if(!excludeServiceType.isBlank()) ContractProjectCreation.requireType(excludeServiceType);
         String term="%"+q.trim()+"%";
         StringBuilder sql=new StringBuilder("""
-          SELECT p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
-                 delivery.total delivery_count
+          SELECT """ + " " + ProjectServiceNumbers.PROJECTION + """
+                 ,p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
+                 delivery.total delivery_count,service_delivery.service_total,service_delivery.registered_service_total
           FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id
           LEFT JOIN LATERAL (
             SELECT count(*) total
-            FROM erp_project_delivery WHERE project_id=p.id
+            FROM erp_project_delivery WHERE project_id=p.id AND (?='' OR service_type=?)
           ) delivery ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*) service_total,count(*) FILTER (WHERE EXISTS(
+                SELECT FROM erp_project_delivery d WHERE d.project_id=s.project_id AND d.service_type=s.service_type
+            )) registered_service_total
+            FROM erp_project_service_number s WHERE s.project_id=p.id AND (?='' OR s.service_type=?)
+          ) service_delivery ON true
           LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
           LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
-          WHERE (?='' OR p.name ILIKE ? OR p.project_no ILIKE ? OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)
+          WHERE (?='' OR p.name ILIKE ? OR EXISTS(SELECT FROM erp_project_service_number s WHERE s.project_id=p.id AND s.project_no ILIKE ?) OR COALESCE(p.external_project_no,'') ILIKE ? OR COALESCE(c.name,'') ILIKE ?)
             AND (?='' OR p.status=?)
-            AND (?='' OR p.service_type=?)
-            AND (?='' OR p.service_type<>?)
-            AND (?='' OR (delivery.total>0)=(?='registered'))
+            AND (?='' OR EXISTS(SELECT FROM erp_project_service_number s WHERE s.project_id=p.id AND s.service_type=?))
+            AND (?='' OR NOT EXISTS(SELECT FROM erp_project_service_number s WHERE s.project_id=p.id AND s.service_type=?))
+            AND (?='' OR (service_delivery.service_total>0 AND service_delivery.registered_service_total=service_delivery.service_total)=(?='registered'))
           """);
         java.util.List<Object> args=new java.util.ArrayList<>(java.util.List.of(
-            q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
+            serviceType,serviceType,serviceType,serviceType,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
         ));
         if(startDate!=null||endDate!=null){
-            sql.append(" AND EXISTS (SELECT 1 FROM erp_project_delivery d WHERE d.project_id=p.id");
+            sql.append(" AND EXISTS (SELECT 1 FROM erp_project_delivery d WHERE d.project_id=p.id AND (?='' OR d.service_type=?)");
+            args.add(serviceType);args.add(serviceType);
             if(startDate!=null){sql.append(" AND d.registered_on>=?");args.add(startDate);}
             if(endDate!=null){sql.append(" AND d.registered_on<=?");args.add(endDate);}
             sql.append(")");
@@ -554,7 +565,8 @@ public class BusinessController {
         Long customer=optionalLong(b,"customerId");
         if(customer!=null) one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
         Long contract=optionalLong(b,"contractId");
-        String service=val(b,"serviceType","other");
+        List<String> selected=b.containsKey("serviceTypes")?ProjectServiceNumbers.read(b.get("serviceTypes")):null;
+        String service=selected==null?val(b,"serviceType","other"):selected.get(0);
         if(contract!=null) {
             Map<String,Object> ct=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
             Long contractCustomer=optionalLong(ct,"customer_id");
@@ -567,7 +579,9 @@ public class BusinessController {
             }
             List<String> contractServices=jdbc.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,contract);
             if(contractServices.isEmpty()&&!"comprehensive".equals(ct.get("service_type")))contractServices=List.of(ct.get("service_type").toString());
-            if(!b.containsKey("serviceType")){if(contractServices.size()!=1)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"综合服务合同创建项目时必须指定项目服务类型");service=contractServices.get(0);}
+            if(selected!=null) {
+                if(!contractServices.containsAll(selected))throw ProjectServiceNumbers.bad("所选项目服务必须全部属于该合同");
+            } else if(!b.containsKey("serviceType")){if(contractServices.size()!=1)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"综合服务合同创建项目时必须指定项目服务类型");service=contractServices.get(0);}
             else if(!contractServices.contains(service))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目服务类型不属于该合同");
         }
         ContractProjectCreation.requireType(service);
@@ -576,8 +590,10 @@ public class BusinessController {
         Long manager=optionalLong(b,"managerEmployeeId"),technical=optionalLong(b,"technicalLeadEmployeeId");
         if(manager!=null)requireEngineer(manager);if(technical!=null)requireEngineer(technical);
         if(manager!=null&&manager.equals(technical))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
-        String reservationId=required(b,"numberReservationId");
-        var reservation=BusinessNumberPool.lock(jdbc,reservationId,service,"project",actor(a));
+        if(selected==null)selected=List.of(service);
+        if(contract!=null)ProjectServiceNumbers.requireUnoccupied(jdbc,contract,0L,selected);
+        var reservations=ProjectServiceNumbers.lockNumbers(jdbc,b,selected,actor(a));
+        var reservation=reservations.get(service);
         jdbc.update("INSERT INTO erp_project(project_no,external_project_no,name,contract_id,customer_id,description,manager_employee_id,technical_lead_employee_id,planned_start,planned_end,service_type,progress,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,'planned')",
             reservation.number(),externalProjectNo,name,contract,customer,b.get("description"),manager,technical,start,end,service);
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
@@ -585,16 +601,23 @@ public class BusinessController {
         if(contract!=null) jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,'service')",contract,id);
         jdbc.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'created',?)",id,actor(a),"项目已创建");
         BusinessNumberPool.consume(jdbc,reservation.id().toString(),actor(a),contract,id);
-        return one("SELECT * FROM erp_project WHERE id=?",id);
+        for(String t:selected)if(!t.equals(service))ProjectServiceNumbers.add(jdbc,id,contract,actor(a),reservations.get(t));
+        var result=new LinkedHashMap<>(one("SELECT * FROM erp_project WHERE id=?",id));
+        result.put("serviceNumbers",ProjectServiceNumbers.rows(jdbc,id));
+        return result;
     }
 
     @PutMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> updateProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
         Map<String,Object> existing=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",id);
+        if(b.containsKey("serviceTypes")||(b.containsKey("serviceType")&&!Objects.equals(b.get("serviceType"),existing.get("service_type")))||b.containsKey("numberReservationIds"))
+            throw ProjectServiceNumbers.bad("项目编号不能通过编辑替换，请使用追加服务");
         saveTechnicalFields(id,existing.get("service_type").toString(),b,a);
         String name=b.containsKey("name")?required(b,"name"):Objects.toString(existing.get("name"),"");
         Object description=b.containsKey("description")?optionalText(b,"description"):existing.get("description");
         String status=b.get("status")==null?null:b.get("status").toString().trim();
+        if("completed".equals(status)&&!"completed".equals(existing.get("status"))&&ProjectServiceNumbers.pendingMulti(jdbc,id))
+            throw ProjectServiceNumbers.conflict("各项服务全部交付后才能完结项目");
         if(status!=null&&!Set.of("planned","in_progress","paused","completed","cancelled").contains(status))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目状态无效");
         Long manager=b.containsKey("managerEmployeeId")?optionalLong(b,"managerEmployeeId"):optionalLong(existing,"manager_employee_id");
@@ -605,6 +628,8 @@ public class BusinessController {
         if(b.containsKey("customerId")&&customer!=null&&!Objects.equals(customer,optionalLong(existing,"customer_id")))
             one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
         BigDecimal progress=b.get("progress")==null?null:new BigDecimal(b.get("progress").toString());
+        if(progress!=null&&progress.compareTo(BigDecimal.valueOf(100))==0&&ProjectServiceNumbers.pendingMulti(jdbc,id))
+            throw ProjectServiceNumbers.conflict("各项服务全部交付后进度才能达到 100%");
         if(progress!=null&&(progress.compareTo(BigDecimal.ZERO)<0||progress.compareTo(BigDecimal.valueOf(100))>0))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"进度必须在 0 到 100 之间");
         jdbc.update("UPDATE erp_project SET name=?,description=?,progress=COALESCE(?,progress),status=COALESCE(?,status),manager_employee_id=?,technical_lead_employee_id=? WHERE id=?",
@@ -637,7 +662,8 @@ public class BusinessController {
         result.put("serviceTypes",jdbc.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,id));
         result.put("partners",jdbc.queryForList("SELECT p.id,p.name,cp.share_percent,cp.notes FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id WHERE cp.contract_id=? ORDER BY p.name",id));
         result.put("projects",jdbc.queryForList("""
-            SELECT p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type
+            SELECT """ + " " + ProjectServiceNumbers.PROJECTION + """
+            ,p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type
             FROM erp_project p LEFT JOIN erp_contract_project cp ON cp.project_id=p.id AND cp.contract_id=?
             WHERE cp.contract_id IS NOT NULL OR p.contract_id=?
               OR p.id IN (SELECT project_id FROM erp_maintenance_project WHERE current_contract_id=?
@@ -650,7 +676,8 @@ public class BusinessController {
 
     @GetMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:read')")
     public Map<String,Object> project(@PathVariable long id) {
-        Map<String,Object> result=new LinkedHashMap<>(one("SELECT p.*,c.name customer_name,ct.contract_no,ct.title contract_title,e.full_name manager_name,t.full_name technical_lead_name FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id WHERE p.id=?",id));
+        Map<String,Object> result=new LinkedHashMap<>(one("SELECT "+ProjectServiceNumbers.PROJECTION+",p.*,c.name customer_name,ct.contract_no,ct.title contract_title,e.full_name manager_name,t.full_name technical_lead_name FROM erp_project p LEFT JOIN erp_customer c ON c.id=p.customer_id LEFT JOIN erp_contract ct ON ct.id=p.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id WHERE p.id=?",id));
+        result.put("serviceNumbers",ProjectServiceNumbers.rows(jdbc,id));
         result.put("contracts",jdbc.queryForList("SELECT c.id,c.contract_no,c.title,c.service_type,c.status,cp.relation_type FROM erp_contract_project cp JOIN erp_contract c ON c.id=cp.contract_id WHERE cp.project_id=? ORDER BY c.id DESC",id));
         result.put("members",members(id)); result.put("milestones",milestones(id)); result.put("logs",logs(id)); return result;
     }

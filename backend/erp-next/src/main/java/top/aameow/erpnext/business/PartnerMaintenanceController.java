@@ -183,11 +183,19 @@ public class PartnerMaintenanceController {
     public Map<String,Object> linkProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",id);long project=Long.parseLong(req(b,"projectId"));
         Map<String,Object> p=one("SELECT id,customer_id,contract_id,service_type FROM erp_project WHERE id=? FOR UPDATE",project);
-        if(!Objects.equals(((Number)c.get("customer_id")).longValue(),((Number)p.get("customer_id")).longValue()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同与项目必须属于同一客户");
+        if(!Objects.equals(c.get("customer_id"),p.get("customer_id")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同与项目必须属于同一客户");
         String type=b.get("relationType")==null?"service":b.get("relationType").toString();
         if(!Set.of("service","renewal","supplement","other").contains(type))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效合同项目关系");
+        boolean existing=Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM erp_contract_project WHERE contract_id=? AND project_id=?)",Boolean.class,id,project));
+        if(!existing){
+            var covered=ProjectServiceNumbers.types(jdbc,project);
+            if(!ProjectServiceNumbers.contractTypes(jdbc,id).containsAll(covered))
+                throw ProjectServiceNumbers.bad("项目所有服务必须属于该合同，不能通过关联修改已分配的项目编号");
+            ProjectServiceNumbers.requireUnoccupied(jdbc,id,project,covered);
+        }
         jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,?) ON CONFLICT (contract_id,project_id) DO UPDATE SET relation_type=EXCLUDED.relation_type",id,project,type);
-        if(p.get("contract_id")==null)jdbc.update("UPDATE erp_project SET contract_id=?,service_type=CASE WHEN service_type='other' THEN ? ELSE service_type END WHERE id=?",id,c.get("service_type"),project);
+        if(p.get("contract_id")==null)jdbc.update("UPDATE erp_project SET contract_id=? WHERE id=?",id,project);
         
         return one("SELECT * FROM erp_contract_project WHERE contract_id=? AND project_id=?",id,project);
     }

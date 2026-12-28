@@ -76,7 +76,7 @@ export function similarProjects(name, projects, type) {
   if (key.length<2) return []
   const matches=[]
   for (const project of projects) {
-    if (project.service_type!==type) continue
+    if (!String(project.service_types||project.service_type||'').split(',').includes(type)) continue
     const score=similarity(key,core(project.name))
     if (score) matches.push({project,score})
   }

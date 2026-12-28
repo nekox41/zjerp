@@ -1,5 +1,6 @@
 <script setup>
 import {activeCustomerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
+import { projectServices } from './project-services.mjs'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import { similarProjects, matchSummary } from './project-match.mjs'
@@ -100,7 +101,7 @@ const category=computed(()=>categories.find(x=>x.id===activeType.value)||categor
 const generatedHint=computed(()=>numberReservation.value?.number||'')
 const contractNumberType=computed(()=>selectedServiceTypes.value.length>1?'comprehensive':selectedServiceTypes.value[0]||'maintenance')
 const choices=computed(()=>selectedServiceTypes.value.map(type=>{
- const eligible=projects.value.filter(p=>p.service_type===type && (type==='maintenance'
+ const eligible=projects.value.filter(p=>projectServices(p).some(s=>s.service_type===type) && projectServices(p).every(s=>selectedServiceTypes.value.includes(s.service_type)) && (type==='maintenance'
    ? form.value.customerId && String(p.customer_id)===String(form.value.customerId)
    : !p.linked && (!p.customer_id || !form.value.customerId || String(p.customer_id)===String(form.value.customerId))))
  const similar=type==='maintenance'?[]:similarProjects(form.value.title,eligible,type)
@@ -109,7 +110,10 @@ const choices=computed(()=>selectedServiceTypes.value.map(type=>{
 function chooseProject(type,id){
  const project=projects.value.find(p=>String(p.id)===id)
  if(project?.customer_id && !form.value.customerId)form.value.customerId=String(project.customer_id)
+ const old=form.value.links[type]
+ if(old&&old!==id)for(const t of Object.keys(form.value.links))if(form.value.links[t]===old)delete form.value.links[t]
  form.value.links[type]=id
+ for(const n of projectServices(project))if(selectedServiceTypes.value.includes(n.service_type))form.value.links[n.service_type]=id
 }
 const serviceNames={maintenance:'维护保养',fire_inspection:'消防检测',fire_assessment:'消防评定',fire_evaluation:'消防评估',other:'其他服务'}
 const serviceLabels=row=>String(row.service_types||row.service_type||'').split(',').filter(Boolean).map(x=>serviceNames[x]||x)
@@ -146,7 +150,7 @@ async function removeRecord(project=null){
  const permanent=!project&&!!contract.cancelled_at
  const label=contract.contract_no+' · '+contract.title
  const message=project
-  ? '确认永久删除项目「'+project.project_no+' · '+project.name+'」？\n项目成员、里程碑、问题、进度和日志将一并删除，项目编号将释放。合同仍会保留。'
+  ? '确认永久删除项目「'+projectServices(project).map(n=>n.project_no).join(' / ')+' · '+project.name+'」？\n项目成员、里程碑、问题、进度和日志将一并删除，项目编号将释放。合同仍会保留。'
   : permanent
    ? '确认永久删除已注销合同「'+label+'」？\n合同资料、变更记录、中间人及附件关联将删除，编号可重新分配。此操作无法撤销。'+(contract.blank_batch?'\n请确认已收回或销毁对应纸质合同。':'')
    : '确认注销合同「'+label+'」？\n注销后不可编辑、补录或重新打印。合同记录和编号将保留，直至再次确认永久删除。'
@@ -259,9 +263,9 @@ async function save(){
   const actions=choices.value.map(({type,eligible,similar})=>{
    const linked=eligible.find(p=>String(p.id)===form.value.links[type])
    const label=serviceNames[type]
-   if(linked)return label+'将关联已有项目，沿用编号 '+linked.project_no+' · '+linked.name
+   if(linked)return label+'将关联已有项目，沿用编号 '+(projectServices(linked).find(n=>n.service_type===type)?.project_no||linked.project_no)+' · '+linked.name
    const summary=type==='maintenance'?'':'\n'+matchSummary(similar,can('project:read'))
-   return label+'将新建项目并分配编号'+summary
+   return label+(type==='maintenance'?'将单独新建维保项目并分配编号':'将纳入本次新建的一份技术服务项目并分配该类别编号')+summary
   })
   if(!window.confirm(['确认保存合同《'+form.value.title+'》？',...actions,'如需修改关联，请取消并返回核对。'].join('\n\n')))return false
   const fileIds=[]
@@ -274,15 +278,19 @@ async function save(){
    uploadedFileIds.value=[...fileIds]
   }
   const {links,...fields}=form.value
-  const existingProjectIds=selectedServiceTypes.value.map(t=>links[t]).filter(Boolean)
+  const existingProjectIds=[...new Set(selectedServiceTypes.value.map(t=>links[t]).filter(Boolean).map(String))]
   const body={...fields,existingProjectIds,serviceTypes:selectedServiceTypes.value,serviceType:contractNumberType.value,fileIds,numberReservationId:numberReservation.value.id}
   for(const key of Object.keys(body))if(body[key]==='')body[key]=null
   const awaitingCustomer=!form.value.customerId
   const created=await api('/business/contracts',{method:'POST',body:JSON.stringify(body)})
+  const existingIds=new Set(existingProjectIds)
+  const actualIds=[...new Set((created.projectIds||[]).map(String))]
+  const existingCount=actualIds.filter(id=>existingIds.has(id)).length
+  const createdCount=actualIds.length-existingCount
   numberReservation.value=null
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
-  notice.value='合同已创建，关联已有项目 '+existingProjectIds.length+' 个，新建项目 '+(selectedServiceTypes.value.length-existingProjectIds.length)+' 个'+(awaitingCustomer?'，补充甲方后会同步到项目':'')
+  notice.value='合同已创建，关联已有项目 '+existingCount+' 个，新建项目 '+createdCount+' 个'+(awaitingCustomer?'，补充甲方后会同步到项目':'')
  }catch(e){
   if(e.status===409 && /编号预留已过期/.test(e.message)){
    numberExpired.value=true;error.value='编号预留已过期。已保留填写内容，请重新预留编号，核对后再保存。'
@@ -464,7 +472,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
       </button>
      </template>
      <label>{{serviceNames[type]}} · 关联已有项目
-      <SearchSelect :model-value="form.links[type]??(similar.length?'pending':'')" :disabled="type==='maintenance'&&!form.customerId" @change="chooseProject(type,$event)" empty-label="新建项目并分配编号" aria-label="新建项目并分配编号" preserve-type placeholder="新建项目并分配编号" :options="[...(similar.length?[{id:'pending',name:'请选择关联项目或新建',disabled:true}]:[]),...(eligible).map(p=>({id:String(p.id),name:`${p.project_no} · ${p.name} · ${p.customer_name||'甲方待定'}`}))]"/>
+      <SearchSelect :model-value="form.links[type]??(similar.length?'pending':'')" :disabled="type==='maintenance'&&!form.customerId" @change="chooseProject(type,$event)" empty-label="新建项目并分配编号" aria-label="新建项目并分配编号" preserve-type placeholder="新建项目并分配编号" :options="[...(similar.length?[{id:'pending',name:'请选择关联项目或新建',disabled:true}]:[]),...(eligible).map(p=>({id:String(p.id),name:`${projectServices(p).find(n=>n.service_type===type)?.project_no||p.project_no} · ${p.name} · ${p.customer_name||'甲方待定'}`}))]"/>
      </label>
     </div>
    </template>
@@ -519,13 +527,13 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>关联合同项目</h4><span>{{selected.projects?.length||0}} 个</span></div>
    <div v-if="selected.projects?.length" class="contract-project-list">
     <div v-for="p in selected.projects" :key="p.id" class="linked-project">
-     <button type="button" class="contract-project-row" @click="openProject(p)"><b>{{p.project_no}}</b><span>{{p.name}}</span><small>{{p.status}}</small></button>
+     <button type="button" class="contract-project-row" @click="openProject(p)"><b>{{projectServices(p).map(n=>n.project_no).join(' / ')}}</b><span>{{p.name}}</span><small>{{p.status}}</small></button>
      <button v-if="can('contract:write')&&can('project:write')" class="secondary-button removal-btn" :disabled="busy" @click="removeRecord(p)">删除项目</button>
     </div>
    </div><p v-else class="muted">暂无关联项目。</p>
   </section>
   <div v-if="!selected.cancelled_at" class="contract-detail-actions">
-   <button v-if="can('contract:write')&&!pendingBlank&&selected.serviceTypes?.length>(selected.projects?.length||0)" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
+   <button v-if="can('contract:write')&&!pendingBlank&&selected.serviceTypes?.some(t=>!selected.projects?.some(p=>String(p.service_types||p.service_type||'').split(',').includes(t)))" type="button" class="secondary-button" @click="ensureProjects">检查并补建项目</button>
    <button v-if="can('contract:write')" type="button" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selected.id)">管理合同关联与附件</button>
   </div>
   <section v-if="can('contract:write')" class="removal-section">
