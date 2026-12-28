@@ -1,4 +1,6 @@
 <script setup>
+import DirectoryShell from "./directory/DirectoryShell.vue"
+import DirectoryDetail from "./directory/DirectoryDetail.vue"
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
@@ -96,27 +98,27 @@ onBeforeUnmount(()=>{++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
 onMounted(load)
 </script>
 <template>
-<section class="panel partner-page">
- <div class="partner-toolbar"><div><h3>中间人列表 <span class="muted">· 共 {{totalRows}} 人</span></h3><p>记录业务介绍人及合作方的基本联系资料。可输入 #档案ID 精确查找（如 #505）。</p></div>
-  <div class="partner-actions">
-   <input v-model="q" aria-label="搜索中间人" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="load(true)">
-   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
-   <button v-if="canEdit" type="button" class="primary-button m-desktop-only" @click="edit()">＋ 新建中间人</button>
-  </div>
- </div>
+<DirectoryShell class="partner-page" title="中间人列表" :total="hasLoaded&&!loading&&!listError?totalRows:null" unit="人" description="业务介绍人及合作方档案；输入 #档案ID 可精确查找。">
+ <template #search>
+  <input v-model="q" aria-label="搜索中间人" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="load(true)">
+  <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
+ </template>
+ <template #create v-if="canEdit"><button type="button" class="primary-button" @click="edit()">＋ 新建中间人</button></template>
+ <template #filters v-if="filtered"><button type="button" class="secondary-button" @click="q='';load(true)">清除筛选</button></template>
+ <template #secondary><button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button></template>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th class="partner-col-action">操作</th></tr></thead>
-  <tbody><tr v-for="r in rows" :key="r.id">
-   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><b class="partner-ellipsis" :title="r.name">{{r.name}}</b><small>#{{r.id}}</small></div></div></td>
+  <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':detail?.id===r.id}">
+   <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><button type="button" class="archive-name" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button><small>#{{r.id}}</small></div></div></td>
    <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
    <td class="partner-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
  <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
-   <article v-for="r in rows" :key="'mp-'+r.id" class="m-card">
+   <article v-for="r in rows" :key="'mp-'+r.id" class="m-card archive-card-record">
     <div class="m-card-head">
-     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title">{{r.name}}</h4><small>#{{r.id}}</small></div></div>
+     <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title"><button type="button" class="archive-card-name" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button></h4><small>#{{r.id}}</small></div></div>
      <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
     </div>
     <div class="m-card-grid">
@@ -129,8 +131,8 @@ onMounted(load)
   <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/>
  </div>
  <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="中间人列表分页"/>
-</section>
-<ModalDialog v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" wide :busy="busy" @close="closeDetail">
+</DirectoryShell>
+<DirectoryDetail v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" :busy="busy" @close="closeDetail">
  <div class="partner-detail">
   <div class="partner-detail-heading"><h4>基本资料</h4><button v-if="canEdit" type="button" class="secondary-button" @click="edit(detail)">编辑资料</button></div>
   <dl class="partner-fields"><div><dt>姓名</dt><dd>{{detail.name}}</dd></div><div><dt>联系方式</dt><dd>{{detail.contact||'—'}}</dd></div><div><dt>地区</dt><dd>{{detail.region||'—'}}</dd></div></dl>
@@ -149,7 +151,7 @@ onMounted(load)
   </div>
   <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p>
  </div>
-</ModalDialog>
+</DirectoryDetail>
 <ModalDialog v-if="operation&&operationSource" :title="operation==='merge'?'合并中间人档案':'删除中间人档案'" :busy="busy" @close="cancelOperation">
  <div class="partner-detail operation">
   <p>来源：<strong>{{operationSource.name}}（#{{operationSource.id}}）</strong>。关联 {{operationSource.contracts?.length||0}} 份合同、{{operationSource.projectCount||0}} 个项目。</p>
@@ -163,7 +165,10 @@ onMounted(load)
    </select></label>
    <p v-if="!searching&&!targets.length">没有匹配的其他档案，可以换个关键词查找。</p>
    <p>合同分成、备注和项目关联将转给目标档案，来源档案随后删除。保留目标的姓名、联系方式和地区，仅用来源资料补齐空白。两人已关联同一合同时不会合并。</p>
-   <p v-if="target">保留：<strong>{{target.name}}（#{{target.id}}）</strong></p>
+   <div v-if="target" class="archive-merge-compare">
+    <section><b>来源（将移除）</b><p>{{operationSource.name}} · #{{operationSource.id}}</p><p>{{operationSource.contact||'无联系方式'}} · {{operationSource.region||'无地区'}}</p></section>
+    <section><b>保留：<strong>{{target.name}}（#{{target.id}}）</strong></b><p>{{target.contact||'无联系方式'}} · {{target.region||'无地区'}}</p></section>
+   </div>
   </template>
   <p v-else>{{deleteBlock||'此档案没有合同、项目或导入来源关联。确认后将永久删除，不能撤销。'}}</p>
   <p v-if="opError" class="message error" role="alert">{{opError}}</p>

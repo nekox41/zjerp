@@ -1,4 +1,6 @@
 <script setup>
+import DirectoryShell from "./directory/DirectoryShell.vue"
+import DirectoryDetail from "./directory/DirectoryDetail.vue"
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
@@ -86,23 +88,26 @@ onBeforeUnmount(()=>setMobileTopbarAction?.(null))
 onMounted(async()=>{await load();if(props.destination?.id)await show(props.destination.id)})
 </script>
 <template>
-<section class="panel employee-page">
- <div class="employee-toolbar"><div><h3>员工列表 <span class="muted">· {{totalRows}} 人</span></h3><p>现场操作员与工程师的制文资料档案。</p></div>
- <div class="employee-actions">
-  <select v-model="type" aria-label="员工类型" @change="load(true)"><option value="">全部类型</option><option value="operator">操作员</option><option value="engineer">工程师</option></select>
+<DirectoryShell class="employee-page" title="员工列表" :total="hasLoaded&&!loading&&!listError?totalRows:null" unit="人" description="现场操作员与工程师的制文资料档案。">
+ <template #search>
   <input v-model="q" aria-label="搜索员工" placeholder="搜索姓名、手机或证书编号" @keyup.enter="load(true)">
   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
-  <button v-if="canEdit" type="button" class="primary-button m-desktop-only" @click="edit()">＋ 新建员工</button>
- </div></div>
+ </template>
+ <template #create v-if="canEdit"><button type="button" class="primary-button" @click="edit()">＋ 新建员工</button></template>
+ <template #filters>
+  <select v-model="type" aria-label="员工类型" @change="load(true)"><option value="">全部类型</option><option value="operator">操作员</option><option value="engineer">工程师</option></select>
+  <button v-if="filtered" type="button" class="secondary-button" @click="q='';type='';load(true)">清除筛选</button>
+ </template>
+ <template #secondary><button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button></template>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="employee-table"><thead><tr><th>姓名</th><th>性别</th><th>年龄</th><th>类型</th><th>手机号码</th><th>证书编号</th><th class="employee-col-action">操作</th></tr></thead>
- <tbody><tr v-for="r in rows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b class="employee-ellipsis" :title="r.full_name">{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
+ <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':detail?.id===r.id}"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><button type="button" class="archive-name" :title="r.full_name" @click="show(r.id,$event)">{{r.full_name}}</button></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
  <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
-   <article v-for="r in rows" :key="'me-'+r.id" class="m-card">
+   <article v-for="r in rows" :key="'me-'+r.id" class="m-card archive-card-record">
     <div class="m-card-head">
-     <div class="m-card-title-wrap"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><h4 class="m-card-title">{{r.full_name}}</h4></div>
+     <div class="m-card-title-wrap"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><h4 class="m-card-title"><button type="button" class="archive-card-name" :title="r.full_name" @click="show(r.id,$event)">{{r.full_name}}</button></h4></div>
      <span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span>
     </div>
     <div class="m-card-grid">
@@ -116,8 +121,8 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/>
  </div>
  <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="员工列表分页"/>
-</section>
-<ModalDialog v-if="detail" :title="detail.full_name+' · 员工档案'" :origin="origin" wide :busy="busy" @close="detail=null">
+</DirectoryShell>
+<DirectoryDetail v-if="detail" :title="detail.full_name+' · 员工档案'" :origin="origin" :busy="busy" @close="detail=null">
  <div class="employee-detail">
  <div class="employee-detail-heading"><h4>基本资料</h4><button v-if="canEdit" type="button" class="secondary-button" @click="edit(detail)">编辑档案</button></div>
  <dl class="employee-fields"><div><dt>姓名</dt><dd>{{detail.full_name}}</dd></div><div><dt>性别</dt><dd>{{genders[detail.gender]||'—'}}</dd></div><div><dt>年龄</dt><dd>{{detail.age??'—'}}</dd></div><div><dt>类型</dt><dd>{{labels[detail.employee_type]}}</dd></div>
@@ -127,7 +132,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p>
  </div>
-</ModalDialog>
+</DirectoryDetail>
 <FormDialog :draft="form" v-if="editor" :title="editor.id?'编辑员工':'新建员工'" :steps="['基本信息','证书与身份证附件','其他资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">

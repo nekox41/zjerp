@@ -1,4 +1,6 @@
 <script setup>
+import DirectoryShell from "./directory/DirectoryShell.vue"
+import DirectoryDetail from "./directory/DirectoryDetail.vue"
 import {employeeCandidates} from './remoteCandidates'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
@@ -290,13 +292,13 @@ onMounted(async ()=>{
   <ContractDirectory v-else-if="section==='contracts'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <MaintenanceProjectModule v-else-if="section==='projects'&&serviceType==='maintenance'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <OtherTechnicalProjectModule v-else-if="section==='projects'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
-  <div v-else-if="section==='customers'" class="panel customer-page">
+  <DirectoryShell v-else-if="section==='customers'" class="customer-page" title="甲方列表" :total="hasLoaded&&!loading&&!listError?totalRows:null" unit="家" description="集中维护甲方主体、联系方式及关联业务资料。">
   <p v-if="auxError" class="muted" role="status">员工候选加载失败。<button @click="loadCustomerAux">重试候选</button></p>
-  <div class="customer-toolbar">
-    <div><h3>甲方列表 <span class="muted">· {{totalRows}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>
-    <div class="customer-actions">
-      <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
-      <button type="button" class="secondary-button" @click="load">搜索</button>
+  <template #search>
+   <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
+   <button type="button" class="secondary-button" :disabled="loading" @click="load">搜索</button>
+  </template>
+  <template #create>
       <FormDialog :draft="forms.customer.value" @discard="forms.customer.value=$event" v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('customer'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
@@ -312,14 +314,15 @@ onMounted(async ()=>{
 <button class="primary-button">创建甲方</button>
 </div>
 </form></template></FormDialog>
-    </div>
-  </div>
+  </template>
+  <template #filters v-if="filtered"><button type="button" class="secondary-button" @click="q='';load(true)">清除筛选</button></template>
+  <template #secondary><button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button></template>
   <div class="table-wrap m-desktop-only">
     <table class="customer-table">
       <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th class="customer-col-action">操作</th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id">
-          <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><b>{{r.name}}</b><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
+        <tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':selectedCustomer?.id===r.id}">
+          <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><button type="button" class="archive-name" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
           <td class="customer-ellipsis" :title="r.credit_code||''">{{r.credit_code||'—'}}</td>
           <td>{{customerTypeNames[r.customer_type]||'其他'}}</td>
           <td>{{r.phone||'—'}}</td>
@@ -335,11 +338,11 @@ onMounted(async ()=>{
   </div>
   <div class="m-only">
     <div v-if="rows.length" class="m-card-list">
-      <article v-for="r in rows" :key="'mc-'+r.id" class="m-card">
+      <article v-for="r in rows" :key="'mc-'+r.id" class="m-card archive-card-record">
         <div class="m-card-head">
           <div class="m-card-title-wrap">
             <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
-            <h4 class="m-card-title">{{r.name}}</h4>
+            <h4 class="m-card-title"><button type="button" class="archive-card-name" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button></h4>
           </div>
           <span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span>
         </div>
@@ -357,7 +360,7 @@ onMounted(async ()=>{
     <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="甲方" @retry="retry" @clear="q='';load(true)"/>
   </div>
   <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="甲方列表分页"/>
-  <ModalDialog v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" wide :busy="busy" @close="selectedCustomer=null">
+  <DirectoryDetail v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" :busy="busy" @close="selectedCustomer=null">
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
           <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
@@ -412,8 +415,8 @@ onMounted(async ()=>{
           <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
         </div>
     </div>
-  </ModalDialog>
-</div>
+  </DirectoryDetail>
+</DirectoryShell>
 <div v-else class="business-layout">
     <div class="business-list panel">
       <div class="business-list-head"><div><h3>{{section==='projects'?typeTitles[serviceType]:config[section]?.title||'业务管理'}}</h3><p>统一维护业务主数据与关联记录</p></div><input v-model="q" placeholder="搜索名称或编号" @keyup.enter="load"><button class="secondary-button" @click="load">搜索</button></div>
