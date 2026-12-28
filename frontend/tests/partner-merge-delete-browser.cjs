@@ -9,7 +9,9 @@ async function run(){
   for(const [width,writer] of [[1150,true],[375,true],[375,false]]){
    const page=await browser.newPage({viewport:{width,height:820},reducedMotion:'reduce'})
    const rows=[{id:1,name:'来源甲'},{id:2,name:'保留乙'},{id:3,name:'无关联'}]
-   let conflict=true,writes=[]
+   let conflict=true,writes=[],releaseLate,markLate,lateSent=false
+   const lateGate=new Promise(resolve=>releaseLate=resolve)
+   const lateRequested=new Promise(resolve=>markLate=resolve)
    await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','fixture'))
    await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname
@@ -20,6 +22,7 @@ async function run(){
     if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions:writer?['partner:read','partner:write','project:write','contract:write']:['partner:read']})
     const suffix=p.split('/business/partners')[1]
     if(suffix==='')return json(rows.filter(x=>x.name.includes(url.searchParams.get('q')||'')))
+    if(req.method()==='GET'&&suffix==='/2'&&writer&&!lateSent){lateSent=true;markLate();await lateGate}
     if(req.method()==='GET'&&suffix)return json({...rows.find(x=>x.id===Number(suffix.slice(1))),contracts:[],projectCount:suffix==='/1'?1:0})
     if(suffix==='/1/merge'&&req.method()==='POST'){
      assert.deepEqual(req.postDataJSON(),{targetId:2});writes.push('merge')
@@ -36,6 +39,7 @@ async function run(){
     const scope=width<768?'.m-card:visible':'tbody tr:visible'
     await btn('查看详情',page.locator(scope).filter({hasText:name})).click()
    }
+   if(writer){await details('保留乙');await lateRequested}
    await details('来源甲')
    if(!writer){assert.equal(await btn('合并到其他档案').count(),0);assert.equal(await btn('删除档案').count(),0);await page.close();continue}
    await btn('删除档案',active()).click()
@@ -43,6 +47,10 @@ async function run(){
    await btn('取消',active()).click()
    await btn('合并到其他档案',active()).click()
    assert.ok(await btn('确认合并',active()).isDisabled())
+   // Reply to the old detail request only after the new confirmation opens.
+   assert.ok(lateSent);const late=page.waitForResponse(r=>r.url().endsWith('/business/partners/2'));releaseLate();await late;
+   await (await late).finished();
+   assert.ok(await active().getByText('来源甲（#1）',{exact:true}).isVisible())
    await active().getByLabel('查找保留档案').fill('保留乙')
    await btn('查找目标',active()).click()
    await active().getByLabel('要保留的中间人').selectOption('2')
