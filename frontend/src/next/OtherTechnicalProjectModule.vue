@@ -519,7 +519,23 @@ onMounted(async () => {
 
     <section v-if="tab==='projects'" class="panel mp-panel">
       <div class="mp-toolbar">
-        <div class="mp-tools">
+        <div class="mp-tools mp-tools-single">
+          <div class="mp-date-range" role="group" aria-label="交付登记时间范围">
+            <div class="mp-date-box">
+              <DatePicker v-model="deliveryStart" aria-label="交付登记开始日期" placeholder="交付开始日期" :max="deliveryEnd || ''" />
+              <button v-if="deliveryStart" type="button" class="mp-date-x" aria-label="清除交付开始日期" title="清除" @click="deliveryStart=''">×</button>
+            </div>
+            <span class="mp-date-sep">至</span>
+            <div class="mp-date-box">
+              <DatePicker v-model="deliveryEnd" aria-label="交付登记结束日期" placeholder="交付结束日期" :min="deliveryStart || ''" />
+              <button v-if="deliveryEnd" type="button" class="mp-date-x" aria-label="清除交付结束日期" title="清除" @click="deliveryEnd=''">×</button>
+            </div>
+          </div>
+          <select v-model="deliveryFilter" aria-label="交付登记筛选">
+            <option value="">全部交付登记</option>
+            <option value="registered">已登记</option>
+            <option value="unregistered">未登记</option>
+          </select>
           <input v-model="q" aria-label="搜索项目" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
           <select v-model="serviceTypeFilter" class="m-desktop-only" aria-label="服务类型筛选">
             <option value="all">全部服务类型</option>
@@ -531,20 +547,6 @@ onMounted(async () => {
           </select>
           <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
           <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
-        </div>
-        <div class="mp-tools mp-delivery-filters">
-          <select v-model="deliveryFilter" aria-label="交付登记筛选">
-            <option value="">全部交付登记</option>
-            <option value="registered">已登记</option>
-            <option value="unregistered">未登记</option>
-          </select>
-          <div class="mp-date-range" role="group" aria-label="交付登记时间范围">
-            <DatePicker v-model="deliveryStart" aria-label="交付登记开始日期" placeholder="交付开始日期" :max="deliveryEnd || ''" />
-            <span class="mp-date-sep">至</span>
-            <DatePicker v-model="deliveryEnd" aria-label="交付登记结束日期" placeholder="交付结束日期" :min="deliveryStart || ''" />
-            <button v-if="deliveryStart || deliveryEnd" type="button" class="secondary-button mp-date-clear" @click="deliveryStart='';deliveryEnd=''">清除</button>
-          </div>
-          <SearchSelect v-if="can('partner:read')" v-model="partnerFilter" aria-label="中间人筛选" empty-label="全部中间人" preserve-type placeholder="全部中间人" :options="[{id:'none',name:'无中间人'},...(partners).map(p=>({id:String(p.id),name:p.name}))]"/>
         </div>
         <div class="m-only mp-mobile-filter-stack">
           <div class="m-filter-pills" role="tablist" aria-label="项目状态筛选">
@@ -1040,14 +1042,17 @@ onMounted(async () => {
 .mp-tools input,.mp-tools select,.mp-form input,.mp-form select,.mp-form textarea{min-width:0;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:10px 11px;font:inherit;font-size:12px}
 .mp-tools input{min-width:220px}
 .mp-delivery-filters .search-select,.mp-delivery-filters select{max-width:240px}
-.mp-tools.mp-delivery-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
-.mp-delivery-filters>select{flex:0 0 auto;width:auto}
-.mp-delivery-filters :deep(.search-select){flex:0 0 190px;width:190px;max-width:190px}
-.mp-date-range{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto}
-.mp-date-range :deep(.date-picker){width:148px;min-width:148px;flex:0 0 148px}
-.mp-date-range :deep(.dp-trigger){padding:9px 10px;font-size:12px}
+.mp-tools.mp-tools-single{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;width:100%}
+.mp-tools-single>input,.mp-tools-single>select,.mp-tools-single>button{height:36px;box-sizing:border-box;padding-top:0;padding-bottom:0;font-size:12px}
+.mp-tools-single>input{min-width:170px;width:190px;flex:0 1 190px}
+.mp-tools-single>select{flex:0 0 auto;width:auto}
+.mp-date-range{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;flex:0 0 auto;margin-right:auto}
+.mp-date-box{position:relative;display:inline-flex;align-items:center;width:136px;min-width:136px;flex:0 0 136px}
+.mp-date-box :deep(.date-picker){width:100%;min-width:0}
+.mp-date-box :deep(.dp-trigger){height:36px;min-height:36px;padding:0 26px 0 9px;font-size:12px;box-sizing:border-box}
+.mp-date-x{position:absolute;right:24px;top:50%;transform:translateY(-50%);width:18px;height:18px;padding:0;border:0;border-radius:999px;background:var(--erp-subtle);color:var(--erp-muted);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:2}
+.mp-date-x:hover{background:var(--erp-border);color:var(--erp-text)}
 .mp-date-sep{font-size:12px;color:var(--erp-muted);white-space:nowrap}
-.mp-date-clear{padding:8px 10px;font-size:12px;white-space:nowrap}
 .mp-table-wrap{overflow:auto}
 .mp-table :is(th,td):last-child{position:sticky;right:0;z-index:1;box-shadow:-1px 0 var(--erp-border);text-align:center}
 .mp-table td:last-child{background:var(--erp-surface)}
