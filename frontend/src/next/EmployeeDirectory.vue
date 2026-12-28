@@ -1,4 +1,6 @@
 <script setup>
+import {useDirectoryPage} from './useDirectoryPage'
+import DirectoryEmpty from './DirectoryEmpty.vue'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {api,downloadEmployeeDocument} from './api'
 import FormDialog from './FormDialog.vue'
@@ -8,19 +10,11 @@ import TablePager from './TablePager.vue'
 const props=defineProps({permissions:{type:Array,default:()=>[]},destination:Object})
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const canEdit=computed(()=>props.permissions.includes('employee:write'))
-const rows=ref([]),q=ref(''),type=ref(''),loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
-const page=ref(1),pageSize=ref(20)
-const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return rows.value.slice(start,start+pageSize.value)})
-watch(pageSize,()=>{page.value=1})
-watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
+const q=ref(''),type=ref(''),busy=ref(false),error=ref(''),notice=ref('')
+const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/employees',()=>({q:q.value,type:type.value}))
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({})
 const labels={operator:'操作员',engineer:'工程师'},genders={male:'男',female:'女'}
 const blank=()=>({fullName:'',gender:'',age:'',employeeType:'operator',idNumber:'',phone:'',certificateNo:'',extraFields:[],documents:[],certificateFiles:[],identityFiles:[]})
-async function load(resetPage=false){
- loading.value=true;error.value=''
- try{rows.value=await api('/business/employees?q='+encodeURIComponent(q.value)+'&type='+encodeURIComponent(type.value));if(resetPage)page.value=1}
- catch(e){error.value=e.message}finally{loading.value=false}
-}
 async function removeEmployee(record){
  if(!canEdit.value||busy.value||loading.value)return
  const summary=[
@@ -39,9 +33,12 @@ async function removeEmployee(record){
   await load()
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
+let detailSeq=0
+onBeforeUnmount(()=>{detailSeq++})
 async function show(id,event){
+ const seq=++detailSeq
  origin.value=event?.currentTarget?.getBoundingClientRect()||null
- try{error.value='';detail.value=await api('/business/employees/'+id)}catch(e){error.value=e.message}
+ try{error.value='';const row=await api('/business/employees/'+id);if(seq===detailSeq&&String(row.id)===String(id))detail.value=row}catch(e){if(seq===detailSeq)error.value=e.message}
 }
 function edit(record=null){
  error.value='';notice.value=''
@@ -89,7 +86,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
 </script>
 <template>
 <section class="panel employee-page">
- <div class="employee-toolbar"><div><h3>员工列表 <span class="muted">· {{rows.length}} 人</span></h3><p>现场操作员与工程师的制文资料档案。</p></div>
+ <div class="employee-toolbar"><div><h3>员工列表 <span class="muted">· {{totalRows}} 人</span></h3><p>现场操作员与工程师的制文资料档案。</p></div>
  <div class="employee-actions">
   <select v-model="type" aria-label="员工类型" @change="load(true)"><option value="">全部类型</option><option value="operator">操作员</option><option value="engineer">工程师</option></select>
   <input v-model="q" aria-label="搜索员工" placeholder="搜索姓名、手机或证书编号" @keyup.enter="load(true)">
@@ -98,11 +95,11 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  </div></div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="employee-table"><thead><tr><th>姓名</th><th>性别</th><th>年龄</th><th>类型</th><th>手机号码</th><th>证书编号</th><th class="employee-col-action">操作</th></tr></thead>
- <tbody><tr v-for="r in pagedRows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b class="employee-ellipsis" :title="r.full_name">{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
- <div v-if="!rows.length" class="employee-empty"><b>{{loading?'正在加载…':'暂无员工记录'}}</b><p v-if="!loading&&canEdit">点击右上角「新建员工」添加第一份档案。</p></div></div>
+ <tbody><tr v-for="r in rows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b class="employee-ellipsis" :title="r.full_name">{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
+ <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
-   <article v-for="r in pagedRows" :key="'me-'+r.id" class="m-card">
+   <article v-for="r in rows" :key="'me-'+r.id" class="m-card">
     <div class="m-card-head">
      <div class="m-card-title-wrap"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><h4 class="m-card-title">{{r.full_name}}</h4></div>
      <span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span>
@@ -115,9 +112,9 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
     <div class="m-card-actions"><button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></div>
    </article>
   </div>
-  <div v-else class="employee-empty"><b>{{loading?'正在加载…':'暂无员工记录'}}</b><p v-if="!loading&&canEdit">点击上方「＋ 新建」添加第一份档案。</p></div>
+  <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/>
  </div>
- <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="员工列表分页"/>
+ <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="员工列表分页"/>
 </section>
 <ModalDialog v-if="detail" :title="detail.full_name+' · 员工档案'" :origin="origin" wide :busy="busy" @close="detail=null">
  <div class="employee-detail">
@@ -130,7 +127,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p>
  </div>
 </ModalDialog>
-<FormDialog v-if="editor" :title="editor.id?'编辑员工':'新建员工'" :steps="['基本信息','证书与身份证附件','其他资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
+<FormDialog :draft="form" v-if="editor" :title="editor.id?'编辑员工':'新建员工'" :steps="['基本信息','证书与身份证附件','其他资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="close">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
   <label>姓名<input v-model.trim="form.fullName" required maxlength="200"></label>

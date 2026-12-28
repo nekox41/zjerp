@@ -54,6 +54,8 @@ class ProjectMultiServiceTest {
             assertTrue(codes.get(0).get("project_no").toString().matches("ZJXF[0-9]{6}JC[0-9]+"));
             assertTrue(codes.get(1).get("project_no").toString().matches("ZJXF[0-9]{6}PD[0-9]+"));
             assertEquals(1,f.business.projects(codes.get(1).get("project_no").toString(),"",PD,"maintenance","","",f.user).size());
+            var bySecondary=f.business.projectsPage(codes.get(1).get("project_no").toString(),"",PD,"maintenance","","","","",f.user,1,1);
+            assertEquals(1L,bySecondary.get("total"));assertEquals(1,((List<?>)bySecondary.get("items")).size());
             assertThrows(ResponseStatusException.class,()->f.create(b));assertEquals(1,f.count("erp_project"));
             assertThrows(ResponseStatusException.class,()->f.post(id,null));assertThrows(ResponseStatusException.class,()->f.post(id,PG));
             f.post(id,JC);f.post(id,JC);
@@ -63,9 +65,14 @@ class ProjectMultiServiceTest {
             assertEquals(1,pending.size());assertEquals(0L,pending.get(0).get("delivery_count"));
             assertEquals(1,f.business.projects("","","","maintenance","unregistered","",f.user).size());
             assertEquals(0,f.business.projects("","","","maintenance","registered","",f.user).size());
+            assertEquals(1L,f.business.projectsPage("","",PD,"maintenance","unregistered","","","",f.user,1,20).get("total"));
+            assertEquals(0L,f.business.projectsPage("","",PD,"maintenance","registered","","","",f.user,1,20).get("total"));
+            assertEquals(1L,f.business.projectsPage("","","","maintenance","unregistered","","","",f.user,1,20).get("total"));
             var dated=""+f.db.queryForObject("SELECT registered_on FROM erp_project_delivery LIMIT 1",java.sql.Date.class);
             assertEquals(1,f.business.projects("","",JC,"maintenance","registered",dated,dated,"",f.user).size());
             assertEquals(0,f.business.projects("","",PD,"maintenance","",dated,dated,"",f.user).size());
+            assertEquals(1L,f.business.projectsPage("","",JC,"maintenance","registered",dated,dated,"",f.user,1,20).get("total"));
+            assertEquals(0L,f.business.projectsPage("","",PD,"maintenance","",dated,dated,"",f.user,1,20).get("total"));
             assertEquals("in_progress",f.business.project(id).get("status"));
             assertThrows(ResponseStatusException.class,()->f.tx.execute(s->f.business.updateProject(id,Map.of("status","completed"),f.user)));
             f.tx.execute(s->f.append.append(id,Map.of("serviceTypes",List.of(PG)),f.user));

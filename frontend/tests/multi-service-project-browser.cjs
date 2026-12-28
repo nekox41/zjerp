@@ -24,17 +24,17 @@ async function run(){
     const b=req.postDataJSON();requests.push(b)
     p={id:41,name:b.name,area_sqm:b.areaSqm,service_type:JC,project_no:code[JC],status:'planned',service_types:b.serviceTypes.join(','),
        serviceNumbers:b.serviceTypes.map(t=>({service_type:t,project_no:code[t]})),contracts:[],logs:[]}
-    p.service_number_json=JSON.stringify(p.serviceNumbers)
+    p.service_number_json=JSON.stringify(p.serviceNumbers);p.service_total=b.serviceTypes.length;p.registered_service_total=0;p.delivery_count=0
     return json(p)
    }
    if(x==='/business/projects')return json(p?[p]:[])
-   if(x==='/business/projects/page')return json({items:p?[p]:[],total:p?1:0})
+   if(x==='/business/projects/page')return json({items:p?[p]:[],total:p?1:0,page:1,pageSize:Number(u.searchParams.get('pageSize')||20)})
    if(x==='/business/projects/41')return json(p)
    if(x==='/business/projects/41/deliveries'){
     if(req.method()==='POST'){
      const entry=JSON.parse(req.postDataBuffer().toString().split('application/json\r\n\r\n')[1].split('\r\n--')[0])
      deliveries.push({id:deliveries.length+1,title:entry.title,report_no:entry.reportNo,service_type:entry.serviceType,registered_on:'2026-12-28'})
-     p.status=deliveries.length===2?'completed':'in_progress';p.progress=deliveries.length===2?100:0
+     p.status=deliveries.length===2?'completed':'in_progress';p.progress=deliveries.length===2?100:0;p.registered_service_total=deliveries.length;p.delivery_count=deliveries.length
      return json({id:deliveries.length})
     }
     return json(deliveries)

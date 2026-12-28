@@ -248,7 +248,7 @@ onMounted(async ()=>{
   <PartnerDirectory v-if="tab==='partners'" :permissions="props.permissions" @navigate="id=>emit('navigate','business','contracts',id)" />
 
   <div v-if="tab==='links'" class="pm-layout">
-    <div class="pm-panel"><h3>合同介绍来源与分成</h3><FormDialog v-if="(can('contract:write')&&can('partner:read'))" title="关联合同中间人" :steps="['合同与分成']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
+    <div class="pm-panel"><h3>合同介绍来源与分成</h3><FormDialog :draft="linkForm" @discard="linkForm=$event" v-if="(can('contract:write')&&can('partner:read'))" title="关联合同中间人" :steps="['合同与分成']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkPartner())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同<SearchSelect v-model="linkForm.contractId" @change="openContractDetail(Number(linkForm.contractId))" required empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
@@ -260,7 +260,7 @@ onMounted(async ()=>{
 </form></template></FormDialog><p class="pm-note">一个合作方可以关联多份合同；每份合同可记录多个合作方，分成比例合计不得超过 100%。这里只记录约定比例，不登记实际付款。</p>
         <div v-if="contractDetail?.partners?.length" class="pm-contract"><b>合作方与分成</b><div v-for="p in contractDetail.partners" :key="p.id" class="pm-file"><span>{{p.name}} · {{p.share_percent}}%</span><button v-if="can('contract:write')" type="button" :disabled="busy" @click="unlinkPartner(p.id)">解除关联</button></div></div>
     <div class="pm-divider"></div>
-    <h3>合同与项目关联</h3><FormDialog v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
+    <h3>合同与项目关联</h3><FormDialog :draft="projectLink" @discard="projectLink=$event" v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同<SearchSelect v-model="projectLink.contractId" @change="openContractDetail(Number(projectLink.contractId))" required empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
@@ -300,7 +300,7 @@ onMounted(async ()=>{
     </div>
   </div>
 
-  <div v-if="tab==='leadership'" class="pm-panel"><h3>项目负责人及技术负责人</h3><FormDialog title="分配项目人员" :steps="['负责人']" :busy="busy" :error="error" @clear-error="error=''">
+  <div v-if="tab==='leadership'" class="pm-panel"><h3>项目负责人及技术负责人</h3><FormDialog :draft="leadership" @discard="leadership=$event" title="分配项目人员" :steps="['负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveLeadership())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目<SearchSelect v-model="leadership.projectId" @change="loadLeadership(Number(leadership.projectId))" required empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
@@ -313,7 +313,7 @@ onMounted(async ()=>{
   <div v-if="tab==='maintenance'" class="pm-layout">
     <div class="pm-panel"><h3>选择维护保养项目</h3><div class="pm-list"><button v-for="p in maintenanceProjects" :key="p.id" @click="openMaintenance(p.id)" :class="{selected:String(maintenanceForm.projectId)===String(p.id)}"><b>{{p.name}}</b><small>{{p.project_no}} · {{p.customer_name}}</small></button></div></div>
     <div class="pm-panel" v-if="maintenance">
-      <h3>维保项目状态</h3><div class="pm-contract"><b>当前合同：{{maintenance.current_contract_no||'未指定'}}</b><small>合同上传：{{maintenance.honeybee_contract_uploaded?'已完成':'未完成'}} · 小蜜蜂项目：{{maintenance.honeybee_project_created?'已建立':'未建立'}}</small><small>项目资料：{{maintenance.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[maintenance.public_card_status]||'未开始'}}</small><small v-if="maintenance.notes">{{maintenance.notes}}</small></div><button class="secondary-button" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId))">返回项目档案</button><FormDialog v-if="(can('maintenance:write'))" title="编辑维保状态" :steps="['维保状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
+      <h3>维保项目状态</h3><div class="pm-contract"><b>当前合同：{{maintenance.current_contract_no||'未指定'}}</b><small>合同上传：{{maintenance.honeybee_contract_uploaded?'已完成':'未完成'}} · 小蜜蜂项目：{{maintenance.honeybee_project_created?'已建立':'未建立'}}</small><small>项目资料：{{maintenance.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[maintenance.public_card_status]||'未开始'}}</small><small v-if="maintenance.notes">{{maintenance.notes}}</small></div><button class="secondary-button" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId))">返回项目档案</button><FormDialog :draft="maintenanceForm" @discard="maintenanceForm=$event" v-if="(can('maintenance:write'))" title="编辑维保状态" :steps="['维保状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveMaintenance())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <fieldset :disabled="!can('maintenance:write')" class="wide" style="display:contents">
@@ -328,7 +328,7 @@ onMounted(async ()=>{
       <div class="pm-divider"></div><h3>年度维保合同续签</h3>
       <p class="pm-note">续签合同沿用原项目，合同不再单独维护状态和服务日期；维保服务期限统一在项目工作台维护。</p>
       <button v-if="maintenance.contractHistory?.length&&can('maintenance:write')&&can('contract:write')" type="button" class="primary" :disabled="busy||renewalReserving" @click="beginRenewal">{{renewalReserving?'正在预留编号…':'＋ 新建续签合同'}}</button>
-      <FormDialog v-if="renewalOpen" title="新建续签合同" :steps="['合同信息','附件与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建续签" auto-open @close="closeRenewal">
+      <FormDialog :draft="[renewalForm,renewalFiles]" v-if="renewalOpen" title="新建续签合同" :steps="['合同信息','附件与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建续签" auto-open @close="closeRenewal">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>createRenewal())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>系统合同编号<input :value="renewalReservation?.number||''" disabled></label>
@@ -360,7 +360,7 @@ onMounted(async ()=>{
           <p v-if="!renewalHistoryDetail.files?.length" class="pm-note">此合同暂无附件；请在「合同与项目关联」中上传本年度维保卡。</p>
         </div>
       </div>
-      <div class="pm-divider"></div><h3>维护日期与现场人员（按需登记）</h3><FormDialog v-if="can('maintenance:write')" title="登记维护记录" :steps="['维护记录']" :busy="busy" :error="error" @clear-error="error=''">
+      <div class="pm-divider"></div><h3>维护日期与现场人员（按需登记）</h3><FormDialog :draft="visitForm" @discard="visitForm=$event" v-if="can('maintenance:write')" title="登记维护记录" :steps="['维护记录']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>addMaintenanceVisit())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>维护日期<DatePicker v-model="visitForm.visitDate" aria-label="维护日期" required /></label>

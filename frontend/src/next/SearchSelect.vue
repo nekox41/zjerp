@@ -139,7 +139,7 @@ function open(value){
  positionList()
 }
 function onKeydown(event){
- if(event.isComposing)return
+ if(event.isComposing||event.keyCode===229)return
  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
   event.preventDefault()
   if(!opened.value)open('')

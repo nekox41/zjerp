@@ -1,4 +1,6 @@
 <script setup>
+import {useDirectoryPage} from './useDirectoryPage'
+import DirectoryEmpty from './DirectoryEmpty.vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -29,10 +31,7 @@ let disposed=false
 const error = ref('')
 const notice = ref('')
 const q = ref('')
-const customerPage=ref(1),customerPageSize=ref(20)
-const pagedCustomerRows=computed(()=>{const start=(customerPage.value-1)*customerPageSize.value;return rows.value.slice(start,start+customerPageSize.value)})
-watch([q,section,customerPageSize],()=>{customerPage.value=1})
-watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/customerPageSize.value));if(customerPage.value>max)customerPage.value=max})
+const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load:loadCustomers,turn,resize,retry}=useDirectoryPage('/business/customers',()=>({q:q.value}))
 const employees = ref([])
 const identities = ref([])
 const projectLogs = ref([])
@@ -75,7 +74,7 @@ const forms = {
   project: ref({name:'',customerId:'',contractId:'',managerEmployeeId:'',technicalLeadEmployeeId:'',plannedStart:'',plannedEnd:'',description:''}),
   amendment: ref({amendmentNo:'',title:'',changeSummary:'',revisedAmount:'',effectiveOn:''})
 }
-const rows = ref([])
+
 watch(()=>[forms.contract.value.customerId,forms.contract.value.serviceType],()=>{forms.contract.value.existingProjectId=''})
 const customerTypeNames={enterprise:'企业',government:'政府 / 事业单位',individual:'个人'}
 const customerStatusNames={active:'正常',disabled:'已停用'}
@@ -92,22 +91,19 @@ const config=computed(()=>Object.fromEntries(Object.entries(allConfig).filter(([
 function ensureSection(){
   if(!config.value[section.value])section.value=Object.keys(config.value)[0]||'customers'
 }
-async function load() {
-  error.value=''; notice.value=''
-  try {
-    ensureSection()
-    if(section.value==='employees'||section.value==='contracts'||section.value==='projects')return
-    const [e,c,ct,p,ids] = await Promise.all([
-      can('employee:read')?api('/business/employees'):Promise.resolve([]),
-      can('customer:read')?api('/business/customers'):Promise.resolve([]),
-      can('contract:read')?api('/business/contracts'):Promise.resolve([]),
-      can('project:read')?api('/business/projects'):Promise.resolve([]),
-      can('identity:read')?api('/admin/identities'):Promise.resolve([])
-    ])
-    employees.value=e; customers.value=c; contracts.value=ct; projects.value=p; identities.value=ids
-    const cfg=config.value[section.value]
-    rows.value=cfg ? await api('/business'+cfg.endpoint+'?q='+encodeURIComponent(q.value)+(section.value==='projects'?'&serviceType='+encodeURIComponent(serviceType.value):'')) : []
-  } catch(e) { error.value=e.message }
+async function load(reset=false){
+  ensureSection()
+  if(section.value==='customers'&&can('customer:read')){
+    return loadCustomers(reset)
+  }
+}
+const auxError=ref('')
+let auxSeq=0
+async function loadCustomerAux(){
+  const seq=++auxSeq
+  auxError.value=''
+  try{const result=can('employee:read')?await api('/business/employees'):[];if(seq===auxSeq&&!disposed)employees.value=result}
+  catch(e){if(seq===auxSeq&&!disposed)auxError.value=e.message}
 }
 const initialForms=Object.fromEntries(Object.entries(forms).map(([k,v])=>[k,{...v.value}]))
 async function releaseProjectReservation(reservation=projectReservation.value){
@@ -175,10 +171,14 @@ async function submit(kind) {
     if(kind==='project') await openProject(created.id)
   } catch(e) { error.value=e.message } finally { busy.value=false }
 }
+let detailSeq=0
 async function openCustomer(id,event) {
+  const seq=++detailSeq
   if(event?.currentTarget?.getBoundingClientRect)customerOrigin.value=event.currentTarget.getBoundingClientRect()
   try {
-    selectedCustomer.value=await api('/business/customers/'+id)
+    const record=await api('/business/customers/'+id)
+    if(seq!==detailSeq||disposed||String(record.id)!==String(id))return
+    selectedCustomer.value=record
     contacts.value=selectedCustomer.value.contacts||[]
     customerEditForm.value={
       name:selectedCustomer.value.name||'',creditCode:selectedCustomer.value.credit_code||'',
@@ -188,7 +188,7 @@ async function openCustomer(id,event) {
       notes:selectedCustomer.value.notes||''
     }
     customerEditOpen.value=false
-  } catch(e){error.value=e.message}
+  } catch(e){if(seq===detailSeq&&!disposed)error.value=e.message}
 }
 async function saveCustomer(){
   if(!selectedCustomer.value)return
@@ -260,7 +260,7 @@ async function saveProject(){
     projectEditOpen.value=false;notice.value='项目档案已更新'
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
-watch(section,()=>{q.value='';load()})
+watch(section,()=>{q.value='';if(section.value==='customers')void loadCustomerAux();load(true)})
 watch(()=>props.permissions,()=>{ensureSection();load()})
 watch([section,()=>props.permissions],()=>{
  if(!setMobileTopbarAction)return
@@ -270,10 +270,11 @@ watch([section,()=>props.permissions],()=>{
   setMobileTopbarAction(null)
  }
 },{immediate:true})
-onBeforeUnmount(()=>{disposed=true;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
+onBeforeUnmount(()=>{disposed=true;++auxSeq;if(section.value==='customers')setMobileTopbarAction?.(null);if(projectReservation.value?.id)void releaseProjectReservation(projectReservation.value)})
 onMounted(async ()=>{
   const target=props.destination
   if(target?.section&&config.value[target.section])section.value=target.section
+  if(section.value==='customers')void loadCustomerAux()
   await load()
   if(!target?.id||section.value!==target.section)return
   if(section.value==='customers')await openCustomer(target.id)
@@ -288,12 +289,13 @@ onMounted(async ()=>{
   <MaintenanceProjectModule v-else-if="section==='projects'&&serviceType==='maintenance'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <OtherTechnicalProjectModule v-else-if="section==='projects'" :permissions="permissions" :destination="destination" @navigate="(...args)=>emit('navigate',...args)"/>
   <div v-else-if="section==='customers'" class="panel customer-page">
+  <p v-if="auxError" class="muted" role="status">员工候选加载失败。<button @click="loadCustomerAux">重试候选</button></p>
   <div class="customer-toolbar">
-    <div><h3>甲方列表 <span class="muted">· {{rows.length}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>
+    <div><h3>甲方列表 <span class="muted">· {{totalRows}} 家</span></h3><p>集中维护甲方主体、联系方式及关联业务资料。</p></div>
     <div class="customer-actions">
       <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
       <button type="button" class="secondary-button" @click="load">搜索</button>
-      <FormDialog v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog :draft="forms.customer.value" @discard="forms.customer.value=$event" v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('customer'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>甲方名称<input v-model="forms.customer.value.name" required></label>
@@ -314,7 +316,7 @@ onMounted(async ()=>{
     <table class="customer-table">
       <thead><tr><th>甲方名称</th><th>统一社会信用代码</th><th>类型</th><th>联系电话</th><th>负责人</th><th>联系人</th><th>关联合同</th><th>状态</th><th class="customer-col-action">操作</th></tr></thead>
       <tbody>
-        <tr v-for="r in pagedCustomerRows" :key="r.id">
+        <tr v-for="r in rows" :key="r.id">
           <td><div class="customer-name" :title="r.name"><span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span><div class="customer-name-text"><b>{{r.name}}</b><small>{{r.customer_code||'未分配编号'}}</small></div></div></td>
           <td class="customer-ellipsis" :title="r.credit_code||''">{{r.credit_code||'—'}}</td>
           <td>{{customerTypeNames[r.customer_type]||'其他'}}</td>
@@ -327,11 +329,11 @@ onMounted(async ()=>{
         </tr>
       </tbody>
     </table>
-    <div v-if="!rows.length" class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击右上角「新建甲方」添加第一家客户。</p></div>
+    <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="甲方" @retry="retry" @clear="q='';load(true)"/>
   </div>
   <div class="m-only">
     <div v-if="rows.length" class="m-card-list">
-      <article v-for="r in pagedCustomerRows" :key="'mc-'+r.id" class="m-card">
+      <article v-for="r in rows" :key="'mc-'+r.id" class="m-card">
         <div class="m-card-head">
           <div class="m-card-title-wrap">
             <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
@@ -350,14 +352,14 @@ onMounted(async ()=>{
         </div>
       </article>
     </div>
-    <div v-else class="customer-empty"><b>暂无甲方记录</b><p v-if="can('customer:write')">点击上方「＋ 新建」添加第一家客户。</p></div>
+    <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="甲方" @retry="retry" @clear="q='';load(true)"/>
   </div>
-  <TablePager v-model:page="customerPage" v-model:page-size="customerPageSize" :total="rows.length" label="甲方列表分页"/>
+  <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="甲方列表分页"/>
   <ModalDialog v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" wide :busy="busy" @close="selectedCustomer=null">
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
           <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
-          <FormDialog v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
+          <FormDialog :draft="customerEditForm" v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveCustomer())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>甲方名称<input v-model="customerEditForm.name" required></label>
@@ -380,7 +382,7 @@ onMounted(async ()=>{
             <button v-if="can('customer:write')" type="button" class="secondary-button" @click="editContact(x)">编辑</button>
             <button v-if="can('customer:write')" type="button" class="secondary-button" @click="deleteContact(x)">删除</button>
           </div>
-          <FormDialog v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null">
+          <FormDialog :draft="contactEdit" v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveContact())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <h4>编辑联系人</h4>
@@ -394,7 +396,7 @@ onMounted(async ()=>{
 <button type="button" class="secondary-button" @click="editingContactId=null">取消</button>
 </div>
 </form></template></FormDialog>
-          <FormDialog v-if="can('customer:write')" title="添加联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''">
+          <FormDialog :draft="forms.contact.value" @discard="forms.contact.value=$event" v-if="can('customer:write')" title="添加联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>submit('contact'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>联系人姓名<input v-model="forms.contact.value.name" required></label>
@@ -405,7 +407,7 @@ onMounted(async ()=>{
 <button class="primary-button">添加联系人</button>
 </div>
 </form></template></FormDialog>
-          <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :projects="projects" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
+          <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
         </div>
     </div>
   </ModalDialog>
@@ -424,7 +426,7 @@ onMounted(async ()=>{
     </div>
     <div class="business-forms panel">
       <template v-if="section==='contracts'">
-        <h3 v-if="can('contract:write')">新增合同</h3><FormDialog v-if="can('contract:write')" title="新建合同" :steps="['合同基本信息','金额与履行日期','负责人、项目与原件']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存合同">
+        <h3 v-if="can('contract:write')">新增合同</h3><FormDialog :draft="[forms.contract.value,contractFile]" @discard="forms.contract.value=$event[0];contractFile=$event[1]" v-if="can('contract:write')" title="新建合同" :steps="['合同基本信息','金额与履行日期','负责人、项目与原件']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存合同">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('contract'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同编号<input v-model="forms.contract.value.contractNo" required></label>
@@ -446,7 +448,7 @@ onMounted(async ()=>{
 </div>
 </form></template></FormDialog><div v-if="selectedContract" class="related-card">
           <div class="section-heading"><h4>合同详情 · {{selectedContract.contract_no}}</h4><button v-if="can('contract:write')" class="secondary-button" @click="contractEditOpen=!contractEditOpen">{{contractEditOpen?'收起编辑':'编辑合同'}}</button></div>
-          <FormDialog v-if="contractEditOpen" title="编辑合同" :steps="['基本信息','金额与日期','负责人和状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="contractEditOpen=false">
+          <FormDialog :draft="contractEditForm" v-if="contractEditOpen" title="编辑合同" :steps="['基本信息','金额与日期','负责人和状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="contractEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveContract())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同名称<input v-model="contractEditForm.title" required></label>
@@ -462,7 +464,7 @@ onMounted(async ()=>{
 <label>备注<input v-model="contractEditForm.notes"></label>
 <button class="primary-button" :disabled="busy">保存合同资料</button>
 </div>
-</form></template></FormDialog><p>{{selectedContract.title}} · {{selectedContract.customer_name}}</p><p>合同金额：{{selectedContract.amount}} {{selectedContract.currency}}</p><div class="report-actions"><button v-if="can('customer:read')" class="secondary-button" @click="emit('navigate','business','customers',selectedContract.customer_id)">甲方档案</button><button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selectedContract.id)">合同关联与附件</button></div><h4 v-if="can('project:read')">关联合同项目</h4><div v-if="can('project:read')" v-for="p in selectedContract.projects||[]" :key="p.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','projects',p.id,p.service_type)">{{p.project_no}} · {{p.name}}</button></div><h4>合同变更</h4><p v-for="x in contractAmendments" :key="x.id" class="log-line">{{x.amendment_no}} · {{x.title}} · {{x.previous_amount}} → {{x.revised_amount}} · {{x.status}}</p><FormDialog v-if="can('contract:write')" title="登记合同变更" :steps="['变更信息','变更内容']" :busy="busy" :error="error" @clear-error="error=''">
+</form></template></FormDialog><p>{{selectedContract.title}} · {{selectedContract.customer_name}}</p><p>合同金额：{{selectedContract.amount}} {{selectedContract.currency}}</p><div class="report-actions"><button v-if="can('customer:read')" class="secondary-button" @click="emit('navigate','business','customers',selectedContract.customer_id)">甲方档案</button><button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selectedContract.id)">合同关联与附件</button></div><h4 v-if="can('project:read')">关联合同项目</h4><div v-if="can('project:read')" v-for="p in selectedContract.projects||[]" :key="p.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','projects',p.id,p.service_type)">{{p.project_no}} · {{p.name}}</button></div><h4>合同变更</h4><p v-for="x in contractAmendments" :key="x.id" class="log-line">{{x.amendment_no}} · {{x.title}} · {{x.previous_amount}} → {{x.revised_amount}} · {{x.status}}</p><FormDialog :draft="forms.amendment.value" @discard="forms.amendment.value=$event" v-if="can('contract:write')" title="登记合同变更" :steps="['变更信息','变更内容']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>submit('amendment'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>变更编号<input v-model="forms.amendment.value.amendmentNo" required></label>
@@ -479,7 +481,7 @@ onMounted(async ()=>{
       <template v-else-if="section==='projects'">
         <h3 v-if="can('project:write')">新增项目</h3>
         <button v-if="can('project:write')" type="button" class="primary-button" :disabled="projectReserving||busy" @click="beginProjectCreate">{{projectReserving?'正在预留编号…':'＋ 新建项目'}}</button>
-        <FormDialog v-if="projectCreateOpen" title="新建项目" :steps="['项目基本信息','人员与计划日期']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="closeProjectCreate">
+        <FormDialog :draft="forms.project.value" v-if="projectCreateOpen" title="新建项目" :steps="['项目基本信息','人员与计划日期']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="closeProjectCreate">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('project'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目编号<input :value="projectReservation?.number||''" disabled></label>
@@ -498,7 +500,7 @@ onMounted(async ()=>{
 </form></template></FormDialog>
         <div v-if="selectedProject" class="related-card">
           <div class="section-heading"><h4>{{selectedProject.name}} · 项目档案</h4><button v-if="can('project:write')" class="secondary-button" @click="projectEditOpen=!projectEditOpen">{{projectEditOpen?'收起编辑':'编辑项目'}}</button></div>
-          <FormDialog v-if="projectEditOpen" title="编辑项目" :steps="['项目与负责人','计划与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="projectEditOpen=false">
+          <FormDialog :draft="projectEditForm" v-if="projectEditOpen" title="编辑项目" :steps="['项目与负责人','计划与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="projectEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目名称<input v-model="projectEditForm.name" required></label>

@@ -1,8 +1,9 @@
 <script setup>
 import {computed,nextTick,onBeforeUnmount,onMounted,provide,readonly,ref,watch} from 'vue'
+import {copyDraft,equalDraft,registerFormGuard} from './form-draft.mjs'
 import ModalDialog from './ModalDialog.vue'
-const props=defineProps({title:{type:String,required:true},trigger:String,steps:{type:Array,default:()=>['填写资料']},autoOpen:Boolean,busy:Boolean,error:String,saveLabel:{type:String,default:'保存'},disabled:Boolean})
-const emit=defineEmits(['close','clear-error'])
+const props=defineProps({title:{type:String,required:true},trigger:String,steps:{type:Array,default:()=>['填写资料']},autoOpen:Boolean,busy:Boolean,error:String,saveLabel:{type:String,default:'保存'},disabled:Boolean,draft:{default:undefined}})
+const emit=defineEmits(['close','clear-error','discard'])
 const opened=ref(false),step=ref(0),origin=ref(null),body=ref(null),errorEl=ref(null),saving=ref(false),localError=ref(''),direction=ref('forward')
 const last=computed(()=>step.value===props.steps.length-1)
 const waiting=computed(()=>props.busy||saving.value)
@@ -10,17 +11,33 @@ provide('wizard-step',readonly(step))
 const form=()=>body.value?.querySelector('form')
 const submitter=()=>form()?.querySelector('button:not([type]),button[type="submit"],input[type="submit"]')
 const submitDisabled=ref(false)
-let observer
+const modal=ref(null)
+let baseline,observer,removeGuard
+const transientDrafts=new Set()
+provide('wizard-transient-draft',readDirty=>{transientDrafts.add(readDirty);return ()=>transientDrafts.delete(readDirty)})
+function isDirty(){return opened.value && ((props.draft!==undefined && !equalDraft(baseline,props.draft)) || [...transientDrafts].some(readDirty=>readDirty()))}
+function beforeClose(){
+ if(waiting.value)return false
+ if(isDirty()){
+  if(!window.confirm('放弃未保存的修改？取消可继续填写。'))return false
+  emit('discard',baseline)
+ }
+ return true
+}
 function syncDisabled(){const btn=submitter();submitDisabled.value=!btn||btn.matches(':disabled')}
 async function open(event){
  if(opened.value)return
  const trigger=event?.currentTarget||document.activeElement
  origin.value=(event&&typeof event.width==='number'&&typeof event.x==='number'?event:trigger?.getBoundingClientRect?.())||null
  step.value=0;direction.value='forward';localError.value='';emit('clear-error');opened.value=true
- await nextTick();syncDisabled()
+ await nextTick()
+ if(!body.value||!opened.value)return
+ baseline=copyDraft(props.draft)
+ removeGuard=registerFormGuard(()=>({dirty:isDirty(),busy:waiting.value}))
+ syncDisabled()
  if(body.value){observer?.disconnect();observer=new MutationObserver(syncDisabled);observer.observe(body.value,{subtree:true,attributes:true,attributeFilter:['disabled'],childList:true})}
 }
-function close(){if(waiting.value)return;observer?.disconnect();opened.value=false;emit('close')}
+function close(){if(waiting.value)return;observer?.disconnect();removeGuard?.();opened.value=false;baseline=undefined;emit('close')}
 function controls(){return [...(form()?.querySelectorAll('input,select,textarea')||[])]}
 function focusInvalid(el){
  const n=Number(el.closest('[data-wizard-step]')?.dataset.wizardStep||0)
@@ -55,14 +72,20 @@ async function finish(action){
 watch([localError,()=>props.error],async([a,b])=>{
  if(a||b){await nextTick();errorEl.value?.scrollIntoView?.({block:'nearest',behavior:'smooth'})}
 })
-defineExpose({open})
+function onEnter(e){
+ if(last.value||e.defaultPrevented||e.isComposing||e.keyCode===229)return
+ const el=e.target
+ if(el.tagName!=='INPUT'||['file','checkbox','radio','button','submit'].includes(el.type)||el.getAttribute('role')==='combobox'||el.getAttribute('aria-expanded')==='true'||el.getAttribute('aria-haspopup')==='dialog')return
+ e.preventDefault();go(step.value+1)
+}
+defineExpose({open,isDirty,confirmLeave:beforeClose})
 onMounted(()=>{if(props.autoOpen)open()})
-onBeforeUnmount(()=>observer?.disconnect())
+onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
 </script>
 <template>
  <button v-if="!autoOpen" type="button" class="primary-button wizard-trigger" :disabled="disabled||busy" @click="open"><span aria-hidden="true">＋</span>{{trigger||title}}</button>
- <ModalDialog v-if="opened" :title="title" :busy="waiting" :origin="origin" :stepped="steps.length>1" wide @close="close">
-  <div ref="body" class="wizard-body" :class="direction" @keydown.enter.capture="e=>{if(!last&&e.target.tagName==='INPUT'&&e.target.type!=='file'&&e.target.getAttribute('aria-expanded')!=='true'){e.preventDefault();go(step+1)}}">
+ <ModalDialog ref="modal" :before-close="beforeClose" v-if="opened" :title="title" :busy="waiting" :origin="origin" :stepped="steps.length>1" wide @close="close">
+  <div ref="body" class="wizard-body" :class="direction" @keydown.enter="onEnter">
    <slot :step="step" :finish="finish"/>
   </div>
   <p v-if="localError||error" ref="errorEl" class="wizard-error" role="alert">{{localError||error}}</p>
@@ -80,7 +103,7 @@ onBeforeUnmount(()=>observer?.disconnect())
     <div v-else class="wizard-footer-left"></div>
    <div class="wizard-footer-right">
     <button v-if="step>0" type="button" class="secondary-button wizard-nav-btn" :disabled="waiting" @click="go(step-1)">← 上一步</button>
-    <button type="button" class="secondary-button wizard-nav-btn" :disabled="waiting" @click="close">取消</button>
+    <button type="button" class="secondary-button wizard-nav-btn" :disabled="waiting" @click="modal?.requestClose()">取消</button>
     <button type="button" class="primary-button wizard-nav-btn wizard-next-btn" :disabled="waiting||(last&&submitDisabled)" @click="advance">
      <template v-if="waiting">处理中…</template>
      <template v-else-if="last">✓ {{saveLabel}}</template>

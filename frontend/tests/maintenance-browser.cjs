@@ -23,6 +23,7 @@ async function run() {
     const p=url.pathname.slice(9)
     const json=value=>route.fulfill({json:value})
     const fail=()=>route.fulfill({status:503,json:{detail:'模拟断线'}})
+    if(p==='/business/contracts/page')return json({items:contracts,total:contracts.length,page:1,pageSize:20})
     if(p==='/business/contracts')return json(contracts)
     if(p==='/business/contracts/1')return json({...contracts[0],files:attachments,serviceTypes:['maintenance'],customer_name:'测试甲方',amount:12000})
     if(p==='/files'&&req.method()==='POST')return json({id:77})

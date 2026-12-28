@@ -12,6 +12,7 @@ function close(){
  if(reduced()){emit('close');return}
  closing.value=true;timer=setTimeout(()=>emit('close'),180)
 }
+defineExpose({requestClose:close})
 onMounted(async()=>{
  previous=document.activeElement;await nextTick()
  if(!dialog.value?.isConnected)return
@@ -29,7 +30,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);if(dialog.value?.open)dialog.value.clos
 <template>
  <Teleport to="body">
   <dialog ref="dialog" class="erp-dialog" :class="{wide,closing,side}" :aria-label="title" @cancel.self.prevent="close" @click.self="close">
-   <div class="erp-dialog-layout" :class="{'with-dock':stepped}" @click.self="close">
+   <div class="erp-dialog-layout" :inert="closing" :class="{'with-dock':stepped}" @click.self="close">
     <section ref="panel" class="erp-dialog-panel">
      <div class="erp-sheet-handle" aria-hidden="true"></div>
      <header class="erp-dialog-header"><div><h2>{{title}}</h2><p v-if="description">{{description}}</p></div><button type="button" class="erp-dialog-close" aria-label="关闭" :disabled="busy" @click="close">×</button></header>

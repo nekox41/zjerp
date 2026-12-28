@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import top.aameow.erpnext.auth.CurrentUser;
@@ -22,17 +23,24 @@ public class PartnerMaintenanceController {
     private Long opt(Map<String,Object>b,String k){Object v=b.get(k);return v==null||v.toString().isBlank()?null:Long.valueOf(v.toString());}
 
     @GetMapping("/partners") @PreAuthorize("hasAuthority('partner:read')")
-    public List<Map<String,Object>> partners(@RequestParam(defaultValue="") String q){
+    public List<Map<String,Object>> partners(@RequestParam(defaultValue="") String q) {
+        return partnersQuery(q).candidates(jdbc);
+    }
+    @GetMapping("/partners/page") @PreAuthorize("hasAuthority('partner:read')")
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> partnersPage(@RequestParam(defaultValue="") String q, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        return partnersQuery(q).page(jdbc,page,pageSize);
+    }
+    private DirectoryQuery partnersQuery(String q) {
         String keyword=q==null?"":q.trim();
         if(keyword.matches("#[0-9]+")){
             // Only the explicit # prefix triggers ID mode; numeric names/phones stay text searches.
             long id;
             try{id=Long.parseLong(keyword.substring(1));}
-            catch(NumberFormatException ex){return List.of();}
-            if(id<=0)return List.of();
-            return jdbc.queryForList("SELECT p.*,(SELECT COUNT(*) FROM erp_contract_partner cp WHERE cp.partner_id=p.id) contract_count FROM erp_partner p WHERE p.id=?",id);
+            catch(NumberFormatException ex){id=0;}
+            return new DirectoryQuery("SELECT p.*,(SELECT COUNT(*) FROM erp_contract_partner cp WHERE cp.partner_id=p.id) contract_count FROM erp_partner p WHERE p.id=? AND p.id>0","p.id",id);
         }
-        return jdbc.queryForList("SELECT p.*,(SELECT COUNT(*) FROM erp_contract_partner cp WHERE cp.partner_id=p.id) contract_count FROM erp_partner p WHERE CAST(? AS TEXT)='' OR p.name ILIKE CONCAT('%',CAST(? AS TEXT),'%') OR COALESCE(p.contact,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%') OR COALESCE(p.region,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%') ORDER BY p.name,p.id LIMIT 500",keyword,keyword,keyword,keyword);
+        return new DirectoryQuery("SELECT p.*,(SELECT COUNT(*) FROM erp_contract_partner cp WHERE cp.partner_id=p.id) contract_count FROM erp_partner p WHERE CAST(? AS TEXT)='' OR p.name ILIKE CONCAT('%',CAST(? AS TEXT),'%') OR COALESCE(p.contact,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%') OR COALESCE(p.region,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%')","p.name,p.id",keyword,keyword,keyword,keyword);
     }
     @GetMapping("/partners/{id}") @PreAuthorize("hasAuthority('partner:read')")
     public Map<String,Object> partner(@PathVariable long id){
