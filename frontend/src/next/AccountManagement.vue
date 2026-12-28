@@ -61,7 +61,7 @@ onMounted(load)
  </div>
  <TablePager v-model:page="page" v-model:page-size="pageSize" :total="shown.length" label="账户列表分页"/>
  </section>
- <FormDialog v-if="dialog" :title="dialog.item?'编辑账户':'新建账户'" :steps="['账号资料','密码与权限']" :busy="busy" :error="formError" @clear-error="formError=''" auto-open @close="close" :save-label="dialog.item?'保存':'创建账户'">
+ <FormDialog :draft="form" v-if="dialog" :title="dialog.item?'编辑账户':'新建账户'" :steps="['账号资料','密码与权限']" :busy="busy" :error="formError" @clear-error="formError=''" auto-open @close="close" :save-label="dialog.item?'保存':'创建账户'">
  <template #default="{step,finish}"><form class="account-form" @submit.prevent="finish(()=>save())">
  <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
  <label>姓名<input v-model.trim="form.displayName" required maxlength="200" autocomplete="name" autofocus></label>
