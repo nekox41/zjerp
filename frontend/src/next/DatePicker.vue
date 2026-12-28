@@ -223,16 +223,16 @@ onBeforeUnmount(()=>{
 
 <style scoped>
 .erp-date-picker{position:relative;display:flex;align-items:center;width:100%;min-width:155px}
-.erp-date-picker>input{width:100%;height:42px;min-width:0;padding:10px 42px 10px 13px!important;border:1px solid var(--erp-border)!important;border-radius:10px!important;background:var(--erp-surface)!important;color:var(--erp-text)!important;font:inherit!important;font-size:12px!important;line-height:20px;transition:border-color .18s,box-shadow .18s}
+.erp-date-picker>input{width:100%;height:42px;min-width:0;padding:10px 42px 10px 13px!important;border:1px solid var(--erp-border)!important;border-radius:10px!important;background:var(--erp-surface)!important;color:var(--erp-text)!important;font:inherit!important;font-size:12px!important;line-height:20px;transition:none}
 .erp-date-picker>input::placeholder{color:var(--erp-muted);opacity:.78}
 .erp-date-picker>input:hover{border-color:color-mix(in srgb,var(--erp-accent) 45%,var(--erp-border))!important}
 .erp-date-picker>input:focus{outline:0!important;border-color:var(--erp-accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--erp-accent) 13%,transparent)!important}
 .erp-date-picker.opened>input{border-color:var(--erp-accent)!important}
-.erp-date-trigger{position:absolute;right:7px;top:50%;transform:translateY(-50%);width:29px;height:29px;display:grid;place-items:center;padding:0;border:0;border-radius:8px;background:transparent;color:var(--erp-muted);transition:background .16s,color .16s}
+.erp-date-trigger{position:absolute;right:7px;top:50%;transform:translateY(-50%);width:29px;height:29px;display:grid;place-items:center;padding:0;border:0;border-radius:8px;background:transparent;color:var(--erp-muted);transition:background var(--erp-motion-fast),color var(--erp-motion-fast)}
 .erp-date-trigger:hover{background:var(--erp-accent-soft);color:var(--erp-accent)}
 .erp-date-trigger svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
 .erp-date-picker.disabled{opacity:.58}.erp-date-picker.disabled .erp-date-trigger{cursor:not-allowed}
-.erp-calendar-popover{position:fixed;z-index:10000;max-height:min(430px,calc(100dvh - 24px));overflow:auto;padding:13px;border:1px solid var(--erp-border);border-radius:16px;background:var(--erp-surface);color:var(--erp-text);box-shadow:0 18px 55px #14274726,0 3px 10px #1427470d;overscroll-behavior:contain;animation:erp-calendar-in .16s ease-out both}
+.erp-calendar-popover{position:fixed;z-index:10000;max-height:min(430px,calc(100dvh - 24px));overflow:auto;padding:13px;border:1px solid var(--erp-border);border-radius:16px;background:var(--erp-surface);color:var(--erp-text);box-shadow:0 18px 55px #14274726,0 3px 10px #1427470d;overscroll-behavior:contain;animation:erp-calendar-in var(--erp-motion-menu) var(--erp-motion-ease) both}
 .erp-calendar-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .erp-calendar-heading{display:flex;align-items:center;gap:4px}
 .erp-calendar-heading button{display:inline-flex;align-items:center;gap:5px;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:var(--erp-text);font-size:14px;font-weight:700}
@@ -244,7 +244,7 @@ onBeforeUnmount(()=>{
 .erp-calendar-weekdays,.erp-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .erp-calendar-weekdays{margin-bottom:5px}
 .erp-calendar-weekdays span{height:29px;display:grid;place-items:center;color:var(--erp-muted);font-size:11px;font-weight:650}
-.erp-calendar-grid button{height:34px;min-width:0;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--erp-text);font-size:12px;font-variant-numeric:tabular-nums;transition:background .14s,border-color .14s,color .14s}
+.erp-calendar-grid button{height:34px;min-width:0;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--erp-text);font-size:12px;font-variant-numeric:tabular-nums;transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast),color var(--erp-motion-fast)}
 .erp-calendar-grid button:hover:not(:disabled){background:var(--erp-accent-soft);color:var(--erp-accent)}
 .erp-calendar-grid button.outside{color:var(--erp-muted);opacity:.48}
 .erp-calendar-grid button.today:not(.selected){border-color:color-mix(in srgb,var(--erp-accent) 45%,var(--erp-border));color:var(--erp-accent);font-weight:700}
