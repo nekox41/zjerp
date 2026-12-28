@@ -24,7 +24,7 @@ public class DatabaseGuard implements ApplicationRunner {
         "erp_service_report",
         "erp_project_delivery", "erp_project_delivery_photo",
         "erp_card_registration_history", "erp_current_maintenance_card",
-        "erp_number_reservation"
+        "erp_number_reservation", "erp_project_service_number"
     );
 
     private final JdbcTemplate jdbc;
