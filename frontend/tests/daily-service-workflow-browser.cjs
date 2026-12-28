@@ -13,7 +13,7 @@ async function run(){
   const cards=[{id:1,code:'CARD-2026',project_name:'维保样本',contract_id:1,starts_on:project.planned_start,ends_on:project.planned_end,sent:false,printed:true,systems:'测试',file_id:10},{id:2,code:'CARD-2025',project_name:'维保样本',contract_id:2,starts_on:'2025-01-01',ends_on:'2025-12-31',sent:true,printed:true,systems:'测试',file_id:11}]
   const tech=[{id:7,name:'单工作包项目',project_no:'JC-7'},{id:8,name:'多个工作包项目',project_no:'PD-8'}],pkg=(id)=>({id,package_no:'WP-'+id,title:'工作包 '+id,assignee_name:'合成工程师',status:'planned'})
   const photo={id:41,file_id:51,original_name:'测试照片.jpg',system_code:'',taken_on:'2026-12-01',caption:'原说明',confirmation_status:'pending',sort_order:1}
-  let writes=0,loadedPackages=[],delayInspect=false,resumeInspect
+  let writes=0,loadedPackages=[],delayInspect=false,resumeInspect,resumeGenerate,simulatedGenerations=0
   await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','fixture'))
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url()),k=u.pathname.slice(9),method=route.request().method()
@@ -24,11 +24,17 @@ async function run(){
     if(delayInspect)await new Promise(resolve=>resumeInspect=resolve)
     return out({versionNo:1,profileVersionNo:1,templateSha256:'fixture',planSha256:'plan',inspection:{errors:[],candidates:[{target:'p1',text:'原工程名称'}],fields:[{key:'general.projectName',value:'合成工程'}],changes:[],unmappedFields:[],suggestedBindings:[{target:'p1',field:'general.projectName',expectedText:'原工程名称'}]}})
    }
+   if(k==='/service-workflow/reports/91/generate-docx'&&method==='POST'){
+    simulatedGenerations++;await new Promise(resolve=>resumeGenerate=resolve)
+    return route.fulfill({status:503,json:{detail:'仅模拟草稿请求失败，不生成文件'}})
+   }
    if(method!=='GET'){writes++;return route.fulfill({status:400,json:{detail:'fixture disallows writes'}})}
    if(k==='/bootstrap/status')return out({initialized:true})
    if(k==='/auth/me')return out({id:1,username:'fixture',displayName:'合成账号',permissions})
    if(k==='/business/overview')return out({asOfDate:'2026-12-28',pendingMailMaintenanceProjects:1,activeMaintenanceProjects:1,totalMaintenanceProjects:1})
    if(k==='/maintenance/projects/page')return out({items:[project],total:1,page:1,pageSize:20})
+   if(k==='/maintenance/projects/2')return out({...project,id:2,name:'无合同项目',planned_start:null,planned_end:null,contracts:[]})
+   if(k==='/maintenance/projects/2/cards')return out({cards:[],materials:[],recommendedMaterials:[],history:[]})
    if(k==='/maintenance/projects/1')return out(project)
    if(k==='/maintenance/projects/1/cards')return out({contractId:1,cards,materials:[],recommendedMaterials:[],history:[]})
    if(k==='/business/projects/8')return out({...tech[1],service_type:'fire_assessment',status:'planned'})
@@ -60,6 +66,11 @@ async function run(){
   await page.getByRole('button',{name:'附带资料',exact:true}).click()
   await page.getByRole('heading',{name:'工程师附带资料',exact:true}).waitFor()
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await page.goto(origin+'/next.html#/business/projects/maintenance/2');await page.reload()
+  await page.getByText('尚未关联维保合同，生成或上传前需要关联。',{exact:false}).waitFor()
+  assert(await page.getByRole('button',{name:'＋ 生成维保卡',exact:true}).isDisabled())
+  await page.getByRole('button',{name:'去合同管理',exact:true}).waitFor()
+  assert.equal(writes,0)
   await page.goto(origin+'/next.html#/overview');await page.reload()
   if(width<768)await page.locator('.mobile-tab-btn').filter({hasText:'业务'}).click()
   const menu=width>=768?page.locator('.sidebar').getByRole('button',{name:'技术服务交付',exact:false}):page.getByRole('button',{name:/技术服务交付/}).first()
@@ -95,7 +106,7 @@ async function run(){
   // DOCX mapping is local until generation, and must survive declined collapse/rekey/route leave.
   await page.getByRole('button',{name:'报告与交付',exact:true}).click()
   await page.getByRole('button',{name:'打开',exact:true}).click()
-  const source=page.getByLabel('模板来源',{exact:true});await source.selectOption('library')
+  const source=page.locator('.sw-docx select').filter({has:page.locator('option[value=library]')});await source.selectOption('library')
   await page.getByRole('combobox',{name:'选择基础模板',exact:true}).click();await page.getByRole('option',{name:/基础甲/}).click()
   await page.getByRole('combobox',{name:'请选择',exact:true}).click();await page.getByRole('option',{name:/系统模板/}).click()
   await page.getByRole('button',{name:'加入章节',exact:true}).click()
@@ -115,6 +126,13 @@ async function run(){
   await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();assert.equal(await workbench.count(),1)
   resumeInspect();delayInspect=false;await workbench.getByRole('button',{name:'重新预检全部绑定',exact:true}).waitFor()
   await page.waitForFunction(()=>!document.querySelector('.binding-workbench button.secondary-button')?.disabled)
+  await workbench.getByRole('checkbox',{name:/我已检查变更/}).check()
+  await workbench.getByRole('button',{name:'生成正文并归档草稿',exact:true}).click()
+  await page.waitForFunction(()=>document.querySelector('.binding-workbench button.secondary-button')?.disabled)
+  await page.getByRole('button',{name:'返回项目档案',exact:true}).click();assert.equal(await workbench.count(),1)
+  await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();assert.equal(await workbench.count(),1)
+  resumeGenerate();await workbench.getByText('仅模拟草稿请求失败，不生成文件',{exact:true}).waitFor()
+  assert.equal(simulatedGenerations,1)
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();await workbench.waitFor({state:'detached'})
   // Explicitly discard remaining document configuration while entering another project.
   page.once('dialog',d=>d.accept());await page.goto(origin+'/next.html#/service-workflow/8');await page.reload()

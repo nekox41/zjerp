@@ -1327,7 +1327,7 @@ onBeforeUnmount(() => {
 html.erp-permission-suspended body > :not(#next-app),
 html.erp-permission-suspended body > :not(#next-app) *,
 html.erp-permission-suspended dialog:not(.permission-shield),
-html.erp-permission-suspended dialog:not(.permission-shield) * {visibility:hidden!important;pointer-events:none!important}
+html.erp-permission-suspended dialog:not(.permission-shield) * {visibility:hidden!important;opacity:0!important;transition:none!important;pointer-events:none!important}
 html.erp-permission-suspended .permission-shield {visibility:visible!important;pointer-events:auto!important;display:grid;align-content:center;justify-items:center;gap:16px;position:fixed;inset:0;margin:0;border:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:var(--erp-surface);color:var(--erp-text)}
 .permission-shield::backdrop{background:var(--erp-surface)}
 .permission-shield:not([open]){display:none}
