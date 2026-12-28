@@ -43,6 +43,39 @@ const filters = ref({
 })
 
 const selectedIds = ref([])
+const listError = ref('')
+const filtersPending = ref(false)
+let listGeneration = 0
+const filterQuery = computed(() => {
+  const params = new URLSearchParams()
+  if (filters.value.q.trim()) params.set('q', filters.value.q.trim())
+  if (filters.value.type) params.set('type', filters.value.type)
+  if (filters.value.status) params.set('status', filters.value.status)
+  return params.toString()
+})
+
+// Editing a filter invalidates the previous result immediately. The pending
+// query cannot select or print records belonging to an older filter.
+watch(filterQuery, () => {
+  listGeneration++
+  loading.value = false
+  filtersPending.value = true
+  listError.value = ''
+  items.value = []
+  selectedIds.value = []
+  printItems.value = []
+  eqPage.value = 1
+}, { flush: 'sync' })
+
+// Selection is page-scoped by default. Cross-page selection is only available
+// through the explicit “select all filtered results” action below.
+const pageSelectedCount = computed(() => pagedItems.value.reduce(
+  (count, item) => count + (selectedIds.value.includes(item.id) ? 1 : 0),
+  0
+))
+const pageAllSelected = computed(() => pagedItems.value.length > 0 && pageSelectedCount.value === pagedItems.value.length)
+const pagePartiallySelected = computed(() => pageSelectedCount.value > 0 && !pageAllSelected.value)
+const allResultsSelected = computed(() => items.value.length > 0 && items.value.every((item) => selectedIds.value.includes(item.id)))
 
 // Create / Edit Modal
 const formModalOpen = ref(false)
@@ -86,10 +119,6 @@ const typeOptions = computed(() => {
   return Array.from(set)
 })
 
-const allSelected = computed(() => {
-  return items.value.length > 0 && items.value.every((it) => selectedIds.value.includes(it.id))
-})
-
 const selectedEquipmentList = computed(() => {
   const idSet = new Set(selectedIds.value)
   return items.value.filter((it) => idSet.has(it.id))
@@ -115,26 +144,30 @@ function formatTime(iso) {
 }
 
 async function loadList() {
+  const generation = ++listGeneration
+  const qs = filterQuery.value
   loading.value = true
+  filtersPending.value = false
+  listError.value = ''
   error.value = ''
+  const previousSelection = selectedIds.value.slice()
+  items.value = []
+  selectedIds.value = []
   try {
-    const params = new URLSearchParams()
-    if (filters.value.q.trim()) params.set('q', filters.value.q.trim())
-    if (filters.value.type) params.set('type', filters.value.type)
-    if (filters.value.status) params.set('status', filters.value.status)
-    const qs = params.toString()
     const data = await api('/equipment' + (qs ? `?${qs}` : ''))
+    if (generation !== listGeneration) return
     items.value = data.items || []
     summary.value = data.summary || { total: 0, available: 0, inUse: 0 }
     existingTypes.value = data.types || []
     historyHolders.value = data.holders || []
 
     const validIds = new Set(items.value.map((it) => it.id))
-    selectedIds.value = selectedIds.value.filter((id) => validIds.has(id))
+    selectedIds.value = previousSelection.filter((id) => validIds.has(id))
   } catch (e) {
-    error.value = e.message || '加载设备列表失败'
+    if (generation !== listGeneration) return
+    listError.value = e.message || '加载设备列表失败'
   } finally {
-    loading.value = false
+    if (generation === listGeneration) loading.value = false
   }
 }
 
@@ -144,15 +177,37 @@ function toggleQuickStatus(status) {
   } else {
     filters.value.status = filters.value.status === status ? '' : status
   }
-  loadList()
+  applyFiltersAndLoad()
 }
 
-function toggleSelectAll() {
-  if (allSelected.value) {
+function toggleSelectPage() {
+  const pageIds = new Set(pagedItems.value.map((item) => item.id))
+  if (pageAllSelected.value) {
+    selectedIds.value = selectedIds.value.filter((id) => !pageIds.has(id))
+  } else {
+    const selected = new Set(selectedIds.value)
+    for (const id of pageIds) selected.add(id)
+    selectedIds.value = Array.from(selected)
+  }
+}
+
+function toggleSelectAllResults() {
+  if (allResultsSelected.value) {
     selectedIds.value = []
   } else {
-    selectedIds.value = items.value.map((it) => it.id)
+    selectedIds.value = items.value.map((item) => item.id)
   }
+}
+
+function clearSelection() {
+  selectedIds.value = []
+}
+
+function applyFiltersAndLoad() {
+  // A new filter defines a new selection scope, including when its request fails.
+  clearSelection()
+  eqPage.value = 1
+  loadList()
 }
 
 function toggleSelectOne(id) {
@@ -481,12 +536,13 @@ function openPrintSingle(item) {
 }
 
 function openPrintBatch() {
-  if (!selectedEquipmentList.value.length) return
+  if (loading.value || filtersPending.value || listError.value || !selectedEquipmentList.value.length) return
   printItems.value = [...selectedEquipmentList.value]
 }
 
 onMounted(loadList)
 onBeforeUnmount(() => {
+  listGeneration++
   if (copiedCodeTimer) clearTimeout(copiedCodeTimer)
 })
 </script>
@@ -536,15 +592,15 @@ onBeforeUnmount(() => {
             v-model="filters.q"
             type="search"
             placeholder="搜索编号 / 设备类型 / 使用人…"
-            @keyup.enter="loadList"
+            @keyup.enter="applyFiltersAndLoad"
           >
-          <SearchSelect v-model="filters.type" class="eq-type-filter" @change="loadList" empty-label="全部类型" aria-label="全部类型" preserve-type placeholder="全部类型" :options="typeOptions.map(t=>({id:t,name:t}))"/>
-          <select v-model="filters.status" class="m-desktop-only" @change="loadList">
+          <SearchSelect v-model="filters.type" class="eq-type-filter" @change="applyFiltersAndLoad" empty-label="全部类型" aria-label="全部类型" preserve-type placeholder="全部类型" :options="typeOptions.map(t=>({id:t,name:t}))"/>
+          <select v-model="filters.status" class="m-desktop-only" @change="applyFiltersAndLoad">
             <option value="">全部状态</option>
             <option value="AVAILABLE">可用</option>
             <option value="IN_USE">使用中</option>
           </select>
-          <button type="button" class="secondary-button" :disabled="loading" @click="loadList">搜索</button>
+          <button type="button" class="secondary-button" :disabled="loading" @click="applyFiltersAndLoad">搜索</button>
         </div>
 
         <div class="m-only eq-mobile-pills">
@@ -557,15 +613,55 @@ onBeforeUnmount(() => {
 
         <div class="eq-actions">
           <button
-            v-if="selectedIds.length > 0"
+            v-if="selectedIds.length > 0 && !loading && !filtersPending && !listError"
             type="button"
             class="secondary-button"
             @click="openPrintBatch"
           >
-            🖨 批量打印二维码（已选 {{ selectedIds.length }} 台）
+            🖨 批量打印二维码（已选 {{ selectedEquipmentList.length }} 台）
           </button>
           <button type="button" class="primary-button" @click="openCreate">
             <span>＋ 新增设备</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="listError" class="message error" role="alert">
+        设备列表加载失败：{{ listError }}
+        <button type="button" class="secondary-button" @click="applyFiltersAndLoad">重试</button>
+      </div>
+      <p v-else-if="filtersPending" class="muted" role="status">筛选条件已修改，请点击搜索。</p>
+
+      <div v-if="items.length" class="eq-selection-toolbar" role="group" aria-label="设备选择范围">
+        <p class="eq-selection-summary" role="status">
+          当前页已选 {{ pageSelectedCount }} / {{ pagedItems.length }} 台
+          <span v-if="selectedIds.length">；当前筛选范围已选 {{ selectedEquipmentList.length }} / {{ items.length }} 台</span>
+          <span v-else>；表格全选默认只作用于当前页</span>
+        </p>
+        <div class="eq-selection-actions">
+          <button type="button" class="secondary-button eq-mobile-select-page" :disabled="loading" @click="toggleSelectPage">
+            {{ pageAllSelected ? '取消选择本页' : '选择本页设备' }}
+          </button>
+          <button
+            v-if="items.length > pagedItems.length && !allResultsSelected"
+            type="button"
+            class="secondary-button"
+            :disabled="loading"
+            @click="toggleSelectAllResults"
+          >
+            选中全部 {{ items.length }} 台筛选结果
+          </button>
+          <button
+            v-else-if="allResultsSelected && items.length > pagedItems.length"
+            type="button"
+            class="secondary-button"
+            :disabled="loading"
+            @click="toggleSelectAllResults"
+          >
+            取消选中全部 {{ items.length }} 台筛选结果
+          </button>
+          <button v-if="selectedIds.length" type="button" class="secondary-button" :disabled="loading" @click="clearSelection">
+            清除已选设备
           </button>
         </div>
       </div>
@@ -577,10 +673,12 @@ onBeforeUnmount(() => {
               <th class="eq-col-check">
                 <input
                   type="checkbox"
-                  :checked="allSelected"
-                  :disabled="!items.length"
-                  aria-label="全选"
-                  @change="toggleSelectAll"
+                  :checked="pageAllSelected"
+                  :indeterminate="pagePartiallySelected"
+                  :aria-checked="pagePartiallySelected ? 'mixed' : String(pageAllSelected)"
+                  :disabled="!pagedItems.length || loading"
+                  :aria-label="pageAllSelected ? '取消选择本页设备' : '选择本页设备'"
+                  @change="toggleSelectPage"
                 >
               </th>
               <th>照片</th>
@@ -595,7 +693,7 @@ onBeforeUnmount(() => {
             <tr v-if="loading && !items.length">
               <td colspan="7" class="empty">正在加载设备台账…</td>
             </tr>
-            <tr v-else-if="!items.length">
+            <tr v-else-if="!items.length && !listError && !filtersPending">
               <td colspan="7" class="empty">暂无符合条件的设备记录</td>
             </tr>
             <tr v-for="item in pagedItems" :key="item.id">
@@ -603,6 +701,7 @@ onBeforeUnmount(() => {
                 <input
                   type="checkbox"
                   :checked="selectedIds.includes(item.id)"
+                  :disabled="loading"
                   :aria-label="'选择 ' + item.equipmentCode"
                   @change="toggleSelectOne(item.id)"
                 >
@@ -676,7 +775,7 @@ onBeforeUnmount(() => {
       <!-- Mobile Card List (< 768px) -->
       <div class="m-only">
         <div v-if="loading && !items.length" class="empty">正在加载设备台账…</div>
-        <div v-else-if="!items.length" class="empty">暂无符合条件的设备记录</div>
+        <div v-else-if="!items.length && !listError && !filtersPending" class="empty">暂无符合条件的设备记录</div>
         <div v-else class="m-card-list">
           <article v-for="item in pagedItems" :key="'m-'+item.id" class="m-card eq-m-card">
             <div class="m-card-head">
@@ -685,6 +784,7 @@ onBeforeUnmount(() => {
                   type="checkbox"
                   class="eq-m-check"
                   :checked="selectedIds.includes(item.id)"
+                  :disabled="loading"
                   :aria-label="'选择 ' + item.equipmentCode"
                   @change="toggleSelectOne(item.id)"
                 >
@@ -759,6 +859,8 @@ onBeforeUnmount(() => {
           </article>
         </div>
       </div>
+
+      <TablePager v-model:page="eqPage" v-model:page-size="eqPageSize" :total="items.length" label="设备列表分页"/>
     </section>
 
     <!-- 新建 / 编辑设备弹窗 -->
@@ -1053,6 +1155,42 @@ onBeforeUnmount(() => {
 
 .eq-panel {
   padding: 20px;
+}
+
+.eq-selection-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--erp-border);
+  border-radius: 10px;
+  background: var(--erp-subtle);
+}
+
+.eq-selection-summary {
+  margin: 0;
+  color: var(--erp-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-selection-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.eq-selection-actions button {
+  min-height: 36px;
+}
+
+.eq-mobile-select-page {
+  display: none;
 }
 
 .eq-toolbar {
@@ -1600,6 +1738,29 @@ tbody tr:hover .eq-col-action {
     width: 100%;
     min-width: 0;
     max-width: 100%;
+  }
+
+  .eq-selection-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+    margin: 10px 0;
+    padding: 10px;
+  }
+
+  .eq-selection-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .eq-selection-actions button {
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .eq-mobile-select-page {
+    display: inline-flex;
   }
 
   .eq-actions {
