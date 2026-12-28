@@ -1,10 +1,19 @@
 <script setup>
 import SearchSelect from './SearchSelect.vue'
-import { computed,onMounted,ref,watch } from 'vue'
+import { computed,onMounted,onBeforeUnmount,ref,watch } from 'vue'
 import { api,downloadFile } from './api'
+import {registerFormGuard} from './form-draft.mjs'
 const props=defineProps({reportId:{type:Number,required:true},versionNo:{type:Number,required:true},templateId:{type:Number,required:true},baseTemplateId:{type:Number,default:null},sectionTemplateIds:{type:Array,default:()=>[]},photoQuality:{type:String,default:'print'},batchIds:{type:Array,default:()=>[]},photoMode:{type:String,default:'append'},canDownload:{type:Boolean,default:false}})
 const emit=defineEmits(['generated'])
 const inspection=ref(null),bindings=ref([]),busy=ref(false),error=ref(''),notice=ref(''),reviewed=ref(false),checkedPlan=ref(''),search=ref(''),field=ref(''),target=ref(''),candidatePage=ref(1)
+const baseline=ref('')
+function snapshot(){return JSON.stringify([bindings.value,field.value,target.value,reviewed.value])}
+baseline.value=snapshot()
+const dirty=computed(()=>baseline.value!==snapshot())
+const removeGuard=registerFormGuard(()=>({dirty:dirty.value,busy:busy.value}))
+onBeforeUnmount(removeGuard)
+function confirmDiscard(){return !busy.value&&(!dirty.value||window.confirm('正文工作台存在未保存的绑定或核对，确定放弃？'))}
+defineExpose({confirmDiscard})
 const endpoint='/service-workflow/reports/'+props.reportId
 const filtered=computed(()=>{const q=search.value.trim().toLowerCase();return (inspection.value?.inspection.candidates||[]).filter(c=>!q||c.target.toLowerCase().includes(q)||c.text.toLowerCase().includes(q))})
 const maxPages=computed(()=>Math.max(1,Math.ceil(filtered.value.length/50)))
@@ -64,6 +73,7 @@ async function generate(){
  try{
   const result=await api(endpoint+'/generate-docx',{method:'POST',body:JSON.stringify({templateFileId:props.templateId,baseTemplateId:props.baseTemplateId,sectionTemplateIds:props.sectionTemplateIds,expectedVersionNo:props.versionNo,photoQuality:props.photoQuality,fillBody:true,bodyBindings:bindings.value,bodyPlanSha256:inspection.value.planSha256,templateSha256:inspection.value.templateSha256,templateReviewed:true,batchIds:props.batchIds,photoMode:props.batchIds.length?props.photoMode:'append'})})
   notice.value='草稿已归档 · 报告 v'+result.versionNo+' / 文件 #'+result.artifactRevisionNo+' · '+(result.fileBytes/1024/1024).toFixed(2)+' MB · '+result.lowDpiCount+' 张低于200 DPI（需核对原图）'
+  reviewed.value=false;field.value='';target.value='';baseline.value=snapshot()
   emit('generated',result)
   if(props.canDownload)await downloadFile(result.fileId,result.filename)
  }catch(e){error.value=e.message}finally{busy.value=false;reviewed.value=false}

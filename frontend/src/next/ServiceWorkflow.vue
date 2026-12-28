@@ -31,20 +31,30 @@ const modular=computed(()=>templateMode.value==='library')
 const templateReady=computed(()=>modular.value?!!selectedBase.value&&sectionIds.value.length>0:!!templateFile.value)
 const effectiveTemplateId=computed(()=>modular.value?Number(selectedBase.value?.file_id||0):Number(templateFile.value?.id||0))
 function resetTemplateSelection(){templateFile.value=null;showBodyBinding.value=false;baseTemplateId.value='';sectionIds.value=[];addSectionId.value='';templateMode.value='legacy'}
-function switchTemplateMode(){showBodyBinding.value=false;selectedBatches.value=[]}
+function allowBodyReset(){return !showBodyBinding.value||bodyWorkbench.value?.confirmDiscard()!==false}
+function switchTemplateMode(event){
+ if(!allowBodyReset()){event.target.value=templateMode.value;return}
+ templateMode.value=event.target.value;showBodyBinding.value=false;selectedBatches.value=[]
+}
+function switchBaseTemplate(value){if(value===baseTemplateId.value||!allowBodyReset())return;baseTemplateId.value=value;showBodyBinding.value=false}
+function toggleBodyWorkbench(){if(showBodyBinding.value&&!allowBodyReset())return;showBodyBinding.value=!showBodyBinding.value}
+
 function addSection(){
  const chosen=sectionOptions.value.find(t=>t.id===addSectionId.value)
  if(!chosen)return
  if(selectedSections.value.some(t=>t.system_name===chosen.system_name)){error.value='同一消防系统只能选择一个模板版本';return}
+ if(!allowBodyReset())return
  sectionIds.value.push(chosen.id);addSectionId.value='';showBodyBinding.value=false
 }
 function moveSection(i,delta){
  const j=i+delta;if(j<0||j>=sectionIds.value.length)return
+ if(!allowBodyReset())return
  const ids=[...sectionIds.value];[ids[i],ids[j]]=[ids[j],ids[i]];sectionIds.value=ids;showBodyBinding.value=false
 }
-function removeSection(i){sectionIds.value.splice(i,1);showBodyBinding.value=false}
+function removeSection(i){if(!allowBodyReset())return;sectionIds.value.splice(i,1);showBodyBinding.value=false}
 async function loadLibrary(){try{library.value=await api('/inspection-templates')}catch(e){error.value=e.message}}
 const inspectionVersions=ref([]),inspectionVersion=ref(''),showBodyBinding=ref(false)
+const bodyWorkbench=ref(null)
 const selectedArtifact=ref(''),deliveryVersion=ref(''),historyVersion=ref(null)
 const editableReport=computed(()=>!!report.value&&['draft','returned','withdrawn'].includes(report.value.status)&&can('report:write'))
 function manifestFor(a){try{return typeof a?.generation_manifest==='string'?JSON.parse(a.generation_manifest):a?.generation_manifest||{}}catch{return {}}}
@@ -298,11 +308,12 @@ async function importPhotos(event) {
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function savePhoto(photo) {
-  const d=photoDrafts.value[photo.id]
+  if(busy.value)return
+  const d=photoDrafts.value[photo.id];busy.value=true
   try{
     await api('/service-workflow/photos/'+photo.id,{method:'PUT',body:JSON.stringify({...d,confirmed:d.confirmed})})
     await openBatch(batch.value.id,[photo.id]);notice.value='照片信息已保存'
-  }catch(e){error.value=e.message}
+  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function movePhoto(photo,delta) {
   const ordered=[...batch.value.photos].sort((a,b)=>a.sort_order-b.sort_order)
@@ -350,13 +361,13 @@ async function openReport(id) {
   catch(e){error.value=e.message}
 }
 async function saveReport() {
-  if(!report.value)return;busy.value=true
+  if(!report.value||!allowBodyReset())return false;busy.value=true
   try{const f=reportForm.value;report.value=await api('/business/reports/'+report.value.id,{method:'PUT',body:JSON.stringify({expectedVersionNo:report.value.current_version_no,title:f.title,...(report.value.report_type==='inspection'?{inspectionProfileVersionNo:inspectionVersion.value?Number(inspectionVersion.value):null}:{}),content:{summary:f.summary,scope:f.scope,methods:f.methods,findings:f.findings,conclusion:f.conclusion}})});await openReport(report.value.id);notice.value='报告内容已保存为新版本'}
   catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function reportAction(action) {
   if(!report.value)return
-  if(busy.value)return
+  if(busy.value||!allowBodyReset())return
   const body={expectedVersionNo:report.value.current_version_no}
   if(['return','withdraw'].includes(action)){body.reason=prompt('请填写原因：')||'';if(!body.reason)return}
   if(action==='submit'){
@@ -402,11 +413,13 @@ async function refreshGenerated(result){
   catch(e){error.value=e.message}
 }
 async function generateDocx() {
+  if(busy.value||!allowBodyReset())return
   if(!report.value||!templateFile.value||!selectedBatches.value.length){error.value='请先选择 DOCX 模板和已审核照片批次';return}
+  busy.value=true
   try{
     const result=await api('/service-workflow/reports/'+report.value.id+'/generate-docx',{method:'POST',body:JSON.stringify({templateFileId:templateFile.value.id,expectedVersionNo:report.value.current_version_no,batchIds:selectedBatches.value,photoMode:photoMode.value,photoQuality:photoQuality.value})})
     await refreshGenerated(result);if(can('file:read'))await downloadFile(result.fileId,result.filename);notice.value='DOCX 已生成并归档到报告版本 '+result.versionNo
-  }catch(e){error.value=e.message}
+  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function createDelivery() {
   if(!report.value)return
@@ -609,9 +622,9 @@ onBeforeUnmount(releasePreviews)
         <div class="sw-bottom-actions"><button v-if="report.status==='draft'&&can('report:write')"  :disabled="busy||(report.report_type==='inspection'&&!selectedArtifact)" @click="reportAction('submit')">提交审核</button><button v-if="report.status==='submitted'&&can('report:review')&&Number(report.versionCreatedBy)!==props.userId&&Number(report.submittedBy)!==props.userId" :disabled="busy" @click="reportAction('start-review')">开始审核</button><button v-if="report.status==='reviewing'&&can('report:review')&&Number(report.reviewer_id)===props.userId" :disabled="busy" @click="reportAction('approve')">审核通过</button><button v-if="report.status==='reviewing'&&can('report:review')&&Number(report.reviewer_id)===props.userId" :disabled="busy" class="danger" @click="reportAction('return')">退回修改</button><button v-if="['submitted','reviewing','approved'].includes(report.status)&&can('report:write')&&(Number(report.versionCreatedBy)===props.userId||Number(report.submittedBy)===props.userId)" :disabled="busy" @click="reportAction('withdraw')">撤回重新编制</button><button v-if="report.status==='approved'&&can('report:issue')&&Number(report.reviewer_id)!==props.userId&&Number(report.versionCreatedBy)!==props.userId&&Number(report.submittedBy)!==props.userId" :disabled="busy" @click="reportAction('issue')">签发报告</button><button v-if="report.status==='issued'&&can('report:issue')" @click="reportAction('archive')">归档报告</button><button v-if="['issued','archived'].includes(report.status)&&can('report:write')" @click="reportAction('revise')">创建修订版</button></div>
         <section v-if="report.status==='draft'&&can('report:write')&&can('file:upload')" class="sw-docx">
           <h4>报告模板与 DOCX 生成</h4>
-          <div v-if="report.report_type==='inspection'" class="sw-form"><label class="wide">模板来源<select v-model="templateMode" @change="switchTemplateMode"><option value="legacy">上传完整 Word 模板</option><option value="library">模板库 · 选择系统章节</option></select></label></div>
+          <div v-if="report.report_type==='inspection'" class="sw-form"><label class="wide">模板来源<select :value="templateMode" @change="switchTemplateMode"><option value="legacy">上传完整 Word 模板</option><option value="library">模板库 · 选择系统章节</option></select></label></div>
           <template v-if="modular">
-           <div class="sw-form"><label class="wide">公共基础模板<SearchSelect v-model="baseTemplateId" @change="showBodyBinding=false" empty-label="选择基础模板" aria-label="选择基础模板" preserve-type placeholder="选择基础模板" :options="baseOptions.map(t=>({id:t.id,name:`${t.template_name} · v${t.revision_no}`}))"/></label>
+           <div class="sw-form"><label class="wide">公共基础模板<SearchSelect :model-value="baseTemplateId" @change="switchBaseTemplate" empty-label="选择基础模板" aria-label="选择基础模板" preserve-type placeholder="选择基础模板" :options="baseOptions.map(t=>({id:t.id,name:`${t.template_name} · v${t.revision_no}`}))"/></label>
            <label class="wide">加入系统章节<SearchSelect v-model="addSectionId" empty-label="请选择" aria-label="请选择" preserve-type placeholder="请选择" :options="sectionOptions.map(t=>({id:t.id,name:`${t.system_name} · ${t.template_name} · v${t.revision_no}`}))"/></label><button :disabled="!addSectionId" @click="addSection">加入章节</button><button @click="loadLibrary">刷新模板库</button></div>
            <div class="sw-list"><article v-for="(t,i) in selectedSections" :key="t.id"><div><b>{{i+1}}. {{t.system_name}}</b><small>{{t.template_name}} · v{{t.revision_no}}</small></div><div><button :disabled="i===0" @click="moveSection(i,-1)">上移</button><button :disabled="i===selectedSections.length-1" @click="moveSection(i,1)">下移</button><button @click="removeSection(i)">移除</button></div></article></div>
            <small>生成时只包含选中的系统及其实际资料，未选择的系统不会生成章节；每份报告固定所选模板版本。</small>
@@ -621,8 +634,8 @@ onBeforeUnmount(releasePreviews)
           <label v-if="!modular" class="sw-mode"><input type="radio" value="append" v-model="photoMode"> 保留模板现有照片，在对应系统照片表格中追加（默认，非破坏性）</label>
           <label v-if="!modular" class="sw-mode"><input type="radio" value="replace" v-model="photoMode"> 替换模板中所有系统照片，仅保留本次已选批次（请确认模板原照片可替换）</label>
           <p class="sw-disclaimer">照片模式保留正文原样；正文填充仅使用已绑定的检测资料快照及明确绑定字段，不自动推导结论或签章。追加模式不能重复使用已归档照片批次。正文生成可不选照片，或与已审核照片共同生成。</p>
-          <div class="sw-bottom-actions"><button v-if="!modular" class="primary" :disabled="busy||!templateFile||!selectedBatches.length" @click="generateDocx">仅插入照片并生成 DOCX</button><button v-if="report.report_type==='inspection'" :disabled="busy||!templateReady||!report.content?.inspectionProfile" @click="showBodyBinding=!showBodyBinding">{{showBodyBinding?'收起正文工作台':'打开正文填充工作台'}}</button></div>
-          <InspectionDocxWorkbench v-if="showBodyBinding&&templateReady&&report.content?.inspectionProfile" :key="report.id+'-'+report.current_version_no+'-'+effectiveTemplateId+'-'+sectionIds.join(',')" :report-id="Number(report.id)" :version-no="Number(report.current_version_no)" :template-id="effectiveTemplateId" :base-template-id="modular?Number(baseTemplateId):null" :section-template-ids="modular?sectionIds:[]" :batch-ids="selectedBatches" :photo-mode="modular?'replace':photoMode" :photo-quality="photoQuality" :can-download="can('file:read')" @generated="refreshGenerated"/>
+          <div class="sw-bottom-actions"><button v-if="!modular" class="primary" :disabled="busy||!templateFile||!selectedBatches.length" @click="generateDocx">仅插入照片并生成 DOCX</button><button v-if="report.report_type==='inspection'" :disabled="busy||!templateReady||!report.content?.inspectionProfile" @click="toggleBodyWorkbench">{{showBodyBinding?'收起正文工作台':'打开正文填充工作台'}}</button></div>
+          <InspectionDocxWorkbench ref="bodyWorkbench" v-if="showBodyBinding&&templateReady&&report.content?.inspectionProfile" :key="report.id+'-'+report.current_version_no+'-'+effectiveTemplateId+'-'+sectionIds.join(',')" :report-id="Number(report.id)" :version-no="Number(report.current_version_no)" :template-id="effectiveTemplateId" :base-template-id="modular?Number(baseTemplateId):null" :section-template-ids="modular?sectionIds:[]" :batch-ids="selectedBatches" :photo-mode="modular?'replace':photoMode" :photo-quality="photoQuality" :can-download="can('file:read')" @generated="refreshGenerated"/>
         </section>
         <section v-if="can('delivery:read')" class="sw-docx">
           <h4>报告邮寄 / 交付登记</h4>

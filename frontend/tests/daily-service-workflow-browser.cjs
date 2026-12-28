@@ -8,18 +8,22 @@ async function run(){
  try{for(const width of [1440,768,390,320])for(const theme of ['light','dark']){
   const ctx=await browser.newContext({viewport:{width,height:900},colorScheme:theme,reducedMotion:'reduce'})
   const page=await ctx.newPage();page.setDefaultTimeout(7000)
-  const permissions=['workspace:read','maintenance:read','maintenance:write','project:read','project:write','contract:read','service:read','service:write','service:visit:read','service:visit:write','report:photo:read','report:photo:write','report:read','report:write','delivery:read']
+  const permissions=['workspace:read','maintenance:read','maintenance:write','project:read','project:write','contract:read','service:read','service:write','service:visit:read','service:visit:write','report:photo:read','report:photo:write','report:read','report:write','delivery:read','file:upload']
   const project={id:1,name:'维保样本',project_no:'WB-1',service_type:'maintenance',planned_start:'2026-01-01',planned_end:'2026-12-31',customer_name:'合成甲方',status:'in_progress',card_generated:true,card_mailed:false,contracts:[{id:1,contract_no:'WB-2026',title:'本期合同'},{id:2,contract_no:'WB-2025',title:'旧合同'}]}
   const cards=[{id:1,code:'CARD-2026',project_name:'维保样本',contract_id:1,starts_on:project.planned_start,ends_on:project.planned_end,sent:false,printed:true,systems:'测试',file_id:10},{id:2,code:'CARD-2025',project_name:'维保样本',contract_id:2,starts_on:'2025-01-01',ends_on:'2025-12-31',sent:true,printed:true,systems:'测试',file_id:11}]
   const tech=[{id:7,name:'单工作包项目',project_no:'JC-7'},{id:8,name:'多个工作包项目',project_no:'PD-8'}],pkg=(id)=>({id,package_no:'WP-'+id,title:'工作包 '+id,assignee_name:'合成工程师',status:'planned'})
   const photo={id:41,file_id:51,original_name:'测试照片.jpg',system_code:'',taken_on:'2026-12-01',caption:'原说明',confirmation_status:'pending',sort_order:1}
-  let writes=0,loadedPackages=[]
+  let writes=0,loadedPackages=[],delayInspect=false,resumeInspect
   await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','fixture'))
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url()),k=u.pathname.slice(9),method=route.request().method()
    if(u.origin!==origin)return route.abort()
    if(!u.pathname.startsWith('/next-api/'))return route.fulfill({path:path.join(__dirname,'../dist',u.pathname)})
    const out=value=>route.fulfill({json:value})
+   if(k==='/service-workflow/reports/91/inspect-docx'&&method==='POST'){
+    if(delayInspect)await new Promise(resolve=>resumeInspect=resolve)
+    return out({versionNo:1,profileVersionNo:1,templateSha256:'fixture',planSha256:'plan',inspection:{errors:[],candidates:[{target:'p1',text:'原工程名称'}],fields:[{key:'general.projectName',value:'合成工程'}],changes:[],unmappedFields:[],suggestedBindings:[{target:'p1',field:'general.projectName',expectedText:'原工程名称'}]}})
+   }
    if(method!=='GET'){writes++;return route.fulfill({status:400,json:{detail:'fixture disallows writes'}})}
    if(k==='/bootstrap/status')return out({initialized:true})
    if(k==='/auth/me')return out({id:1,username:'fixture',displayName:'合成账号',permissions})
@@ -36,6 +40,9 @@ async function run(){
    if(k.endsWith('/visits')){loadedPackages.push(k);return out([])}
    if(k.endsWith('/photo-batches'))return out([{id:31,title:'合成照片批次',visit_date:'2026-12-01',photo_count:1,status:'collecting'}])
    if(k==='/service-workflow/photo-batches/31')return out({id:31,title:'合成照片批次',visit_date:'2026-12-01',status:'collecting',photos:[photo]})
+   if(k==='/business/work-packages/71/reports')return out([{id:91,title:'合成检测报告',report_no:'R-91',status:'draft',current_version_no:1}])
+   if(k==='/business/reports/91')return out({id:91,title:'合成检测报告',report_no:'R-91',status:'draft',report_type:'inspection',current_version_no:1,content:{inspectionProfile:{versionNo:1}},artifacts:[],versions:[]})
+   if(k==='/inspection-templates')return out([{id:1,file_id:101,template_kind:'base',template_name:'基础甲',revision_no:1},{id:2,file_id:102,template_kind:'base',template_name:'基础乙',revision_no:1},{id:3,file_id:103,template_kind:'system',system_name:'消防给水',template_name:'系统模板',revision_no:1}])
    if(k.endsWith('/inspection-profile'))return out({versionNo:0,content:{}})
    if(k.endsWith('/photo-systems'))return out(['消防给水'])
    return out([])
@@ -68,7 +75,49 @@ async function run(){
   assert.equal(await caption.inputValue(),'未保存照片说明')
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'现场服务',exact:true}).click()
   await page.getByRole('heading',{name:'多次现场服务记录'}).waitFor()
-  await page.goto(origin+'/next.html#/service-workflow/8');await page.reload()
+  await page.getByRole('button',{name:/登记现场服务/}).click()
+  const visitTitle=page.getByRole('dialog').getByLabel('标题',{exact:true})
+  await visitTitle.fill('未保存现场服务')
+  page.once('dialog',d=>d.dismiss());await page.keyboard.press('Escape');assert.equal(await visitTitle.inputValue(),'未保存现场服务')
+  page.once('dialog',d=>d.accept());await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'})
+  await page.getByRole('button',{name:'报告与交付',exact:true}).click()
+  await page.getByRole('button',{name:/新建报告草稿/}).click()
+  const reportTitle=page.getByRole('dialog').getByLabel('报告标题',{exact:true})
+  await reportTitle.fill('未保存报告')
+  page.once('dialog',d=>d.dismiss());await page.keyboard.press('Escape');assert.equal(await reportTitle.inputValue(),'未保存报告')
+  page.once('dialog',d=>d.accept());await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'})
+  await page.getByRole('button',{name:'检测资料档案',exact:true}).click()
+  const projectName=page.getByLabel('工程名称',{exact:true})
+  await projectName.fill('未保存检测项目')
+  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'现场服务',exact:true}).click();assert.equal(await projectName.inputValue(),'未保存检测项目')
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'现场服务',exact:true}).click();await page.getByRole('heading',{name:'多次现场服务记录'}).waitFor()
+
+  // DOCX mapping is local until generation, and must survive declined collapse/rekey/route leave.
+  await page.getByRole('button',{name:'报告与交付',exact:true}).click()
+  await page.getByRole('button',{name:'打开',exact:true}).click()
+  const source=page.getByLabel('模板来源',{exact:true});await source.selectOption('library')
+  await page.getByRole('combobox',{name:'选择基础模板',exact:true}).click();await page.getByRole('option',{name:/基础甲/}).click()
+  await page.getByRole('combobox',{name:'请选择',exact:true}).click();await page.getByRole('option',{name:/系统模板/}).click()
+  await page.getByRole('button',{name:'加入章节',exact:true}).click()
+  await page.getByRole('button',{name:'打开正文填充工作台',exact:true}).click()
+  await page.getByRole('button',{name:/加入建议绑定/}).click()
+  const workbench=page.locator('.binding-workbench')
+  await workbench.getByText('手动绑定（1）',{exact:true}).waitFor()
+  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'收起正文工作台',exact:true}).click()
+  assert.equal(await workbench.count(),1)
+  page.once('dialog',d=>d.dismiss());await source.selectOption('legacy');assert.equal(await source.inputValue(),'library')
+  page.once('dialog',d=>d.dismiss());await page.locator('.sw-docx .sw-list').getByRole('button',{name:'移除',exact:true}).click()
+  await workbench.getByText('手动绑定（1）',{exact:true}).waitFor()
+  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'返回项目档案',exact:true}).click()
+  await workbench.getByText('手动绑定（1）',{exact:true}).waitFor()
+  delayInspect=true;await workbench.getByRole('button',{name:'重新预检全部绑定',exact:true}).click()
+  await page.waitForFunction(()=>document.querySelector('.binding-workbench button.secondary-button')?.disabled)
+  await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();assert.equal(await workbench.count(),1)
+  resumeInspect();delayInspect=false;await workbench.getByRole('button',{name:'重新预检全部绑定',exact:true}).waitFor()
+  await page.waitForFunction(()=>!document.querySelector('.binding-workbench button.secondary-button')?.disabled)
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();await workbench.waitFor({state:'detached'})
+  // Explicitly discard remaining document configuration while entering another project.
+  page.once('dialog',d=>d.accept());await page.goto(origin+'/next.html#/service-workflow/8');await page.reload()
   await page.getByText('请选择具体服务工作包',{exact:true}).waitFor()
   assert(!loadedPackages.some(x=>x.includes('/81/')||x.includes('/82/')))
   const combo=page.getByRole('combobox',{name:'选择服务工作包',exact:true})
