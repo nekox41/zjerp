@@ -86,6 +86,7 @@ watch([control,selection,display,()=>props.required],()=>{
 },{immediate:true})
 const highlighted=ref(-1)
 watch(query,()=>{highlighted.value=-1})
+watch(filtered,items=>{if(highlighted.value>=items.length)highlighted.value=-1})
 function syncViewport(){
  const viewport=window.visualViewport
  if(!viewport||!mobileDialog.value)return
@@ -258,7 +259,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
     :aria-label="ariaLabel"
     :aria-expanded="isMobile?mobileOpened:opened"
     :aria-controls="!isMobile&&opened?uid+'-list':undefined"
-    :aria-activedescendant="!isMobile&&opened&&highlighted>=0?optionId(highlighted):undefined"
+    :aria-activedescendant="!isMobile&&opened&&highlighted>=0&&highlighted<filtered.length?optionId(highlighted):undefined"
     @beforeinput="isMobile && $event.preventDefault()"
     :maxlength="maxlength"
     :placeholder="opened&&!freeText?'输入关键词筛选…':placeholder"
@@ -298,7 +299,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
         :placeholder="freeText?placeholder:'输入关键词筛选…'"
         :aria-label="ariaLabel+'搜索框'"
         role="combobox" aria-autocomplete="list" aria-expanded="true" :aria-controls="uid+'-mobile-list'"
-        :aria-activedescendant="highlighted>=0?optionId(highlighted):undefined"
+        :aria-activedescendant="highlighted>=0&&highlighted<filtered.length?optionId(highlighted):undefined"
         @keydown="onKeydown"
         autocomplete="off"
        >

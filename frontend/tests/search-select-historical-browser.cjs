@@ -14,7 +14,7 @@ async function run(){
     if(u.origin!=='http://fixture.local')return route.abort()
     if(!p.startsWith('/next-api/'))return route.fulfill({path:path.join(__dirname,'../dist',p)})
     if(p.endsWith('/bootstrap/status'))return json({initialized:true})
-    if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions:['customer:read','employee:read','project:read','repair:read','repair:write']})
+    if(p.endsWith('/auth/me'))return json({displayName:'测试',permissions:['customer:read','employee:read','project:read','repair:read','repair:write','report:template:write','file:upload']})
     if(p.endsWith('/customers/page'))return json({items:[{id:1,name:'甲方一',status:'active'}],total:1,page:1,pageSize:20})
     if(p.endsWith('/business/customers/1'))return json({id:1,name:'测试甲方',contacts:[],contracts:[]})
     if(p.endsWith('/business/employees'))return json([active,old])
@@ -45,7 +45,8 @@ async function run(){
   await inactive.waitFor();await unknown.waitFor()
   assert.equal(await inactive.getAttribute('aria-selected'),'true')
   assert.equal(await unknown.getAttribute('aria-selected'),'true')
-  await inactive.click();await inactive.waitFor({state:'detached'})
+  await search.press('ArrowDown');await inactive.click();await inactive.waitFor({state:'detached'})
+  assert.equal(await search.getAttribute('aria-activedescendant'),null)
   await unknown.click();await unknown.waitFor({state:'detached'})
   const checked=page.waitForResponse(r=>r.url().endsWith('/business/employees/2'))
   await search.fill('#2');await (await checked).finished()
@@ -59,6 +60,19 @@ async function run(){
   await btn('✓ 保存',dlg).click();await saved
   assert.equal(writes.length,1);assert.deepEqual(writes[0].employeeIds,[1])
   console.log(width,'historical selected IDs individually removable, denied reference not reselectable')
+  await page.goto('http://fixture.local/next.html#/inspection-templates')
+  await page.getByRole('button',{name:/上传报告模板/}).click()
+  const free=page.getByRole('combobox',{name:'消防系统',exact:true})
+  await free.focus()
+  if(width<768){
+    await free.press('Enter')
+    const entry=page.getByRole('combobox',{name:'消防系统搜索框',exact:true})
+    await entry.fill('自定义消防系统');await entry.press('Enter')
+  }else{
+    await free.fill('自定义消防系统');await free.press('Enter')
+  }
+  assert.equal(await free.inputValue(),'自定义消防系统')
+  console.log(width,'free-text custom value preserved')
   await page.close()
  }
  }finally{await browser.close()}
