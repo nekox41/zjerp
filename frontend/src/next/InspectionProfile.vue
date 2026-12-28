@@ -1,7 +1,8 @@
 <script setup>
 import SearchSelect from './SearchSelect.vue'
-import { computed,onMounted,ref } from 'vue'
+import { computed,onMounted,onBeforeUnmount,ref } from 'vue'
 import { api } from './api'
+import {registerFormGuard} from './form-draft.mjs'
 const props=defineProps({workPackageId:{type:Number,required:true},projectName:{type:String,default:''},permissions:{type:Array,default:()=>[]}})
 const canWrite=computed(()=>props.permissions.includes('report:write'))
 const endpoint='/service-workflow/work-packages/'+props.workPackageId+'/inspection-profile'
@@ -18,6 +19,8 @@ const active=ref('general'),recordFilter=ref(''),profile=ref(null),version=ref(0
 const section=computed(()=>sections.find(s=>s.key===active.value))
 const editing=computed(()=>canWrite.value&&!historical.value&&!busy.value)
 const dirty=computed(()=>profile.value&&JSON.stringify(profile.value)!==saved.value)
+const removeGuard=registerFormGuard(()=>({dirty:!!dirty.value,busy:busy.value}))
+onBeforeUnmount(removeGuard)
 function normalize(content={}){return {general:{...Object.fromEntries(general.map(([key])=>[key,''])),projectName:props.projectName,...content.general},buildings:content.buildings||[],facilities:content.facilities||[],records:content.records||[],instruments:content.instruments||[],summaries:content.summaries||[],conclusion:{text:'',...content.conclusion}}}
 async function load(force=false){
  if(!force&&dirty.value&&!confirm('放弃未保存的修改？'))return

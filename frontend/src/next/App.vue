@@ -702,7 +702,7 @@ onBeforeUnmount(() => {
       <div class="side-caption">工作空间</div>
       <button :class="{active:tab==='overview'}" @click="sidebar('overview')"><span>⌂</span>首页</button>
       <button v-if="can('workspace:read')" :class="{active:tab==='equipment'}" @click="sidebar('equipment')"><span>⚙</span>设备管理</button>
-      <template v-if="can('contract:read')||can('project:read')||can('maintenance:read')">
+      <template v-if="can('contract:read')||can('project:read')||can('maintenance:read')||can('service:read')">
         <button type="button" class="side-caption side-toggle" :aria-expanded="navGroups.contracts" @click="navGroups.contracts=!navGroups.contracts">
           <span>合同与项目</span><i class="side-chevron" :class="{open:navGroups.contracts}">›</i>
         </button>
@@ -711,6 +711,7 @@ onBeforeUnmount(() => {
           <template v-for="p in projectTypes" :key="p.type">
             <button v-if="p.type==='maintenance'?(can('project:read')||can('maintenance:read')):can('project:read')" :class="{active:activeBusiness('projects',p.type)||(p.type==='maintenance'&&tab==='partner-maintenance'&&destination?.section==='maintenance')}" @click="navigate('business','projects',null,p.type)"><span>◈</span>{{p.title}}</button>
           </template>
+          <button v-if="can('service:read')" :class="{active:tab==='service-workflow'}" @click="navigate('service-workflow')"><span>⚑</span>技术服务交付</button>
         </template>
       </template>
       <template v-if="['employee:read','partner:read','customer:read','report:template:write'].some(can)">

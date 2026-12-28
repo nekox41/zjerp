@@ -2,6 +2,7 @@
 import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import {activeFormStatus,registerFormGuard} from './form-draft.mjs'
 import { api, downloadFile } from './api'
 import InspectionProfile from './InspectionProfile.vue'
 import InspectionDocxWorkbench from './InspectionDocxWorkbench.vue'
@@ -61,6 +62,51 @@ async function viewVersion(no){
 }
 const loading = ref(false), busy = ref(false), error = ref(''), notice = ref('')
 const tab = ref('visits')
+const contextLoading=ref(false),contextReady=ref(false),contextError=ref('')
+let contextSeq=0
+const stageSummaries=computed(()=>({
+ visits:visits.value.length+' 次现场登记',
+ issues:issues.value.filter(i=>!['closed','resolved'].includes(i.status)).length+' 项待处理',
+ photos:batches.value.filter(b=>['collecting','submitted'].includes(b.status)).length+' 批待确认',
+ inspection:inspectionVersions.value.length?'已有资料版本':'尚无保存版本',
+ reports:reports.value.length+' 份报告'
+}))
+const suggestedStage=computed(()=>{
+ const available=visibleTabs.value
+ if(!visits.value.length&&available.some(t=>t.id==='visits'))return 'visits'
+ if(issues.value.some(i=>!['closed','resolved'].includes(i.status))&&available.some(t=>t.id==='issues'))return 'issues'
+ if(batches.value.some(b=>['collecting','submitted'].includes(b.status))&&available.some(t=>t.id==='photos'))return 'photos'
+ if(!inspectionVersions.value.length&&available.some(t=>t.id==='inspection'))return 'inspection'
+ return available.some(t=>t.id==='reports')?'reports':available[0]?.id
+})
+const suggestedLabel=computed(()=>visibleTabs.value.find(t=>t.id===suggestedStage.value)?.name||'')
+const hasPhotoDraft=computed(()=>photoRows.value.some(dirty))
+const docxSavedSnapshot=ref('')
+function docxSnapshot(){return JSON.stringify([templateFile.value?.id||null,baseTemplateId.value,sectionIds.value,selectedBatches.value,templateMode.value,photoQuality.value,photoMode.value])}
+const hasDocxDraft=computed(()=>!!report.value&&docxSavedSnapshot.value!==docxSnapshot())
+const removeGuard=registerFormGuard(()=>({dirty:hasPhotoDraft.value||hasDocxDraft.value,busy:busy.value||contextLoading.value}))
+onBeforeUnmount(()=>{removeGuard();contextSeq++})
+function allowReset(){
+ const status=activeFormStatus()
+ if(status.busy)return false
+ return !status.dirty||window.confirm('当前工作有未保存内容，确定放弃并切换？')
+}
+async function chooseProject(id){
+ if(project.value?.id===id||!allowReset())return
+ await selectProject(id);if(project.value?.id===id&&packages.value.length===1)await selectPackage(packages.value[0].id)
+}
+function choosePackage(id){if(workPackage.value?.id!==id&&allowReset())void selectPackage(id)}
+function chooseStage(id){
+ if(id===tab.value||busy.value||contextLoading.value)return
+ if(!allowReset())return
+ if(tab.value==='photos'&&hasPhotoDraft.value)photoDrafts.value=Object.fromEntries(photoRows.value.map(p=>[p.id,draft(p)]))
+ if(tab.value==='reports'&&hasDocxDraft.value){resetTemplateSelection();selectedBatches.value=[];docxSavedSnapshot.value=docxSnapshot()}
+ tab.value=id
+}
+function leaveBatch(){if(allowReset())closeBatch()}
+function leaveReport(){if(allowReset()){report.value=null;inspectionVersion.value='';resetTemplateSelection();selectedBatches.value=[]}}
+function refreshWorkspace(){if(allowReset())void load()}
+
 const packageOpen=ref(false),packageForm=ref({packageNo:'',title:'',description:'',assigneeEmployeeId:'',plannedStart:'',plannedEnd:''})
 function newPackage(){
  packageForm.value={packageNo:(project.value?.project_no||'')+'-FW-'+String(packages.value.length+1).padStart(2,'0'),title:'现场技术服务',description:'',assigneeEmployeeId:'',plannedStart:'',plannedEnd:''}
@@ -139,17 +185,20 @@ async function load() {
   } catch(e){error.value=e.message} finally{loading.value=false}
 }
 async function selectProject(id) {
+  const seq=++contextSeq;contextReady.value=false;contextLoading.value=true;contextError.value=''
   error.value=''; project.value=projects.value.find(x=>x.id===id)||null
   packageOpen.value=false;workPackage.value=null; closeBatch(); report.value=null
   packages.value=[];visits.value=[];batches.value=[];reports.value=[];issues.value=[];deliveries.value=[];selectedBatches.value=[];templateFile.value=null
-  if(!project.value)return
-  try { const rows=await api('/service-workflow/projects/'+id+'/work-packages');if(project.value?.id===id)packages.value=rows }
-  catch(e){error.value=e.message}
+  if(!project.value){contextLoading.value=false;return}
+  try { const rows=await api('/service-workflow/projects/'+id+'/work-packages');if(seq===contextSeq&&project.value?.id===id)packages.value=rows }
+  catch(e){if(seq===contextSeq)contextError.value=e.message}
+  finally{if(seq===contextSeq)contextLoading.value=false}
 }
 async function selectPackage(id) {
+  const seq=++contextSeq;contextReady.value=false;contextLoading.value=true;contextError.value=''
   workPackage.value=packages.value.find(x=>x.id===id)||null
   closeBatch(); report.value=null; selectedBatches.value=[];templateFile.value=null;showBodyBinding.value=false;inspectionVersions.value=[];inspectionVersion.value='';visits.value=[];batches.value=[];reports.value=[];issues.value=[];deliveries.value=[]
-  if(!id)return
+  if(!workPackage.value){contextLoading.value=false;return}
   try {
     const [v,b,r,i]=await Promise.all([
       can('service:visit:read')?api('/service-workflow/work-packages/'+id+'/visits'):Promise.resolve([]),
@@ -157,10 +206,12 @@ async function selectPackage(id) {
       can('report:read')?api('/business/work-packages/'+id+'/reports'):Promise.resolve([]),
       can('project:read')?api('/business/projects/'+project.value.id+'/issues'):Promise.resolve([])
     ])
-    if(workPackage.value?.id!==id)return
+    if(seq!==contextSeq||workPackage.value?.id!==id)return
     visits.value=v; batches.value=b; reports.value=r; issues.value=i
-    if(can('report:read')){const versions=await api('/service-workflow/work-packages/'+id+'/inspection-profile/versions');if(workPackage.value?.id===id)inspectionVersions.value=versions}
-  } catch(e){error.value=e.message}
+    if(can('report:read')){const versions=await api('/service-workflow/work-packages/'+id+'/inspection-profile/versions');if(seq===contextSeq&&workPackage.value?.id===id)inspectionVersions.value=versions}
+    if(seq===contextSeq)contextReady.value=true
+  } catch(e){if(seq===contextSeq)contextError.value=e.message}
+  finally{if(seq===contextSeq)contextLoading.value=false}
 }
 async function createVisit() {
   busy.value=true;error.value='';try{
@@ -232,6 +283,7 @@ async function loadPreview(fileId,generation=previewGeneration) {
 async function importPhotos(event) {
   const files=Array.from(event.target.files||[]);event.target.value=''
   if(!photoEditable.value||busy.value)return
+  if(hasPhotoDraft.value&&!window.confirm('导入会重新加载照片列表，确定放弃未保存的单张修改？'))return
   busy.value=true;error.value='';let added=0
   try{
     for(const file of files){
@@ -293,7 +345,7 @@ async function createReport() {
 let reportRequest=0
 async function openReport(id) {
   const generation=++reportRequest,packageId=workPackage.value?.id
-  if(report.value?.id!==id){resetTemplateSelection();selectedBatches.value=[];if(can('report:read'))await loadLibrary()}
+  if(report.value?.id!==id){resetTemplateSelection();selectedBatches.value=[];docxSavedSnapshot.value=docxSnapshot();if(can('report:read'))await loadLibrary()}
   try{const next=await api('/business/reports/'+id);if(generation!==reportRequest||workPackage.value?.id!==packageId)return;report.value=next;const x=report.value.content||{};inspectionVersion.value=x.inspectionProfile?.versionNo||'';reportForm.value={reportNo:report.value.report_no,title:report.value.title,reportType:report.value.report_type,summary:x.summary||'',scope:x.scope||'',methods:x.methods||'',findings:x.findings||'',conclusion:x.conclusion||''};syncReportSelection();const rows=can('delivery:read')?await api('/service-workflow/reports/'+id+'/deliveries'):[];if(generation===reportRequest&&report.value?.id===id)deliveries.value=rows}
   catch(e){error.value=e.message}
 }
@@ -346,7 +398,7 @@ async function chooseTemplate(event) {
 }
 async function refreshGenerated(result){
   if(report.value?.id!==result.reportId)return
-  try{report.value=await api('/business/reports/'+result.reportId);syncReportSelection();batches.value=can('report:photo:read')?await api('/service-workflow/work-packages/'+workPackage.value.id+'/photo-batches'):[];selectedBatches.value=[];notice.value='DOCX 草稿已归档'+(result.fileBytes?' · '+(result.fileBytes/1024/1024).toFixed(2)+' MB · '+result.lowDpiCount+' 张低于200 DPI（请核对原图）':'')}
+  try{report.value=await api('/business/reports/'+result.reportId);syncReportSelection();batches.value=can('report:photo:read')?await api('/service-workflow/work-packages/'+workPackage.value.id+'/photo-batches'):[];selectedBatches.value=[];docxSavedSnapshot.value=docxSnapshot();notice.value='DOCX 草稿已归档'+(result.fileBytes?' · '+(result.fileBytes/1024/1024).toFixed(2)+' MB · '+result.lowDpiCount+' 张低于200 DPI（请核对原图）':'')}
   catch(e){error.value=e.message}
 }
 async function generateDocx() {
@@ -372,7 +424,10 @@ onMounted(async ()=>{
   await load()
   if(props.destination?.id) {
     await selectProject(props.destination.id)
-    if(packages.value.length===1)await selectPackage(packages.value[0].id)
+    const wanted=Number(props.destination.workPackageId)
+    if(wanted&&packages.value.some(p=>p.id===wanted))await selectPackage(wanted)
+    else if(wanted)error.value='指定工作包不在当前项目的可见范围，请重新选择。'
+    else if(packages.value.length===1)await selectPackage(packages.value[0].id)
   }
 })
 onBeforeUnmount(releasePreviews)
@@ -380,12 +435,12 @@ onBeforeUnmount(releasePreviews)
 
 <template>
 <section class="service-workflow">
-  <div class="sw-head"><div><span class="sw-kicker">TECHNICAL SERVICE · DELIVERY</span><h2>技术服务交付</h2><p>现场执行、问题整改、照片整理、报告审核和交付登记，按项目与服务批次留痕。</p></div><button :disabled="busy" @click="load">刷新</button></div>
+  <div class="sw-head"><div><span class="sw-kicker">TECHNICAL SERVICE · DELIVERY</span><h2>技术服务交付</h2><p>现场执行、问题整改、照片整理、报告审核和交付登记，按项目与服务批次留痕。</p></div><button :disabled="busy" @click="refreshWorkspace">刷新</button></div>
   <p v-if="error" class="sw-msg error">{{ error }}</p><p v-if="notice" class="sw-msg success">{{ notice }}</p>
   <div v-if="project&&can('project:read')" class="report-actions"><button class="secondary-button" @click="emit('navigate','business','projects',project.id)">返回项目档案</button></div>
   <div class="sw-selects">
-    <label>项目<SearchSelect :model-value="project?.id||''" :disabled="busy" @change="selectProject(Number($event)||null)" empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
-    <label>服务工作包<SearchSelect :model-value="workPackage?.id||''" @change="selectPackage(Number($event)||null)" :disabled="busy||!project" empty-label="选择服务工作包" aria-label="选择服务工作包" preserve-type placeholder="选择服务工作包" :options="packages.map(w=>({id:w.id,name:`${w.package_no} · ${w.title}`}))"/></label>
+    <label>项目<SearchSelect :model-value="project?.id||''" :disabled="busy" @change="chooseProject(Number($event)||null)" empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
+    <label>服务工作包<SearchSelect :model-value="workPackage?.id||''" @change="choosePackage(Number($event)||null)" :disabled="busy||contextLoading||!project" empty-label="选择服务工作包" aria-label="选择服务工作包" preserve-type placeholder="选择服务工作包" :options="packages.map(w=>({id:w.id,name:`${w.package_no} · ${w.title}`}))"/></label>
   </div>
   <div v-if="project&&can('service:write')" class="sw-bottom-actions"><button :disabled="busy" @click="newPackage">新建服务工作</button></div>
   <FormDialog :draft="packageForm" v-if="project&&packageOpen&&can('service:write')" title="新建服务工作" :steps="['工作资料','计划与说明']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="packageOpen=false" save-label="创建">
@@ -400,13 +455,16 @@ onBeforeUnmount(releasePreviews)
 <label>计划结束<input type="date" v-model="packageForm.plannedEnd"></label>
 <label class="wide">备注<textarea v-model="packageForm.description" rows="2"></textarea></label>
 <button class="primary" :disabled="busy">创建并打开</button>
-<button type="button" :disabled="busy" @click="packageOpen=false">取消</button>
+
 </div>
 </form></template></FormDialog>
-  <div v-if="!workPackage" class="sw-empty">选择项目和服务工作后，管理现场服务、问题、照片与报告。尚无服务工作时，可在上方创建。</div>
-  <template v-else>
-    <nav class="sw-tabs">
-      <button v-for="t in visibleTabs" :key="t.id" :class="{active:tab===t.id}" :disabled="busy" @click="tab=t.id">{{ t.name }}</button>
+  <div v-if="contextLoading" class="sw-empty" role="status">正在加载项目工作内容…</div>
+  <div v-else-if="contextError" role="alert" class="sw-msg error">{{contextError}} <button class="secondary-button" @click="workPackage?selectPackage(workPackage.id):selectProject(project.id)">重试读取</button></div>
+  <div v-else-if="!workPackage" class="sw-empty"><b>{{!project?'先选择项目':packages.length>1?'请选择具体服务工作包':'尚无服务工作包'}}</b><p>{{!project?'选择后仅加载业务资料，不自动执行。':packages.length>1?'该项目有多个工作包，选择其中一个以明确报告与现场记录的归属。':'有权限时可以新建服务工作。'}}</p></div>
+  <template v-else-if="contextReady">
+    <section class="sw-context panel"><div><small>当前项目 / 服务工作</small><h3>{{project.name}}</h3><b>{{project.project_no}} · {{workPackage.package_no}} · {{workPackage.title}}</b><p>执行人员：{{workPackage.assignee_name||'未分配'}} · {{workPackage.planned_start||'未指定开始日期'}} 至 {{workPackage.planned_end||'未指定结束日期'}}</p></div><div class="sw-next"><small>建议查看 · 不改变业务状态</small><button type="button" class="primary-button" :disabled="busy||suggestedStage===tab" @click="chooseStage(suggestedStage)">{{suggestedLabel||'当前阶段'}}</button></div></section>
+    <nav class="sw-tabs" aria-label="工作阶段">
+      <button v-for="t in visibleTabs" :key="t.id" :class="{active:tab===t.id}" :disabled="busy" @click="chooseStage(t.id)" :aria-label="t.name" :aria-current="tab===t.id?'step':undefined"><b>{{t.name}}</b><small>{{stageSummaries[t.id]}}</small></button>
     </nav>
 
     <div v-if="tab==='visits'" class="sw-panel">
@@ -433,7 +491,7 @@ onBeforeUnmount(releasePreviews)
 
     <div v-if="tab==='issues'" class="sw-panel">
       <div class="sw-panel-title"><h3>问题清单与整改跟踪</h3><span>{{ issues.length }} 项</span></div>
-      <FormDialog :draft="issueForm" @discard="issueForm=$event" title="登记问题" :steps="['问题基本信息','整改与说明']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog v-if="can('project:write')" :draft="issueForm" @discard="issueForm=$event" title="登记问题" :steps="['问题基本信息','整改与说明']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>createIssue())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>问题标题<input v-model="issueForm.title" required></label>
@@ -447,7 +505,7 @@ onBeforeUnmount(releasePreviews)
 </div>
 </form></template></FormDialog>
       <div class="sw-list">
-        <article v-for="i in issues" :key="i.id"><div><b>#{{ i.id }} · {{ i.title }}</b><small>{{ i.severity }} · {{ i.owner_name||'未分配' }} · 截止 {{ i.due_on||'未设置' }}</small><p>{{ i.description||'暂无描述' }}</p><p v-if="i.resolution" class="sw-resolution">处理结果：{{ i.resolution }}</p></div><div class="sw-issue-actions"><span class="sw-pill">{{ ({open:'待整改',in_progress:'整改中',resolved:'已解决',closed:'已关闭'})[i.status] }}</span><button v-if="i.status==='open'" @click="changeIssue(i,'in_progress')">开始整改</button><button v-if="i.status==='in_progress'||i.status==='open'" @click="changeIssue(i,'resolved')">提交复核</button><button v-if="i.status==='resolved'" @click="changeIssue(i,'closed')">关闭</button></div></article>
+        <article v-for="i in issues" :key="i.id"><div><b>#{{ i.id }} · {{ i.title }}</b><small>{{ i.severity }} · {{ i.owner_name||'未分配' }} · 截止 {{ i.due_on||'未设置' }}</small><p>{{ i.description||'暂无描述' }}</p><p v-if="i.resolution" class="sw-resolution">处理结果：{{ i.resolution }}</p></div><div class="sw-issue-actions"><span class="sw-pill">{{ ({open:'待整改',in_progress:'整改中',resolved:'已解决',closed:'已关闭'})[i.status] }}</span><button v-if="can('project:write')&&i.status==='open'" @click="changeIssue(i,'in_progress')">开始整改</button><button v-if="can('project:write')&&(i.status==='in_progress'||i.status==='open')" @click="changeIssue(i,'resolved')">提交复核</button><button v-if="can('project:write')&&i.status==='resolved'" @click="changeIssue(i,'closed')">关闭</button></div></article>
         <div v-if="!issues.length" class="sw-empty small">当前没有问题清单</div>
       </div>
     </div>
@@ -470,7 +528,7 @@ onBeforeUnmount(releasePreviews)
         </div>
       </div>
       <div v-else class="sw-batch-view">
-        <div class="sw-panel-title"><div><button class="back" :disabled="busy" @click="closeBatch">← 批次列表</button><h3>{{ batch.title }}</h3><small>{{ batch.visit_date }} · {{ batch.photos.length }} 张照片</small></div><span class="sw-pill">{{ batchLabel(batch.status) }}</span></div>
+        <div class="sw-panel-title"><div><button class="back" :disabled="busy" @click="leaveBatch">← 批次列表</button><h3>{{ batch.title }}</h3><small>{{ batch.visit_date }} · {{ batch.photos.length }} 张照片</small></div><span class="sw-pill">{{ batchLabel(batch.status) }}</span></div>
         <div class="sw-upload-row"><label v-if="photoEditable&&can('file:upload')" class="primary erp-file-action">＋ 批量导入照片<input type="file" class="erp-visually-hidden" multiple accept="image/jpeg,image/png" :disabled="busy" @change="importPhotos"></label><button @click="photoView=photoView==='cards'?'table':'cards'">{{photoView==='cards'?'表格视图':'卡片视图'}}</button><small>支持 JPG / PNG；分类及拍摄日期需要人工核对。</small></div>
         <div class="photo-filters"><button v-for="g in photoGroups" :key="g.key" :class="{active:photoFilter===g.key}" @click="selectFilter(g.key)">{{g.name}} · {{g.count}}</button></div>
         <div v-if="photoEditable" class="sw-upload-row">
@@ -538,7 +596,7 @@ onBeforeUnmount(releasePreviews)
         </div>
       </div>
       <div v-else class="sw-report-view">
-        <div class="sw-panel-title"><div><button class="back" @click="report=null;inspectionVersion=''">← 报告列表</button><h3>{{ report.title }}</h3><small>{{ report.report_no }} · 版本 {{ report.current_version_no }} · 修订 {{ report.revision_no }}</small></div><span class="sw-pill">{{ reportLabel(report.status) }}</span></div>
+        <div class="sw-panel-title"><div><button class="back" @click="leaveReport">← 报告列表</button><h3>{{ report.title }}</h3><small>{{ report.report_no }} · 版本 {{ report.current_version_no }} · 修订 {{ report.revision_no }}</small></div><span class="sw-pill">{{ reportLabel(report.status) }}</span></div>
         <div class="sw-form"><div class="wide" v-for="item in [['摘要','summary'],['检测范围','scope'],['检测方法','methods'],['检测发现','findings'],['服务结论','conclusion']]" :key="item[1]"><b>{{item[0]}}</b><p style="white-space:pre-wrap">{{report.content?.[item[1]]||'未填写'}}</p></div></div><FormDialog :draft="[reportForm,inspectionVersion]" @discard="reportForm=$event[0];inspectionVersion=$event[1]" v-if="editableReport" title="编辑报告" :steps="['报告信息','摘要、范围与方法','检测发现与结论']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本"><template #default="{step,finish}"><form class="sw-form" @submit.prevent="finish(()=>saveReport())"><div v-show="step===0" data-wizard-step="0" class="wizard-fields"><label>报告标题<input v-model="reportForm.title" :disabled="!editableReport||busy"></label>
 <label>报告编号<input :value="report.report_no" disabled></label>
 <label v-if="report.report_type==='inspection'" class="wide">检测资料版本<SearchSelect v-model="inspectionVersion" :disabled="!editableReport||busy" empty-label="暂不绑定" aria-label="选择版本" preserve-type placeholder="暂不绑定" :options="inspectionVersions.map(v=>({id:v.version_no,name:`资料 v${v.version_no} · ${v.created_at}`}))"/><small v-if="report.content?.inspectionProfile">已绑定资料 v{{report.content.inspectionProfile.versionNo}}，保存新报告版本才会变更。</small></label></div><div v-show="step===1" data-wizard-step="1" class="wizard-fields"><label class="wide">摘要<textarea v-model="reportForm.summary" :disabled="!editableReport||busy" rows="2"></textarea></label>
@@ -589,4 +647,8 @@ onBeforeUnmount(releasePreviews)
 .service-workflow{display:grid;gap:16px;color:var(--erp-fg-24344b)}.sw-head{display:flex;justify-content:space-between;align-items:flex-start}.sw-head h2{margin:4px 0;font-size:23px}.sw-head p{margin:0;color:var(--erp-fg-7b899b);font-size:12px}.sw-kicker{font-size:10px;letter-spacing:.14em;color:var(--erp-fg-5579bb);font-weight:700}.sw-head button,.sw-tabs button,.sw-list button,.sw-bottom-actions button,.sw-row-actions button,.sw-issue-actions button,.back{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);color:var(--erp-fg-52647b);border-radius:8px;padding:8px 12px;font-size:12px;cursor:pointer}.sw-selects{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:15px;background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:12px}.sw-selects label,.sw-form label{display:grid;gap:6px;color:var(--erp-fg-64748b);font-size:11px}.sw-selects select,.sw-form input,.sw-form select,.sw-form textarea,.sw-photo-meta select,.sw-photo-meta input{width:100%;min-width:0;border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:9px;background:var(--erp-bg-fff);color:var(--erp-fg-34465e);font:inherit;font-size:12px}.sw-form select[multiple]{min-height:76px}.sw-tabs{display:flex;gap:8px;border-bottom:1px solid var(--erp-border-e6ebf2);padding-bottom:10px}.sw-tabs button.active{background:var(--erp-bg-edf3ff);border-color:var(--erp-border-c8d7fa);color:var(--erp-fg-315bb3)}.sw-panel{background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:13px;padding:18px;display:grid;gap:16px}.sw-panel-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.sw-panel-title h3{font-size:16px;margin:4px 0;color:var(--erp-fg-293d59)}.sw-panel-title span,.sw-panel-title small{font-size:11px;color:var(--erp-fg-8290a3)}.sw-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.sw-form .wide{grid-column:1/-1}.sw-form .primary,.primary{background:var(--erp-bg-315fca);color:#fff;border:1px solid var(--erp-border-315fca);border-radius:8px;padding:10px 14px;font-size:12px;cursor:pointer}.sw-list{display:grid;gap:8px}.sw-list article{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:12px;border:1px solid var(--erp-border-edf0f5);border-radius:10px}.sw-list article>div:first-child{display:grid;gap:4px;min-width:0}.sw-list b{font-size:12px}.sw-list small,.sw-list p{font-size:11px;color:var(--erp-fg-8290a3);margin:0;overflow-wrap:anywhere}.sw-list article>div:last-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sw-pill{white-space:nowrap;background:var(--erp-bg-f0f4fa);color:var(--erp-fg-5e6f86);border-radius:20px;padding:5px 9px;font-size:10px}.sw-issue-actions{display:grid;justify-items:end;gap:6px}.sw-resolution{color:var(--erp-fg-367c58)!important}.sw-two{display:grid;grid-template-columns:minmax(260px,.9fr) minmax(0,1.1fr);gap:18px}.sw-empty{padding:35px 15px;text-align:center;border:1px dashed var(--erp-border-d6deea);border-radius:10px;color:var(--erp-fg-8290a3);font-size:12px}.sw-empty.small{padding:18px}.sw-msg{padding:10px 13px;border-radius:8px;font-size:12px}.sw-msg.error{background:var(--erp-bg-fff0ed);color:var(--erp-fg-a33)}.sw-msg.success{background:var(--erp-bg-eaf7ef);color:var(--erp-fg-287449)}.sw-upload-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.sw-upload{display:inline-flex;align-items:center;background:var(--erp-bg-315fca);color:#fff;border-radius:8px;padding:10px 14px;font-size:12px;cursor:pointer}.sw-upload-row small,.sw-bottom-actions small{font-size:11px;color:var(--erp-fg-8290a3)}.sw-photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px}.sw-photo-card{border:1px solid var(--erp-border-e4eaf2);border-radius:10px;overflow:hidden;background:var(--erp-bg-fff)}.sw-photo-table-wrap{overflow:auto;border:1px solid var(--erp-border-e6ebf2);border-radius:10px}.sw-photo-table{width:100%;border-collapse:collapse;background:var(--erp-bg-fff)}.sw-photo-table th,.sw-photo-table td{padding:8px;border-bottom:1px solid var(--erp-border-edf0f5);text-align:left;font-size:11px;white-space:nowrap}.sw-photo-table img{width:88px;height:62px;object-fit:contain;background:var(--erp-bg-f1f4f8)}.sw-photo-table select,.sw-photo-table input:not([type=checkbox]){border:1px solid var(--erp-border-dfe6ef);border-radius:6px;padding:6px;font:inherit;font-size:11px;max-width:210px}.sw-photo-table button{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);border-radius:6px;padding:6px 8px;font-size:10px;color:var(--erp-fg-56677d)}.sw-photo-card>img,.sw-photo-placeholder{width:100%;height:150px;object-fit:contain;background:var(--erp-bg-f1f4f8)}.sw-photo-placeholder{display:grid;place-items:center;color:var(--erp-fg-8794a6);font-size:12px}.sw-photo-meta{display:grid;gap:8px;padding:10px}.sw-photo-meta b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sw-photo-meta label{display:grid;gap:4px;color:var(--erp-fg-7c899a);font-size:10px}.sw-photo-meta .confirm{display:flex;align-items:center;gap:6px}.sw-photo-meta .confirm input{width:auto}.sw-row-actions{display:flex;justify-content:space-between}.sw-row-actions .danger,.sw-bottom-actions .danger{color:var(--erp-fg-b54e4e)}.sw-bottom-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sw-docx{display:grid;gap:12px;padding:16px;border:1px solid var(--erp-border-e3eaf4);border-radius:10px;background:var(--erp-bg-f9fbfe)}.sw-docx h4,.sw-history h4{font-size:13px;margin:0;color:var(--erp-fg-405675)}.sw-batch-checks{display:flex;gap:12px;flex-wrap:wrap}.sw-batch-checks label{font-size:11px;color:var(--erp-fg-607189)}.sw-mode{display:flex;gap:8px;align-items:flex-start;font-size:11px;color:var(--erp-fg-607189)}.sw-mode input{margin-top:2px}.sw-disclaimer{font-size:11px;line-height:1.7;color:var(--erp-fg-987044);background:var(--erp-bg-fff8ed);border:1px solid var(--erp-border-f1e1c8);padding:9px 11px;border-radius:8px}.sw-visit-links{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.sw-visit-links select{max-width:210px;border:1px solid var(--erp-border-dfe6ef);border-radius:7px;padding:6px;font-size:11px;color:var(--erp-fg-56677d)}.sw-visit-links button:disabled{opacity:.45;cursor:not-allowed}.sw-history{display:grid;gap:8px;padding:14px;border-top:1px solid var(--erp-border-edf0f5);font-size:11px;color:var(--erp-fg-7b899a)}.sw-history h4{margin-top:8px}.back{padding:4px 8px;margin-bottom:6px}@media(max-width:767.98px){.service-workflow,.sw-panel,.sw-list{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.sw-two{grid-template-columns:minmax(0,1fr)}.sw-selects{grid-template-columns:minmax(0,1fr)}.sw-form{grid-template-columns:minmax(0,1fr)}.sw-form .wide{grid-column:auto}.sw-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex-wrap:nowrap;min-width:0;max-width:100%}.sw-tabs::-webkit-scrollbar{display:none}.sw-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}.sw-head{flex-direction:column;gap:10px}.sw-head button{width:100%}.sw-list article{align-items:flex-start;flex-direction:column;min-width:0;max-width:100%}.sw-issue-actions{display:flex;justify-items:start;flex-wrap:wrap}.sw-bottom-actions button,.sw-panel-title button{min-height:44px}}
 .photo-filters{display:flex;flex-wrap:wrap;gap:6px}.photo-filters button{background:var(--erp-bg-fff);border:1px solid var(--erp-border-dfe6ef);border-radius:7px;padding:7px 10px;font-size:12px}.photo-filters button.active{background:var(--erp-bg-ecf2ff);border-color:var(--erp-border-86a3e8);color:var(--erp-fg-315fca)}.sw-photo-card.picked{outline:2px solid var(--erp-border-5680cf)}.photo-select{display:flex;align-items:center;gap:5px;padding:7px;font-size:12px}.photo-zoom{cursor:zoom-in}.photo-lightbox{position:fixed;inset:0;z-index:100;background:#152033d9;display:grid;place-items:center;padding:20px}.photo-lightbox>div{background:var(--erp-bg-fff);padding:14px;border-radius:10px;max-width:95vw;max-height:95vh}.photo-lightbox img{display:block;max-width:90vw;max-height:75vh;object-fit:contain}
 .artifact-manifest{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:11px}
+</style>
+
+<style scoped>
+.sw-context{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;border-radius:12px}.sw-context h3{margin:4px 0;font-size:18px}.sw-context p,.sw-context small{margin:4px 0;color:var(--erp-muted)}.sw-context b{font-size:14px;overflow-wrap:anywhere}.sw-next{display:grid;gap:6px;flex-shrink:0}.sw-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;overflow:visible}.sw-tabs button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;border-radius:8px;min-height:54px;white-space:normal;text-align:left}.sw-tabs b{font-size:14px;color:var(--erp-text)}.sw-tabs small{font-size:12px;color:var(--erp-muted)}@media(max-width:767.98px){.sw-context{flex-direction:column;align-items:stretch}.sw-tabs{grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}.sw-next button{min-height:44px}}
 </style>

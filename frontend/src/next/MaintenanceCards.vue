@@ -5,7 +5,7 @@ import { api, downloadFile, openPdfWindow } from './api'
 import FormDialog from './FormDialog.vue'
 import MaintenancePhonePicker from './MaintenancePhonePicker.vue'
 import MaintenanceSystemPicker from './MaintenanceSystemPicker.vue'
-import { validPhone, stripPrefix } from './maintenance-card.js'
+import { validPhone, stripPrefix,currentCard } from './maintenance-card.js'
 
 const props = defineProps({
   project: { type: Object, required: true },
@@ -18,6 +18,8 @@ const canReadFile = computed(() => props.permissions.includes('file:read'))
 const endpoint = computed(() => '/maintenance/projects/' + props.project.id)
 const manual = card => card?.systems === '手动上传的维保卡 PDF'
 const contracts = computed(() => props.project.contracts || [])
+const activeCard=computed(()=>currentCard(props.data?.cards,props.project))
+const groups=computed(()=>[{key:'current',title:'本期维保卡',records:activeCard.value?[activeCard.value]:[]},{key:'history',title:'年度历史维保卡',records:(props.data?.cards||[]).filter(c=>c.id!==activeCard.value?.id)}])
 const contacts = ref([]), contactError = ref(''), loadingContacts = ref(false)
 const busy = ref(false), error = ref(''), notice = ref(''), refreshError = ref('')
 const blocked = computed(() => props.disabled || !props.data || busy.value || !!refreshError.value)
@@ -186,7 +188,10 @@ async function change(card,key) {
   <p v-if="error" class="message error" role="alert">{{error}}</p>
   <div v-if="refreshError" role="alert">{{refreshError}} <button type="button" class="secondary-button" :disabled="busy" @click="refresh">重新读取列表</button></div>
   <p v-if="data&&!data.cards.length">暂无维保卡生成记录。</p>
-  <article v-for="c in data?.cards" :key="c.id">
+  <component :is="group.key==='history'?'details':'section'" v-for="group in groups" :key="group.key" :id="group.key==='history'?'mp-section-history':undefined" class="card-period">
+  <component :is="group.key==='history'?'summary':'h4'" class="card-period-title">{{group.title}} <span class="muted">· {{group.records.length}} 份</span></component>
+  <p v-if="!group.records.length&&data" class="muted">{{group.key==='current'?'本期尚无维保卡':'暂无其他年度维保卡'}}</p>
+  <article v-for="c in group.records" :key="c.id">
     <b>{{c.code}} · {{c.project_name}} · {{contracts.find(t=>t.id===c.contract_id)?.contract_no}}</b>
     <small>{{manual(c)?'上传原件 · 以下为登记信息，内容以原件为准':'系统生成'}} · {{c.starts_on}} 至 {{c.ends_on}} · 电话 {{c.phone}} · {{c.printed?'已打印':'未打印'}} · {{c.sent?'已邮寄':'未邮寄'}}</small>
     <div class="actions">
@@ -207,6 +212,7 @@ async function change(card,key) {
       <p v-for="h in data.history.filter(h=>h.card_id===c.id)" :key="h.file_id">{{h.code}} · 文件 #{{h.file_id}} · {{h.printed?'已打印':'未打印'}} · {{h.sent?'已邮寄':'未邮寄'}} · {{new Date(h.replaced_at).toLocaleString()}} 替换</p>
     </details>
   </article>
+  </component>
   <FormDialog :draft="[form,attach]" v-if="opened" auto-open :title="file?(editing?'替换原件':'上传维保卡 PDF'):(editing?'修改维保卡':'生成维保卡')"
     :steps="file?['核对原件与登记']:['归档合同及电话','维护保养内容']" :busy="busy" :error="dialogError"
     :save-label="file?(editing?'替换原件':'上传并归档'):editing?(original?'保存登记':'保存并重新生成'):'生成并归档'"
@@ -257,3 +263,5 @@ article{border:1px solid var(--erp-border);padding:14px;border-radius:12px}
 iframe{display:block;width:100%;height:380px;border:0}
 @media(max-width:767px){.actions button{flex:1 1 auto;min-height:42px}.actions h3{width:100%}iframe{height:260px}}
 </style>
+
+<style scoped>.card-period{scroll-margin-top:270px;display:grid;gap:10px}.card-period-title{scroll-margin-top:270px;margin:10px 0 0;padding-top:8px;border-top:1px solid var(--erp-border);font-size:14px}@media(max-width:767px){.card-period,.card-period-title{scroll-margin-top:90px}}</style>
