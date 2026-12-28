@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import top.aameow.erpnext.auth.CurrentUser;
@@ -164,14 +165,22 @@ public class BusinessController {
 
     @GetMapping("/customers") @PreAuthorize("hasAuthority('customer:read')")
     public List<Map<String,Object>> customers(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="") String status) {
+        return customersQuery(q, status).candidates(jdbc);
+    }
+    @GetMapping("/customers/page") @PreAuthorize("hasAuthority('customer:read')")
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> customersPage(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="") String status, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        return customersQuery(q, status).page(jdbc,page,pageSize);
+    }
+    private DirectoryQuery customersQuery(String q,String status) {
         String term="%"+q.trim()+"%";
-        return jdbc.queryForList("""
+        return new DirectoryQuery("""
           SELECT c.*,e.full_name owner_name,(SELECT COUNT(*) FROM erp_customer_contact cc WHERE cc.customer_id=c.id) contact_count,
                  (SELECT COUNT(*) FROM erp_contract ct WHERE ct.customer_id=c.id) contract_count
           FROM erp_customer c LEFT JOIN erp_employee e ON e.id=c.owner_employee_id
           WHERE (?='' OR c.name ILIKE ? OR c.customer_code ILIKE ? OR c.credit_code ILIKE ?)
-            AND (?='' OR c.status=?) ORDER BY c.id DESC LIMIT 500
-          """,q.trim(),term,term,term,status,status);
+            AND (?='' OR c.status=?)
+          ""","c.id DESC",q.trim(),term,term,term,status,status);
     }
     @GetMapping("/customers/{id}") @PreAuthorize("hasAuthority('customer:read')")
     public Map<String,Object> customer(@PathVariable long id) {
@@ -239,9 +248,21 @@ public class BusinessController {
     public List<Map<String,Object>> contracts(@RequestParam(defaultValue="") String q,
                                                @RequestParam(defaultValue="") String status,
                                                @RequestParam(defaultValue="") String serviceType) {
+        return contractsQuery(q, status, serviceType).candidates(jdbc);
+    }
+    @GetMapping("/contracts/page") @PreAuthorize("hasAuthority('contract:read')")
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> contractsPage(@RequestParam(defaultValue="") String q,
+                                               @RequestParam(defaultValue="") String status,
+                                               @RequestParam(defaultValue="") String serviceType, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        return contractsQuery(q, status, serviceType).page(jdbc,page,pageSize);
+    }
+    private DirectoryQuery contractsQuery(String q,
+                                               String status,
+                                               String serviceType) {
         if(!serviceType.isBlank()) ContractProjectCreation.requireType(serviceType);
         String keyword=q==null?"":q.trim();
-        return jdbc.queryForList("""
+        return new DirectoryQuery("""
           SELECT ct.*,c.name customer_name,e.full_name owner_name,
                  COALESCE((SELECT string_agg(p.name,'、' ORDER BY p.name)
                            FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id
@@ -256,8 +277,8 @@ public class BusinessController {
                  OR COALESCE(c.name,'') ILIKE CONCAT('%',CAST(? AS TEXT),'%'))
             AND (CAST(? AS TEXT)='' OR ct.status=CAST(? AS TEXT))
             AND (CAST(? AS TEXT)='' OR EXISTS (SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=ct.id AND cs.service_type=CAST(? AS TEXT)))
-          ORDER BY ct.id DESC LIMIT 500
-          """.replace("%s", CONTRACT_ATTACHMENT),keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
+
+          """.replace("%s", CONTRACT_ATTACHMENT),"ct.id DESC",keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
     }
     private void validateContractFields(Map<String,Object> b,Map<String,Object> current){
         try{
@@ -435,6 +456,28 @@ public class BusinessController {
                                               @RequestParam(defaultValue="") String deliveryStart,
                                               @RequestParam(defaultValue="") String deliveryEnd,
                                               @RequestParam(defaultValue="") String partnerId, Authentication a) {
+        return projectsQuery(q, status, serviceType, excludeServiceType, delivery, deliveryStart, deliveryEnd, partnerId, a).candidates(jdbc);
+    }
+    @GetMapping("/projects/page") @PreAuthorize("hasAuthority('project:read')")
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> projectsPage(@RequestParam(defaultValue="") String q,
+                                              @RequestParam(defaultValue="") String status,
+                                              @RequestParam(defaultValue="") String serviceType,
+                                              @RequestParam(defaultValue="") String excludeServiceType,
+                                              @RequestParam(defaultValue="") String delivery,
+                                              @RequestParam(defaultValue="") String deliveryStart,
+                                              @RequestParam(defaultValue="") String deliveryEnd,
+                                              @RequestParam(defaultValue="") String partnerId, Authentication a, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        return projectsQuery(q, status, serviceType, excludeServiceType, delivery, deliveryStart, deliveryEnd, partnerId, a).page(jdbc,page,pageSize);
+    }
+    private DirectoryQuery projectsQuery(String q,
+                                              String status,
+                                              String serviceType,
+                                              String excludeServiceType,
+                                              String delivery,
+                                              String deliveryStart,
+                                              String deliveryEnd,
+                                              String partnerId, Authentication a) {
         if(!Set.of("","registered","unregistered").contains(delivery))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"交付登记筛选无效");
         java.sql.Date startDate=parseOptionalDate(deliveryStart,"交付开始日期无效");
@@ -475,9 +518,9 @@ public class BusinessController {
             if(endDate!=null){sql.append(" AND d.registered_on<=?");args.add(endDate);}
             sql.append(")");
         }
-        sql.append(" AND (?='' OR COALESCE(p.partner_id::text,'none')=?) ORDER BY p.id DESC LIMIT 500");
+        sql.append(" AND (?='' OR COALESCE(p.partner_id::text,'none')=?)");
         args.add(partnerId);args.add(partnerId);
-        return jdbc.queryForList(sql.toString(),args.toArray());
+        return new DirectoryQuery(sql.toString(),"p.id DESC",args.toArray());
     }
     private static java.sql.Date parseOptionalDate(String raw,String message){
         if(raw==null||raw.isBlank())return null;

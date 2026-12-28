@@ -16,7 +16,7 @@ async function run(){
    const p=url.pathname.slice(9), json=value=>route.fulfill({json:value})
    if(p==='/bootstrap/status')return json({initialized:true})
    if(p==='/auth/me')return json({displayName:'测试',permissions:['workspace:read','project:read','project:write','report:read','report:write','file:upload','file:read','report:photo:read','report:photo:write']})
-   if(p==='/business/projects')return json([{id:1,name:'测试大楼'.repeat(12),project_no:'ZJXF202612JC182',customer_name:'测试甲方'.repeat(10),service_type:'fire_inspection',status:'planned'}])
+   if(p==='/business/projects/page')return json({total:1,page:1,pageSize:20,items:[{id:1,name:'测试大楼'.repeat(12),project_no:'ZJXF202612JC182',customer_name:'测试甲方'.repeat(10),service_type:'fire_inspection',status:'planned'}]})
    if(p==='/files/85/thumbnail')return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')})
    if(p==='/business/projects/1/deliveries'){
     if(req.method()==='POST'){

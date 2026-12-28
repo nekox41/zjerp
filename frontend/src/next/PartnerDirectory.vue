@@ -1,4 +1,6 @@
 <script setup>
+import {useDirectoryPage} from './useDirectoryPage'
+import DirectoryEmpty from './DirectoryEmpty.vue'
 import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {api} from './api'
 import ModalDialog from './ModalDialog.vue'
@@ -9,23 +11,9 @@ const emit=defineEmits(['navigate'])
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const can=p=>props.permissions.includes(p)
 const canEdit=computed(()=>can('partner:write'))
-const rows=ref([]),q=ref(''),loading=ref(false),busy=ref(false),error=ref(''),notice=ref('')
-const page=ref(1),pageSize=ref(20)
-const pagedRows=computed(()=>{const start=(page.value-1)*pageSize.value;return rows.value.slice(start,start+pageSize.value)})
-watch(pageSize,()=>{page.value=1})
-watch(()=>rows.value.length,n=>{const max=Math.max(1,Math.ceil(n/pageSize.value));if(page.value>max)page.value=max})
+const q=ref(''),busy=ref(false),error=ref(''),notice=ref('')
+const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/partners',()=>({q:q.value}))
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({name:'',contact:'',region:''})
-let loadSeq=0
-async function load(resetPage=false){
- const seq=++loadSeq
- loading.value=true;error.value=''
- try{
-  const result=await api('/business/partners?q='+encodeURIComponent(q.value))
-  if(seq!==loadSeq)return
-  rows.value=result;if(resetPage)page.value=1
- }catch(e){if(seq===loadSeq)error.value=e.message}
- finally{if(seq===loadSeq)loading.value=false}
-}
 let detailSeq=0
 async function show(id,event){
  if(busy.value||detail.value||editor.value)return
@@ -103,12 +91,12 @@ watch([canEdit,busy],()=>{
  if(!setMobileTopbarAction)return
  setMobileTopbarAction(canEdit.value?{label:'＋ 新建',disabled:busy.value,onClick:()=>edit()}:null)
 },{immediate:true})
-onBeforeUnmount(()=>{++loadSeq;++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
+onBeforeUnmount(()=>{++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
 onMounted(load)
 </script>
 <template>
 <section class="panel partner-page">
- <div class="partner-toolbar"><div><h3>中间人列表 <span class="muted">· 当前 {{rows.length}} 人</span></h3><p>记录业务介绍人及合作方的基本联系资料。每次最多显示 500 条，可能还有更多；可输入 #档案ID 精确查找（如 #505）。</p></div>
+ <div class="partner-toolbar"><div><h3>中间人列表 <span class="muted">· 共 {{totalRows}} 人</span></h3><p>记录业务介绍人及合作方的基本联系资料。可输入 #档案ID 精确查找（如 #505）。</p></div>
   <div class="partner-actions">
    <input v-model="q" aria-label="搜索中间人" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="load(true)">
    <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
@@ -117,15 +105,15 @@ onMounted(load)
  </div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th class="partner-col-action">操作</th></tr></thead>
-  <tbody><tr v-for="r in pagedRows" :key="r.id">
+  <tbody><tr v-for="r in rows" :key="r.id">
    <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><b class="partner-ellipsis" :title="r.name">{{r.name}}</b><small>#{{r.id}}</small></div></div></td>
    <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
    <td class="partner-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
- <div v-if="!rows.length" class="partner-empty"><b>{{loading?'正在加载…':'暂无中间人记录'}}</b><p v-if="!loading&&canEdit">点击右上角「新建中间人」添加资料。</p></div></div>
+ <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
-   <article v-for="r in pagedRows" :key="'mp-'+r.id" class="m-card">
+   <article v-for="r in rows" :key="'mp-'+r.id" class="m-card">
     <div class="m-card-head">
      <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title">{{r.name}}</h4><small>#{{r.id}}</small></div></div>
      <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
@@ -137,9 +125,9 @@ onMounted(load)
     <div class="m-card-actions"><button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button></div>
    </article>
   </div>
-  <div v-else class="partner-empty"><b>{{loading?'正在加载…':'暂无中间人记录'}}</b><p v-if="!loading&&canEdit">点击上方「＋ 新建」添加资料。</p></div>
+  <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/>
  </div>
- <TablePager v-model:page="page" v-model:page-size="pageSize" :total="rows.length" label="中间人列表分页"/>
+ <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="中间人列表分页"/>
 </section>
 <ModalDialog v-if="detail" :title="detail.name+' · 中间人档案'" :origin="origin" wide :busy="busy" @close="closeDetail">
  <div class="partner-detail">
