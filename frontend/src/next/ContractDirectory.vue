@@ -68,7 +68,7 @@ const busy=ref(false),error=ref(''),notice=ref('')
 const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/contracts',()=>({q:q.value,serviceType:activeType.value==='all'?'':activeType.value}))
 const selected=ref(null),origin=ref(null),createOpen=ref(false),editOpen=ref(false)
 const files=ref([]),uploadedFileIds=ref([])
-const numberReservation=ref(null),reservingNumber=ref(false)
+const numberReservation=ref(null),reservingNumber=ref(false),numberExpired=ref(false),renewedNumber=ref('')
 const customerCreateOpen=ref(false),partnerCreateOpen=ref(false),creatingRelated=ref(false)
 const relatedError=ref('')
 const newCustomer=ref({name:'',creditCode:'',customerType:'enterprise',phone:'',address:''})
@@ -170,7 +170,7 @@ async function releaseNumberReservation(reservation=numberReservation.value){
 }
 async function beginCreate(){
  if(reservingNumber.value||busy.value||createOpen.value)return
- error.value='';notice.value='';form.value=blank();files.value=[];uploadedFileIds.value=[]
+ error.value='';notice.value='';numberExpired.value=false;renewedNumber.value='';form.value=blank();files.value=[];uploadedFileIds.value=[]
  selectedServiceTypes.value=[serviceCategories.some(x=>x.id===activeType.value)?activeType.value:'maintenance']
  reservingNumber.value=true
  try{
@@ -187,17 +187,26 @@ async function toggleServiceType(type){
  if(nextNumberType===numberReservation.value?.serviceType){selectedServiceTypes.value=next;return}
  selectedServiceTypes.value=next
  changingServiceSelection.value=true
- try{const replacement=await reserveNumber(nextNumberType);if(disposed){await releaseNumberReservation(replacement);return}const old=numberReservation.value;numberReservation.value=replacement;await releaseNumberReservation(old)}
+ try{const replacement=await reserveNumber(nextNumberType);if(disposed){await releaseNumberReservation(replacement);return}const old=numberReservation.value;numberReservation.value=replacement;numberExpired.value=false;await releaseNumberReservation(old)}
  catch(e){selectedServiceTypes.value=previous;error.value=e.message}
  finally{changingServiceSelection.value=false}
+}
+async function renewExpiredNumber(){
+ if(!numberExpired.value||!createOpen.value||busy.value||reservingNumber.value||changingServiceSelection.value)return
+ reservingNumber.value=true
+ try{
+  const next=await reserveNumber(contractNumberType.value)
+  if(disposed){await releaseNumberReservation(next);return}
+  numberReservation.value=next;numberExpired.value=false;renewedNumber.value=next.number;error.value=''
+ }catch(e){error.value=e.message}finally{reservingNumber.value=false}
 }
 async function closeCreate(){
  if(busy.value||changingServiceSelection.value||reservingNumber.value)return
  createOpen.value=false
  const reservation=numberReservation.value
  numberReservation.value=null
- await releaseNumberReservation(reservation)
  form.value=blank();files.value=[];uploadedFileIds.value=[]
+ await releaseNumberReservation(reservation)
 }
 function updateFiles(next){files.value=next;uploadedFileIds.value=[]}
 async function createEditCustomer(name,choose){
@@ -240,6 +249,7 @@ async function createPartner(){
  }catch(e){relatedError.value=e.message}finally{creatingRelated.value=false}
 }
 async function save(){
+ if(numberExpired.value){error.value='请先重新预留编号并核对。';return false}
  if(choices.value.some(c=>c.similar.length && form.value.links[c.type]===undefined))
   throw new Error('发现相似项目，请先选择关联已有项目或新建项目')
  if(busy.value)return
@@ -273,7 +283,11 @@ async function save(){
   files.value=[];uploadedFileIds.value=[];form.value=blank()
   await load();await show(created.id)
   notice.value='合同已创建，关联已有项目 '+existingProjectIds.length+' 个，新建项目 '+(selectedServiceTypes.value.length-existingProjectIds.length)+' 个'+(awaitingCustomer?'，补充甲方后会同步到项目':'')
- }catch(e){error.value=e.message}finally{busy.value=false}
+ }catch(e){
+  if(e.status===409 && /编号预留已过期/.test(e.message)){
+   numberExpired.value=true;error.value='编号预留已过期。已保留填写内容，请重新预留编号，核对后再保存。'
+  }else error.value=e.message
+ }finally{busy.value=false}
 }
 function beginEdit(){
  if(!selected.value||selected.value.cancelled_at)return
@@ -424,8 +438,10 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="合同列表分页"/>
  </section>
 </section>
-<FormDialog v-if="createOpen" title="新建合同" :steps="['合同基本信息与服务类型','合同金额与附件']" :busy="busy||changingServiceSelection||reservingNumber" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
+<FormDialog :draft="[form,selectedServiceTypes,files]" v-if="createOpen" title="新建合同" :steps="['合同基本信息与服务类型','合同金额与附件']" :busy="busy||changingServiceSelection||reservingNumber" :error="error" @clear-error="error=''" save-label="创建合同" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form @submit.prevent="finish(save)">
+  <p v-if="renewedNumber===generatedHint && renewedNumber" class="wide" role="status">已重新预留：{{renewedNumber}}，请核对后再保存。</p>
+  <div v-if="numberExpired" class="wide"><p>草稿已保留。重新预留后，请核对新编号再保存。</p><button type="button" class="secondary-button" :disabled="reservingNumber||busy" @click="renewExpiredNumber">重新预留编号</button></div>
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="generatedHint" disabled></label>
    <label>其他编号（选填）<input v-model.trim="form.externalContractNo" maxlength="160" placeholder="甲方指定的合同编号"></label>
@@ -456,7 +472,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   </div>
  </form></template>
 </FormDialog>
-<FormDialog v-if="customerCreateOpen" title="快速新建甲方" :steps="['甲方资料']" :busy="creatingRelated" :error="relatedError" @clear-error="relatedError=''" auto-open @close="customerCreateOpen=false">
+<FormDialog :draft="newCustomer" @discard="newCustomer=$event" v-if="customerCreateOpen" title="快速新建甲方" :steps="['甲方资料']" :busy="creatingRelated" :error="relatedError" @clear-error="relatedError=''" auto-open @close="customerCreateOpen=false">
  <template #default="{step,finish}"><form @submit.prevent="finish(createCustomer)"><div v-show="step===0" class="wizard-fields" data-wizard-step="0">
   <label>甲方名称<input v-model.trim="newCustomer.name" required maxlength="240"></label>
   <label>统一社会信用代码（选填）<input v-model.trim="newCustomer.creditCode" maxlength="32"></label>
@@ -466,7 +482,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   <button type="submit" class="primary-button">创建并选中甲方</button>
  </div></form></template>
 </FormDialog>
-<FormDialog v-if="partnerCreateOpen" title="快速新建中间人" :steps="['基本信息']" :busy="creatingRelated" :error="relatedError" @clear-error="relatedError=''" auto-open @close="partnerCreateOpen=false">
+<FormDialog :draft="newPartner" @discard="newPartner=$event" v-if="partnerCreateOpen" title="快速新建中间人" :steps="['基本信息']" :busy="creatingRelated" :error="relatedError" @clear-error="relatedError=''" auto-open @close="partnerCreateOpen=false">
  <template #default="{step,finish}"><form @submit.prevent="finish(createPartner)"><div v-show="step===0" class="wizard-fields" data-wizard-step="0">
   <label>姓名<input v-model.trim="newPartner.name" required maxlength="240"></label>
   <label>联系方式<input v-model.trim="newPartner.contact" maxlength="240" placeholder="电话、手机或微信"></label>
@@ -540,7 +556,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 </ModalDialog>
 <BlankMaintenance v-if="blankOpen" :partners="partners" @created="refreshBlanks" @close="blankOpen=false"/>
 <MaintenanceDraft v-if="draftSource" :contract="draftSource" @close="draftSource=null"/>
-<FormDialog v-if="editOpen" :title="pendingBlank?'寄回登记 · '+selected.contract_no:'编辑合同资料'"  :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
+<FormDialog :draft="[editForm,editFiles]" v-if="editOpen" :title="pendingBlank?'寄回登记 · '+selected.contract_no:'编辑合同资料'"  :steps="['合同信息','合同金额']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存修改" auto-open @close="closeEdit">
  <template #default="{step,finish}"><form @submit.prevent="finish(saveEdit)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>系统合同编号<input :value="selected?.contract_no||''" disabled></label>

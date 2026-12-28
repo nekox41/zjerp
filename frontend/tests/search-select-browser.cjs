@@ -34,6 +34,9 @@ async function run(){
   await trigger.focus();assert.equal(await trigger.evaluate(e=>e===document.activeElement),true)
   if(width<768)await trigger.press('Enter')
   const search=width<768?page.getByRole('combobox',{name:'搜索并选择甲方搜索框'}):trigger
+  await page.getByRole('option',{name:'同名甲方 #50',exact:true}).waitFor()
+  await page.getByRole('button',{name:'加载更多',exact:true}).click()
+  await page.getByRole('option',{name:'同名甲方 #100',exact:true}).waitFor()
   await search.fill('慢')
   await page.waitForFunction(()=>true)
   for(let i=0;i<40&&!slow;i++)await new Promise(r=>setTimeout(r,25))

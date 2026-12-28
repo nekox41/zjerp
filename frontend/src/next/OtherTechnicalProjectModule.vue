@@ -85,7 +85,7 @@ const projectForm = ref({
   status: 'planned'
 })
 
-const createOpen = ref(false)
+const createOpen = ref(false), createDialog = ref(null)
 const reserving = ref(false)
 const changingType = ref(false)
 const reservation = ref(null)
@@ -145,7 +145,7 @@ function contractServiceTypes(c) {
 
 const remoteContracts=computed(()=>contractCandidates(newProject.value.serviceType,newProject.value.customerId))
 function cacheContractOption(option){
- if(option.row&&!contracts.value.some(x=>String(x.id)===String(option.id)))contracts.value=[option.row,...contracts.value]
+ if(option.row&&!contracts.value.some(x=>String(x.id)===String(option.id)))contracts.value=[{...option.row,service_types:option.row.service_types||option.row.serviceTypes?.join(',')},...contracts.value]
 }
 const availableContracts = computed(() => {
   const st = newProject.value.serviceType
@@ -295,7 +295,7 @@ async function saveProject() {
 const candidates = ref([])
 const similar = computed(()=>similarProjects(newProject.value.name,candidates.value,newProject.value.serviceType))
 async function reuseProject(id) {
-  if (busy.value || changingType.value) return
+  if (busy.value || changingType.value || !createDialog.value?.confirmLeave()) return
   await closeCreate()
   await openWorkspace(id)
 }
@@ -918,7 +918,7 @@ onMounted(async () => {
     </section>
   </section>
 
-  <FormDialog v-if="createOpen" title="新建其他技术服务项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving||changingType" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
+  <FormDialog ref="createDialog" :draft="newProject" v-if="createOpen" title="新建其他技术服务项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving||changingType" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
     <template #default="{step,finish}">
       <form class="mp-form" @submit.prevent="finish(createProject)">
         <div v-show="step===0" class="wizard-fields" data-wizard-step="0">

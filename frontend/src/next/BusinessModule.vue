@@ -296,7 +296,7 @@ onMounted(async ()=>{
     <div class="customer-actions">
       <input v-model="q" aria-label="搜索甲方" placeholder="搜索名称、编号或统一社会信用代码" @keyup.enter="load">
       <button type="button" class="secondary-button" @click="load">搜索</button>
-      <FormDialog v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
+      <FormDialog :draft="forms.customer.value" @discard="forms.customer.value=$event" v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('customer'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>甲方名称<input v-model="forms.customer.value.name" required></label>
@@ -360,7 +360,7 @@ onMounted(async ()=>{
     <div class="customer-detail">
       <div v-if="selectedCustomer" class="related-card">
           <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
-          <FormDialog v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
+          <FormDialog :draft="customerEditForm" v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveCustomer())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>甲方名称<input v-model="customerEditForm.name" required></label>
@@ -383,7 +383,7 @@ onMounted(async ()=>{
             <button v-if="can('customer:write')" type="button" class="secondary-button" @click="editContact(x)">编辑</button>
             <button v-if="can('customer:write')" type="button" class="secondary-button" @click="deleteContact(x)">删除</button>
           </div>
-          <FormDialog v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null">
+          <FormDialog :draft="contactEdit" v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveContact())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <h4>编辑联系人</h4>
@@ -397,7 +397,7 @@ onMounted(async ()=>{
 <button type="button" class="secondary-button" @click="editingContactId=null">取消</button>
 </div>
 </form></template></FormDialog>
-          <FormDialog v-if="can('customer:write')" title="添加联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''">
+          <FormDialog :draft="forms.contact.value" @discard="forms.contact.value=$event" v-if="can('customer:write')" title="添加联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>submit('contact'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>联系人姓名<input v-model="forms.contact.value.name" required></label>
@@ -427,7 +427,7 @@ onMounted(async ()=>{
     </div>
     <div class="business-forms panel">
       <template v-if="section==='contracts'">
-        <h3 v-if="can('contract:write')">新增合同</h3><FormDialog v-if="can('contract:write')" title="新建合同" :steps="['合同基本信息','金额与履行日期','负责人、项目与原件']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存合同">
+        <h3 v-if="can('contract:write')">新增合同</h3><FormDialog :draft="[forms.contract.value,contractFile]" @discard="forms.contract.value=$event[0];contractFile=$event[1]" v-if="can('contract:write')" title="新建合同" :steps="['合同基本信息','金额与履行日期','负责人、项目与原件']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存合同">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('contract'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同编号<input v-model="forms.contract.value.contractNo" required></label>
@@ -449,7 +449,7 @@ onMounted(async ()=>{
 </div>
 </form></template></FormDialog><div v-if="selectedContract" class="related-card">
           <div class="section-heading"><h4>合同详情 · {{selectedContract.contract_no}}</h4><button v-if="can('contract:write')" class="secondary-button" @click="contractEditOpen=!contractEditOpen">{{contractEditOpen?'收起编辑':'编辑合同'}}</button></div>
-          <FormDialog v-if="contractEditOpen" title="编辑合同" :steps="['基本信息','金额与日期','负责人和状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="contractEditOpen=false">
+          <FormDialog :draft="contractEditForm" v-if="contractEditOpen" title="编辑合同" :steps="['基本信息','金额与日期','负责人和状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="contractEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveContract())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同名称<input v-model="contractEditForm.title" required></label>
@@ -465,7 +465,7 @@ onMounted(async ()=>{
 <label>备注<input v-model="contractEditForm.notes"></label>
 <button class="primary-button" :disabled="busy">保存合同资料</button>
 </div>
-</form></template></FormDialog><p>{{selectedContract.title}} · {{selectedContract.customer_name}}</p><p>合同金额：{{selectedContract.amount}} {{selectedContract.currency}}</p><div class="report-actions"><button v-if="can('customer:read')" class="secondary-button" @click="emit('navigate','business','customers',selectedContract.customer_id)">甲方档案</button><button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selectedContract.id)">合同关联与附件</button></div><h4 v-if="can('project:read')">关联合同项目</h4><div v-if="can('project:read')" v-for="p in selectedContract.projects||[]" :key="p.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','projects',p.id,p.service_type)">{{p.project_no}} · {{p.name}}</button></div><h4>合同变更</h4><p v-for="x in contractAmendments" :key="x.id" class="log-line">{{x.amendment_no}} · {{x.title}} · {{x.previous_amount}} → {{x.revised_amount}} · {{x.status}}</p><FormDialog v-if="can('contract:write')" title="登记合同变更" :steps="['变更信息','变更内容']" :busy="busy" :error="error" @clear-error="error=''">
+</form></template></FormDialog><p>{{selectedContract.title}} · {{selectedContract.customer_name}}</p><p>合同金额：{{selectedContract.amount}} {{selectedContract.currency}}</p><div class="report-actions"><button v-if="can('customer:read')" class="secondary-button" @click="emit('navigate','business','customers',selectedContract.customer_id)">甲方档案</button><button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','partner-maintenance','links',selectedContract.id)">合同关联与附件</button></div><h4 v-if="can('project:read')">关联合同项目</h4><div v-if="can('project:read')" v-for="p in selectedContract.projects||[]" :key="p.id" class="log-line"><button class="secondary-button" @click="emit('navigate','business','projects',p.id,p.service_type)">{{p.project_no}} · {{p.name}}</button></div><h4>合同变更</h4><p v-for="x in contractAmendments" :key="x.id" class="log-line">{{x.amendment_no}} · {{x.title}} · {{x.previous_amount}} → {{x.revised_amount}} · {{x.status}}</p><FormDialog :draft="forms.amendment.value" @discard="forms.amendment.value=$event" v-if="can('contract:write')" title="登记合同变更" :steps="['变更信息','变更内容']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>submit('amendment'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>变更编号<input v-model="forms.amendment.value.amendmentNo" required></label>
@@ -482,7 +482,7 @@ onMounted(async ()=>{
       <template v-else-if="section==='projects'">
         <h3 v-if="can('project:write')">新增项目</h3>
         <button v-if="can('project:write')" type="button" class="primary-button" :disabled="projectReserving||busy" @click="beginProjectCreate">{{projectReserving?'正在预留编号…':'＋ 新建项目'}}</button>
-        <FormDialog v-if="projectCreateOpen" title="新建项目" :steps="['项目基本信息','人员与计划日期']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="closeProjectCreate">
+        <FormDialog :draft="forms.project.value" v-if="projectCreateOpen" title="新建项目" :steps="['项目基本信息','人员与计划日期']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="closeProjectCreate">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('project'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目编号<input :value="projectReservation?.number||''" disabled></label>
@@ -501,7 +501,7 @@ onMounted(async ()=>{
 </form></template></FormDialog>
         <div v-if="selectedProject" class="related-card">
           <div class="section-heading"><h4>{{selectedProject.name}} · 项目档案</h4><button v-if="can('project:write')" class="secondary-button" @click="projectEditOpen=!projectEditOpen">{{projectEditOpen?'收起编辑':'编辑项目'}}</button></div>
-          <FormDialog v-if="projectEditOpen" title="编辑项目" :steps="['项目与负责人','计划与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="projectEditOpen=false">
+          <FormDialog :draft="projectEditForm" v-if="projectEditOpen" title="编辑项目" :steps="['项目与负责人','计划与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="projectEditOpen=false">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目名称<input v-model="projectEditForm.name" required></label>

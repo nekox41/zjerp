@@ -45,7 +45,7 @@ onMounted(load)
  <header><h2>检测报告模板库</h2><p>公共基础模板 + 独立消防系统章节。选择章节组合报告，历史版本不覆盖。</p></header>
  <p v-if="error" role="alert" class="tpl-error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
  <div v-if="can('file:upload')" class="tpl-panel"><button @click="starterOpen=!starterOpen">{{starterOpen?'收起基础模板生成器':'建立空白公共基础模板'}}</button>
- <FormDialog v-if="starterOpen" title="生成公共模板" :steps="['模板信息','生成确认']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="starterOpen=false" save-label="生成">
+ <FormDialog :draft="starter" @discard="starter=$event" v-if="starterOpen" title="生成公共模板" :steps="['模板信息','生成确认']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="starterOpen=false" save-label="生成">
 <template #default="{step,finish}"><form class="tpl-form" @submit.prevent="finish(()=>createStarter())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <p class="wide">生成 A4 公共模板：封面、目录域、工程概况、检测范围与依据、系统章节插入标记、结论及页码域。不是经过公司核验的正式样式；可下载后用 Word 修改并上传新修订。选中的可重复表格至少需录入一条资料。</p>
@@ -61,7 +61,7 @@ onMounted(load)
  <div class="tpl-panel">
   <h3>建立 / 更新 Word 模板</h3>
   <p>基础 Word 模板保留封面、工程资料、通用报告内容、页眉页脚，在需要插入系统章节的位置单独放置 <code v-text="'{{erp.systemSections}}'"></code>。可在章节前单独放置 <code v-text="'{{erp.toc}}'"></code> 生成 Word 原生目录域，打开 Word 后更新整个目录并核对页码。系统模板仅包含本系统的检测表格和纯文本说明，不含现场照片、签章、链接、自动编号或跨文档部件。复杂合并表格可保留，请从同一基础 Word 模板建立章节，确保样式一致。标准要求由公司人工确认，检测结果与结论不能预填旧项目数据。</p>
-  <FormDialog v-if="can('file:upload')" title="上传报告模板" :steps="['模板基本信息','确认保存']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本">
+  <FormDialog :draft="[form,file]" @discard="form=$event[0];file=$event[1]" v-if="can('file:upload')" title="上传报告模板" :steps="['模板基本信息','确认保存']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存版本">
 <template #default="{step,finish}"><form @submit.prevent="finish(()=>save())" class="tpl-form">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>模板类型<select v-model="form.kind"><option value="base">基础报告</option><option value="system">系统章节</option></select></label>
