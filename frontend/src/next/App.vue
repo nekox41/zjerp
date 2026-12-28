@@ -22,6 +22,8 @@ const loading = ref(true)
 const submitting = ref(false)
 const initialized = ref(true)
 const user = ref(null)
+const overviewFailure=ref(''), overviewUpdatedAt=ref('')
+function clearOverview(){overviewStats.value=null;overviewFailure.value='';overviewUpdatedAt.value='';overviewLoading.value=false}
 const overviewStats = ref(null)
 const overviewLoading = ref(false)
 const error = ref('')
@@ -286,7 +288,9 @@ function buildHash(state) {
     const sec = state.destination?.section || 'customers'
     const st = sec === 'projects' ? `/${state.destination?.serviceType || 'other'}` : ''
     const id = state.destination?.id ? `/${state.destination.id}` : ''
-    return `#/business/${sec}${st}${id}`
+    const card=state.destination?.cardStatus
+    const deep=sec==='projects'&&state.destination?.serviceType==='maintenance'&&!id&&['active','active_pending_mail','active_missing','active_mailed'].includes(card)?'?cardStatus='+card:''
+    return `#/business/${sec}${st}${id}${deep}`
   }
   if (state.tab === 'partner-maintenance') {
     const sec = state.destination?.section || 'partners'
@@ -510,7 +514,7 @@ const bootstrapForm = ref({ token: '', username: 'admin', displayName: '系统�
 function clearSession(){
  ++sessionRequest;++workspaceRequest;++navigationRequest
  sessionStorage.removeItem('erp-next-token');forgetViews()
- permissionPending.value=false;permissionCheck=null;user.value=null;overviewStats.value=null;overviewLoading.value=false;tab.value='overview';destination.value=null;mobileHub.value=null;mobileTopbarAction.value=null
+ permissionPending.value=false;permissionCheck=null;user.value=null;clearOverview();tab.value='overview';destination.value=null;mobileHub.value=null;mobileTopbarAction.value=null
  mobileOrigin.value='business';erpHistoryDepth=0;originHistoryDepth=-1;undoEntry=null;verificationError.value='';loading.value=false
  loginForm.value.password='';error.value='';notice.value=''
  window.history.replaceState(null,'',window.location.pathname+window.location.search)
@@ -520,7 +524,7 @@ function onPermissionDenied(event){
  if(permissionCheck||!user.value)return
  const seq=sessionRequest,previous=user.value
  permissionPending.value=true;verificationError.value=''
- ++workspaceRequest;overviewStats.value=null;overviewLoading.value=false
+ ++workspaceRequest;clearOverview()
  const check=api('/auth/me',{signal:AbortSignal.timeout(15000)}).then(me=>{
   if(seq!==sessionRequest)return
   if(!Array.isArray(me?.permissions))throw new Error('无法确认账户权限')
@@ -549,7 +553,7 @@ function neutralRoute(){
 function onUnauthorized(){clearSession();notice.value='登录已失效，请重新登录。'}
 async function refresh(){
  const seq=++sessionRequest
- permissionPending.value=false;overviewStats.value=null;++workspaceRequest
+ permissionPending.value=false;clearOverview();++workspaceRequest
  loading.value=true;verificationError.value='';error.value=''
  try{
   const status=await api('/bootstrap/status',{signal:AbortSignal.timeout(15000)})
@@ -576,9 +580,9 @@ async function refresh(){
 }
 async function loadWorkspace(){
  if(!can('workspace:read'))return
- const seq=++workspaceRequest;overviewLoading.value=true
- try{const result=await api('/business/overview');if(seq===workspaceRequest)overviewStats.value=result}
- catch(e){if(seq===workspaceRequest)error.value='部分首页统计数据未加载：'+e.message}
+ const seq=++workspaceRequest;overviewLoading.value=true;overviewFailure.value=''
+ try{const result=await api('/business/overview');if(seq===workspaceRequest){if(typeof result?.asOfDate!=='string')throw new Error('统计响应无效');overviewStats.value=result;overviewUpdatedAt.value=new Date().toISOString()}}
+ catch(e){if(seq===workspaceRequest)overviewFailure.value=e.message||'请稍后重试'}
  finally{if(seq===workspaceRequest)overviewLoading.value=false}
 }
 
@@ -852,6 +856,8 @@ onBeforeUnmount(() => {
         </section>
 
         <template v-else-if="tab==='overview'">
+          <OverviewStats v-if="can('workspace:read')" :stats="overviewStats" :permissions="user.permissions"
+            :loading="overviewLoading" :failure="overviewFailure" :updated-at="overviewUpdatedAt" @retry="loadWorkspace" @navigate="navigate" />
           <section class="panel quick-jump-card">
             <div class="quick-jump-copy">
               <span class="eyebrow">QUICK ACTIONS</span>
@@ -859,7 +865,7 @@ onBeforeUnmount(() => {
               <p>快速申请其他技术服务项目编号，或直达常用合同与项目管理模块。</p>
             </div>
             <div class="quick-jump-actions">
-              <button v-if="can('project:read')" type="button" class="primary-button quick-primary-cta" @click="navigate('business','projects',null,'other',{openCreate:can('project:write')})">
+              <button v-if="can('project:read')&&can('project:write')" type="button" class="primary-button quick-primary-cta" @click="navigate('business','projects',null,'other',{openCreate:can('project:write')})">
                 <span>＋ 申请编号</span>
                 <span>→</span>
               </button>
@@ -870,15 +876,7 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <div class="section-heading overview-heading">
-            <div>
-              <h2>业务统计</h2>
-              <p>实时汇总合同、维保及各类技术服务项目情况<template v-if="overviewStats?.asOfDate">（统计日期：{{ overviewStats.asOfDate }}）</template></p>
-            </div>
-            <button type="button" class="secondary-button" :disabled="overviewLoading" @click="loadWorkspace">{{ overviewLoading ? '正在刷新…' : '刷新统计' }}</button>
-          </div>
 
-          <OverviewStats :stats="overviewStats" :permissions="user.permissions" @navigate="navigate" />
         </template>
         <AccountManagement v-else-if="tab==='identities'&&can('identity:write')" :user-id="user.id" @self-changed="logout(true)" @updated="loadWorkspace"/>
         <MigrationConsole v-else-if="tab==='migration'&&can('identity:write')" @migrated="loadWorkspace" @navigate="navigate" />
