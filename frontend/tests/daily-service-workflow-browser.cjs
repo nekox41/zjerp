@@ -13,7 +13,7 @@ async function run(){
   const cards=[{id:1,code:'CARD-2026',project_name:'维保样本',contract_id:1,starts_on:project.planned_start,ends_on:project.planned_end,sent:false,printed:true,systems:'测试',file_id:10},{id:2,code:'CARD-2025',project_name:'维保样本',contract_id:2,starts_on:'2025-01-01',ends_on:'2025-12-31',sent:true,printed:true,systems:'测试',file_id:11}]
   const tech=[{id:7,name:'单工作包项目',project_no:'JC-7'},{id:8,name:'多个工作包项目',project_no:'PD-8'}],pkg=(id)=>({id,package_no:'WP-'+id,title:'工作包 '+id,assignee_name:'合成工程师',status:'planned'})
   const photo={id:41,file_id:51,original_name:'测试照片.jpg',system_code:'',taken_on:'2026-12-01',caption:'原说明',confirmation_status:'pending',sort_order:1}
-  let writes=0,loadedPackages=[],delayInspect=false,resumeInspect,resumeGenerate,simulatedGenerations=0,generateSuccess=false,delayReport=false,resumeReport,templateUploads=0,libraryReads=0
+  let writes=0,loadedPackages=[],delayInspect=false,resumeInspect,resumeGenerate,simulatedGenerations=0,generateSuccess=false,delayReport=false,resumeReport,templateUploads=0,libraryReads=0,delayUpload=false,resumeUpload,delayLibrary=false,resumeLibrary,delayProjects=false,resumeProjects
   await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','fixture'))
   await page.route('**/*',async route=>{
    const u=new URL(route.request().url()),k=u.pathname.slice(9),method=route.request().method()
@@ -29,7 +29,7 @@ async function run(){
     if(generateSuccess)return out({reportId:91,versionNo:1,artifactRevisionNo:1,fileId:199,filename:'合成.docx',fileBytes:10,lowDpiCount:0})
     return route.fulfill({status:503,json:{detail:'仅模拟草稿请求失败，不生成文件'}})
    }
-   if(k==='/files'&&method==='POST'){templateUploads++;return out({id:150+templateUploads,original_name:'合成模板.docx'})}
+   if(k==='/files'&&method==='POST'){templateUploads++;if(delayUpload)await new Promise(resolve=>resumeUpload=resolve);return out({id:150+templateUploads,original_name:'合成模板.docx'})}
    if(method!=='GET'){writes++;return route.fulfill({status:400,json:{detail:'fixture disallows writes'}})}
    if(k==='/bootstrap/status')return out({initialized:true})
    if(k==='/auth/me')return out({id:1,username:'fixture',displayName:'合成账号',permissions})
@@ -42,7 +42,7 @@ async function run(){
    if(k==='/business/projects/8')return out({...tech[1],service_type:'fire_assessment',status:'planned'})
    if(k==='/business/projects/page')return out({items:[{...tech[1],service_type:'fire_assessment',status:'planned'}],total:1,page:1,pageSize:20})
    if(k==='/business/projects/8/work-packages')return out([pkg(81),pkg(82)])
-   if(k==='/service-workflow/projects')return out(tech)
+   if(k==='/service-workflow/projects'){if(delayProjects)await new Promise(resolve=>resumeProjects=resolve);return out(tech)}
    if(k==='/service-workflow/projects/7/work-packages')return out([pkg(71)])
    if(k==='/service-workflow/projects/8/work-packages')return out([pkg(81),pkg(82)])
    if(k.endsWith('/visits')){loadedPackages.push(k);return out([])}
@@ -50,7 +50,7 @@ async function run(){
    if(k==='/service-workflow/photo-batches/31')return out({id:31,title:'合成照片批次',visit_date:'2026-12-01',status:'collecting',photos:[photo]})
    if(k==='/business/work-packages/71/reports')return out([{id:91,title:'合成检测报告',report_no:'R-91',status:'draft',current_version_no:1}])
    if(k==='/business/reports/91'){if(delayReport)await new Promise(resolve=>resumeReport=resolve);return out({id:91,title:'合成检测报告',report_no:'R-91',status:'draft',report_type:'inspection',current_version_no:1,content:{inspectionProfile:{versionNo:1}},artifacts:[],versions:[]})}
-   if(k==='/inspection-templates'){libraryReads++;return out([{id:1,file_id:101,template_kind:'base',template_name:'基础甲',revision_no:1},{id:2,file_id:102,template_kind:'base',template_name:'基础乙',revision_no:1},{id:3,file_id:103,template_kind:'system',system_name:'消防给水',template_name:'系统模板',revision_no:1}])}
+   if(k==='/inspection-templates'){libraryReads++;if(delayLibrary)await new Promise(resolve=>resumeLibrary=resolve);return out([{id:1,file_id:101,template_kind:'base',template_name:'基础甲',revision_no:1},{id:2,file_id:102,template_kind:'base',template_name:'基础乙',revision_no:1},{id:3,file_id:103,template_kind:'system',system_name:'消防给水',template_name:'系统模板',revision_no:1}])}
    if(k.endsWith('/inspection-profile'))return out({versionNo:0,content:{}})
    if(k.endsWith('/photo-systems'))return out(['消防给水'])
    return out([])
@@ -84,10 +84,14 @@ async function run(){
   await page.getByRole('button',{name:'打开',exact:true}).click()
   const caption=page.getByRole('textbox',{name:'照片说明',exact:true})
   await caption.fill('未保存照片说明')
+  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'新建服务工作',exact:true}).click();assert.equal(await caption.inputValue(),'未保存照片说明');assert.equal(await page.getByRole('dialog',{name:'新建服务工作'}).count(),0)
   page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'现场服务',exact:true}).click()
   assert.equal(await caption.inputValue(),'未保存照片说明')
   page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'现场服务',exact:true}).click()
   await page.getByRole('heading',{name:'多次现场服务记录'}).waitFor()
+  delayProjects=true;await page.getByRole('button',{name:'刷新',exact:true}).click()
+  assert(await page.locator('.service-workflow').evaluate(el=>el.inert))
+  delayProjects=false;resumeProjects();await page.getByRole('heading',{name:'多次现场服务记录'}).waitFor()
   await page.getByRole('button',{name:/登记现场服务/}).click()
   const visitTitle=page.getByRole('dialog').getByLabel('标题',{exact:true})
   await visitTitle.fill('未保存现场服务')
@@ -146,10 +150,17 @@ async function run(){
   await workbench.getByRole('button',{name:'生成正文并归档草稿',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.binding-workbench button.secondary-button')?.disabled)
   resumeGenerate();await page.getByText('正在刷新已生成的报告草稿，请稍候。',{exact:true}).waitFor()
   await page.getByRole('button',{name:'返回项目档案',exact:true}).click()
-  assert(new URL(page.url()).hash.includes('/service-workflow/7'));assert(await page.locator('.sw-docx').evaluate(el=>el.inert))
+  assert(new URL(page.url()).hash.includes('/service-workflow/7'));assert(await page.locator('.sw-docx').first().evaluate(el=>el.inert))
   delayReport=false;resumeReport();await page.getByText('正在刷新已生成的报告草稿，请稍候。',{exact:true}).waitFor({state:'hidden'})
   assert.equal(simulatedGenerations,2)
-  await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();await workbench.waitFor({state:'detached'})
+  // A library refresh may change a template's effective ID. During its GET the child is inert.
+  await page.getByRole('button',{name:'刷新模板库',exact:true}).click().catch(()=>{})
+  await workbench.waitFor({state:'detached'})
+  await page.getByRole('button',{name:'打开正文填充工作台',exact:true}).click()
+  await page.getByRole('button',{name:/加入建议绑定/}).click()
+  delayLibrary=true;page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'刷新模板库',exact:true}).click()
+  assert(await page.locator('.sw-docx').first().evaluate(el=>el.inert));assert(await workbench.getByRole('button',{name:/加入建议绑定/}).isDisabled())
+  delayLibrary=false;resumeLibrary();await workbench.waitFor({state:'detached'})
   // Legacy template replacement should not upload or discard a dirty binding without consent.
   await source.selectOption('legacy')
   const upload=page.locator('.sw-docx input[type=file]').first()
@@ -159,7 +170,10 @@ async function run(){
   await page.getByRole('button',{name:/加入建议绑定/}).click();await workbench.getByText('手动绑定（1）',{exact:true}).waitFor()
   page.once('dialog',d=>d.dismiss());await upload.setInputFiles({name:'替换.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:Buffer.from('fixture')})
   assert.equal(templateUploads,1);await workbench.getByText('手动绑定（1）',{exact:true}).waitFor()
-  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'收起正文工作台',exact:true}).click();await workbench.waitFor({state:'detached'})
+  delayUpload=true;page.once('dialog',d=>d.accept());await upload.setInputFiles({name:'替换.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:Buffer.from('fixture')})
+  assert(await page.locator('.sw-docx').first().evaluate(el=>el.inert));assert(await workbench.getByRole('button',{name:/加入建议绑定/}).isDisabled())
+  delayUpload=false;resumeUpload();await workbench.waitFor({state:'detached'});assert.equal(templateUploads,2)
+
   // Explicitly discard remaining document configuration while entering another project.
   page.once('dialog',d=>d.accept());await page.goto(origin+'/next.html#/service-workflow/8');await page.reload()
   await page.getByText('请选择具体服务工作包',{exact:true}).waitFor()
