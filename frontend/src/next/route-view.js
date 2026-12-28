@@ -33,11 +33,11 @@ export function useRouteList(name,fields){
  const record=()=>id&&id===entry&&views[id]
  function write(patch){if(!record())return;views[id][name]={...views[id][name],...patch};persist()}
  for(const [k,field] of Object.entries(fields)){
-  const value=seed[k];if(typeof value==='string'&&value.length<=4000)field.value=value||field.value
+  const value=seed[k];if(typeof value==='string'&&value.length<=4000)field.value=value
  }
  let pending=!!(saved.focus||saved.y),cancelled=false
  function setFocus(id){write({focus:Number(id)||null,y:Math.max(0,Math.round(window.scrollY))})}
- function capture(){if(!record())return;const data={};for(const [key,field] of Object.entries(fields))data[key]=String(field.value??'').slice(0,4000);write(data)}
+ function capture(query=null){if(!record())return;const data={};for(const [key,field] of Object.entries(fields)){const value=query===null?field.value:(query.get(key)??'');data[key]=String(value??'').slice(0,4000)};write(data)}
  function savePosition(){write({y:Math.max(0,Math.round(window.scrollY))})}
  function focusResult(id){
   setFocus(id);void nextTick(()=>{if(!record())return;const row=[...document.querySelectorAll('[data-route-row]')].find(el=>el.dataset.routeRow===String(id)&&el.getClientRects().length);const el=row||document.querySelector('.content h3,.content h2');if(el){if(!row)el.tabIndex=-1;el.focus({preventScroll:true})}})

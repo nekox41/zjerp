@@ -85,8 +85,9 @@ public class ContractRemovalController {
             jdbc.update("DELETE FROM erp_maintenance_contract_state WHERE project_id=?",projectId);
             jdbc.update("DELETE FROM erp_maintenance_project WHERE project_id=?",projectId);
             jdbc.update("DELETE FROM erp_contract_project WHERE project_id=?",projectId);
-            BusinessNumberPool.releaseDeleted(jdbc,project.get("service_type").toString(),
-                project.get("project_no").toString(),true,((CurrentUser)auth.getPrincipal()).id());
+            for(var service:ProjectServiceNumbers.rows(jdbc,projectId))
+                BusinessNumberPool.releaseDeleted(jdbc,service.get("service_type").toString(),
+                    service.get("project_no").toString(),true,((CurrentUser)auth.getPrincipal()).id());
             jdbc.update("DELETE FROM erp_project WHERE id=?",projectId);
         }catch(DataIntegrityViolationException e){
             throw conflict("项目仍有维保、维修、档案或交付记录引用，请先处理这些记录");

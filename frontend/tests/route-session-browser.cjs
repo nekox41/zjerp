@@ -11,7 +11,7 @@ async function fixture(browser,width,meStatus=200,bootstrapStatus=200){
   if(!p.startsWith('/next-api/'))return route.fulfill({path:path.join(__dirname,'../dist',p)})
   const out=(data,status=200)=>route.fulfill({json:data,status}),me={id:state.username==='A'?1:2,username:state.username,displayName:'测试用户',permissions:['workspace:read','contract:read','contract:write','partner:read','project:read','project:write','employee:read']}
   if(p.endsWith('/bootstrap/status'))return out({initialized:true},state.bootstrapStatus)
-  if(p.endsWith('/auth/me'))return state.meStatus===0?route.abort():out(me,state.meStatus)
+  if(p.endsWith('/auth/me')){if(state.delayMe){await new Promise(resolve=>state.resumeMe=resolve)}return state.meStatus===0?route.abort():out(me,state.meStatus)}
   if(p.endsWith('/auth/login'))return out({...me,token:'token-'+state.username})
   if(p.endsWith('/auth/logout'))return out({})
   const record={id:101,title:'模拟合同',name:'模拟中间人',contract_no:'C-101',service_type:'maintenance',serviceTypes:['maintenance'],status:'active',projects:[{id:7,name:'关联项目',project_no:'P-7',service_type:'other'}],contracts:[{id:101,title:'关联合同',contract_no:'C101'}],amendments:[],attachments:[]}
@@ -43,7 +43,7 @@ async function main(){
    if(key==='contracts')await page.waitForFunction(()=>document.body.innerText.includes('第 21–40 条'))
    await search.fill('私有筛选');await search.press('Enter')
    const pager=page.getByRole('navigation',{name:key==='contracts'?'合同列表分页':'中间人列表分页'})
-   await pager.getByRole('button',{name:'2',exact:true}).click()
+   await search.fill('未提交查询');await pager.getByRole('button',{name:'2',exact:true}).click()
    const b=page.locator('[data-route-row="101"]:visible').first();await b.click()
    await page.getByRole('dialog').getByRole('button',{name:new RegExp(trigger)}).first().click()
    await page.waitForFunction(h=>!location.hash.startsWith('#/'+h.split('?')[0]),hash)
@@ -96,11 +96,13 @@ async function main(){
  const {page,ctx,state,go}=await fixture(browser,1280)
  await go('business/contracts');await page.getByRole('textbox',{name:'搜索合同'}).fill('账号A私有')
  await page.getByRole('textbox',{name:'搜索合同'}).press('Enter');await page.locator('[data-route-row]:visible').first().waitFor()
- state.failPage=403;await page.getByRole('button',{name:'刷新',exact:true}).click();await page.getByText('列表加载失败',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>sessionStorage.getItem('erp-next-token')),'fixture')
- state.failPage=0;await page.locator('.sidebar .logout').click();await page.getByRole('heading',{name:'登录工作空间'}).waitFor()
+ state.failPage=403;state.delayMe=true;await page.getByRole('button',{name:'刷新',exact:true}).click();await page.getByText('正在重新验证账户权限…').waitFor();assert.equal(await page.locator('main.workspace:visible').count(),0)
+ state.meStatus=503;state.resumeMe();await page.getByRole('button',{name:'重新验证'}).waitFor();assert.equal(await page.locator('main.workspace:visible').count(),0)
+ state.delayMe=false;state.meStatus=200;await page.getByRole('button',{name:'重新验证'}).click();await page.getByText('列表加载失败',{exact:true}).first().waitFor();assert.equal(await page.evaluate(()=>sessionStorage.getItem('erp-next-token')),'fixture')
+ state.failPage=0;await page.locator('.sidebar button').filter({hasText:'首页'}).click();await page.locator('.sidebar .logout').click();await page.getByRole('heading',{name:'登录工作空间'}).waitFor()
  assert(!await page.evaluate(()=>JSON.stringify(sessionStorage).includes('账号A私有')))
- state.username='B';await page.getByLabel('账号',{exact:true}).fill('B');await page.getByLabel('密码',{exact:true}).fill('fixture');await page.getByRole('button',{name:'登录',exact:false}).click()
- await page.locator('.sidebar .logout').waitFor();assert(!await page.evaluate(()=>JSON.stringify(sessionStorage).includes('账号A私有')))
+ await page.evaluate(()=>history.back());await page.waitForFunction(()=>location.hash.includes('/contracts'));state.username='B';await page.getByLabel('账号',{exact:true}).fill('B');await page.getByLabel('密码',{exact:true}).fill('fixture');await page.getByRole('button',{name:'登录',exact:false}).click()
+ await page.locator('.sidebar .logout').waitFor();assert(!await page.evaluate(()=>JSON.stringify(sessionStorage).includes('账号A私有')));assert.equal(new URL(page.url()).hash,'#/overview')
  await ctx.close();console.log('transient errors, /me 401+403, business 403, logout isolation OK')
  }finally{await browser.close()}
 }

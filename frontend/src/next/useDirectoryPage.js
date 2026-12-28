@@ -11,7 +11,7 @@ export function useDirectoryPage(path,getQuery,fields={}) {
  if(Number.isSafeInteger(view.seed.page)&&view.seed.page>0)page.value=view.seed.page
  let generation=0, applied=null
  async function request(query,number){
-  view.capture();view.write({page:number,pageSize:pageSize.value})
+  view.capture(new URLSearchParams(query));view.write({page:number,pageSize:pageSize.value})
   const mine=++generation
   applied=new URLSearchParams(query)
   filtered.value=[...applied].some(([k,v])=>v&&k!=='excludeServiceType')

@@ -41,7 +41,7 @@ public class ProjectDeliveryController {
     public List<Map<String,Object>> list(@PathVariable long project,Authentication user) {
         checkProject(project);
         var rows=db.queryForList("""
-            SELECT d.id,d.project_id,d.title,d.report_no,d.registered_on,d.notes,d.revision,d.updated_at,d.updated_by,u.display_name updated_name FROM erp_project_delivery d
+            SELECT d.id,d.project_id,d.service_type,d.title,d.report_no,d.registered_on,d.notes,d.revision,d.updated_at,d.updated_by,u.display_name updated_name FROM erp_project_delivery d
             JOIN erp_identity u ON u.id=d.updated_by WHERE d.project_id=? ORDER BY d.id DESC
             """,project);
         if (can(user,"file:read") && can(user,"report:photo:read")) {
@@ -58,7 +58,9 @@ public class ProjectDeliveryController {
         return rows;
     }
 
-    public record Entry(Long id,Integer revision,String title,String reportNo,String notes) {}
+    public record Entry(Long id,Integer revision,String title,String reportNo,String notes,String serviceType) {
+        public Entry(Long id,Integer revision,String title,String reportNo,String notes){this(id,revision,title,reportNo,notes,null);}
+    }
 
     private static String text(String value,int max) {
         String s=Objects.toString(value,"").strip();
@@ -76,7 +78,13 @@ public class ProjectDeliveryController {
     public Map<String,Long> save(@PathVariable long project,@RequestPart("entry") Entry b,
         @RequestPart(value="report",required=false) List<MultipartFile> report,
         @RequestPart(value="signature",required=false) List<MultipartFile> signature,Authentication user) {
-        checkProject(project);
+        // Serialize service additions and simultaneous deliveries on the same project.
+        if(db.queryForList("SELECT id FROM erp_project WHERE id=? AND service_type<>'maintenance' FOR UPDATE",project).isEmpty())
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"未找到技术服务项目");
+        var types=ProjectServiceNumbers.types(db,project);
+        String type=b.serviceType();
+        if(type==null&&types.size()==1)type=types.get(0);
+        if(type==null||!types.contains(type))throw bad("请选择本项目的一项服务进行交付");
         long actor=((CurrentUser)user.getPrincipal()).id();
         String title=text(b.title(),240),no=text(b.reportNo(),120),notes=text(b.notes(),1000);
         if(title.isEmpty()) throw bad("请填写报告名称");
@@ -87,20 +95,23 @@ public class ProjectDeliveryController {
         long id;
         if(b.id()==null) {
             id=db.queryForObject("""
-                INSERT INTO erp_project_delivery(project_id,title,report_no,notes,updated_by)
-                VALUES(?,?,?,?,?) RETURNING id
-                """,Long.class,project,title,no,notes,actor);
+                INSERT INTO erp_project_delivery(project_id,service_type,title,report_no,notes,updated_by)
+                VALUES(?,?,?,?,?,?) RETURNING id
+                """,Long.class,project,type,title,no,notes,actor);
         } else {
             id=b.id();
             if(db.update("""
                 UPDATE erp_project_delivery SET title=?,report_no=?,
-                notes=?,updated_by=?,updated_at=localtimestamp,revision=revision+1 WHERE id=? AND project_id=? AND revision=?
-                """,title,no,notes,actor,id,project,b.revision())!=1)
+                notes=?,updated_by=?,updated_at=localtimestamp,revision=revision+1 WHERE id=? AND project_id=? AND revision=? AND service_type=?
+                """,title,no,notes,actor,id,project,b.revision(),type)!=1)
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"登记已变更，请重新打开后核对");
         }
         attach(id,actor,"report",report);
         attach(id,actor,"signature",signature);
-        db.update("UPDATE erp_project SET status='completed',progress=100,updated_at=localtimestamp WHERE id=?",project);
+        if(!ProjectServiceNumbers.pendingMulti(db,project))
+            db.update("UPDATE erp_project SET status='completed',progress=100,updated_at=localtimestamp WHERE id=?",project);
+        else
+            db.update("UPDATE erp_project SET status=CASE WHEN status='planned' THEN 'in_progress' ELSE status END,updated_at=localtimestamp WHERE id=?",project);
         db.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'delivery',?)",
             project,actor,(b.id()==null?"交付登记 · ":"更新交付登记 · ")+title);
         return Map.of("id",id);

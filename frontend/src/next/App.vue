@@ -38,6 +38,7 @@ let originHistoryDepth = -1
 let isApplyingHistory = false
 let sessionRequest=0, workspaceRequest=0, undoEntry=null
 const verificationError=ref('')
+const permissionPending=ref(false)
 provide('route-entry',currentViewKey)
 provide('has-route-parent',()=>erpHistoryDepth>0)
 function canLeave(){
@@ -340,6 +341,7 @@ function applyHashOrDefault() {
 
 function onPopState(event) {
   if (!user.value) return
+  if(permissionPending.value){syncHistory('replace');return}
   const st = event.state
   if(undoEntry&&st?.viewId===undoEntry){undoEntry=null;return}
   undoEntry=null
@@ -426,10 +428,12 @@ async function navigate(target, section = null, id = null, serviceType = null, e
   }
   if(!allowedTab(target,section,serviceType))return
   const request = ++navigationRequest
+  let deferred=false
   if (target === 'business' && section === 'projects' && id && !serviceType) {
+    deferred=true
     try { serviceType = (await api('/business/projects/' + id)).service_type } catch (e) { if (request === navigationRequest) error.value = e.message; return }
   }
-  if (request !== navigationRequest) return
+  if (request !== navigationRequest || permissionPending.value || (deferred&&!canLeave())) return
   navigationKey.value++
   if ((target === 'business' && ['employees', 'customers'].includes(section)) || (target === 'partner-maintenance' && section === 'partners')) {
     navGroups.value.materials = true
@@ -481,7 +485,7 @@ const bootstrapForm = ref({ token: '', username: 'admin', displayName: '系统�
 function clearSession(){
  ++sessionRequest;++workspaceRequest;++navigationRequest
  sessionStorage.removeItem('erp-next-token');forgetViews()
- user.value=null;overviewStats.value=null;overviewLoading.value=false;tab.value='overview';destination.value=null;mobileHub.value=null;mobileTopbarAction.value=null
+ permissionPending.value=false;permissionCheck=null;user.value=null;overviewStats.value=null;overviewLoading.value=false;tab.value='overview';destination.value=null;mobileHub.value=null;mobileTopbarAction.value=null
  mobileOrigin.value='business';erpHistoryDepth=0;originHistoryDepth=-1;undoEntry=null;verificationError.value='';loading.value=false
  loginForm.value.password='';error.value='';notice.value=''
  window.history.replaceState(null,'',window.location.pathname+window.location.search)
@@ -489,24 +493,37 @@ function clearSession(){
 let permissionCheck=null
 function onPermissionDenied(){
  if(permissionCheck||!user.value)return
- const seq=sessionRequest
- permissionCheck=api('/auth/me',{signal:AbortSignal.timeout(15000)}).then(me=>{
+ const seq=sessionRequest,previous=user.value
+ permissionPending.value=true;verificationError.value=''
+ ++workspaceRequest;overviewStats.value=null;overviewLoading.value=false
+ const check=api('/auth/me',{signal:AbortSignal.timeout(15000)}).then(me=>{
   if(seq!==sessionRequest)return
   if(!Array.isArray(me?.permissions))throw new Error('无法确认账户权限')
-  if(String(me.id??'')!==String(user.value?.id??'')){onUnauthorized();return}
-  if(JSON.stringify(me.permissions)!==JSON.stringify(user.value?.permissions))user.value=me
+  if(String(me.id??'')!==String(previous.id??'')){onUnauthorized();return}
+  if(JSON.stringify(me.permissions)!==JSON.stringify(previous.permissions)){
+   user.value=me;navigationKey.value++
+   notice.value='账户权限已变化。工作区已重新加载，请检查未保存操作。'
+  }
   if(!allowedTab(tab.value,destination.value?.section,destination.value?.serviceType)){
    tab.value='overview';destination.value=null;mobileHub.value=null;enterView();navigationKey.value++;syncHistory('replace')
   }
+  permissionPending.value=false
  }).catch(e=>{
   if(seq!==sessionRequest)return
   if([401,403].includes(e.status))onUnauthorized()
-  else{user.value=null;verificationError.value='暂时无法验证权限，请重试。'}
- }).finally(()=>{permissionCheck=null})
+  else verificationError.value='暂时无法验证权限，请重试。'
+ }).finally(()=>{if(permissionCheck===check)permissionCheck=null})
+ permissionCheck=check
+}
+function retryPermissions(){if(user.value)onPermissionDenied();else void refresh()}
+function neutralRoute(){
+ tab.value='overview';destination.value=null;mobileHub.value=null;mobileOrigin.value='overview';originHistoryDepth=-1;erpHistoryDepth=0
+ navigationKey.value++;syncHistory('replace')
 }
 function onUnauthorized(){clearSession();notice.value='登录已失效，请重新登录。'}
 async function refresh(){
  const seq=++sessionRequest
+ permissionPending.value=false;overviewStats.value=null;++workspaceRequest
  loading.value=true;verificationError.value='';error.value=''
  try{
   const status=await api('/bootstrap/status',{signal:AbortSignal.timeout(15000)})
@@ -526,7 +543,7 @@ async function refresh(){
   if(isThisSession(st)&&st.tab&&allowedTab(st.tab,st.destination?.section,st.destination?.serviceType)){
    tab.value=st.tab;destination.value=st.destination||null;mobileHub.value=st.mobileHub||null
    mobileOrigin.value=st.mobileOrigin||defaultOriginFor(st.tab);erpHistoryDepth=st.erpDepth||0;originHistoryDepth=st.originHistoryDepth??-1
-  }else if(st?.erpEpoch)syncHistory('replace');else applyHashOrDefault()
+  }else if(st?.erpEpoch)neutralRoute();else applyHashOrDefault()
   if(tab.value==='overview'&&!mobileHub.value)void loadWorkspace()
  }catch(e){if(seq===sessionRequest){user.value=null;verificationError.value='暂时无法验证工作空间：'+(e.message||'网络连接失败')}}
  finally{if(seq===sessionRequest)loading.value=false}
@@ -560,10 +577,11 @@ async function login() {
   try {
     const result = await api('/auth/login', { method: 'POST', body: JSON.stringify(loginForm.value) })
     if(!result?.token||!Array.isArray(result.permissions))throw new Error('登录响应无效，请重试')
-    startViews(result,true);enterView();loginForm.value.password=''
+    const staleRoute=Boolean(history.state?.erpEpoch)
+    ++sessionRequest;permissionCheck=null;permissionPending.value=false;startViews(result,true);enterView();loginForm.value.password=''
     sessionStorage.setItem('erp-next-token', result.token)
     user.value = { id: result.id, username: result.username, displayName: result.displayName, permissions: result.permissions }
-    applyHashOrDefault();if(tab.value==='overview')void loadWorkspace()
+    if(staleRoute)neutralRoute();else applyHashOrDefault();if(tab.value==='overview')void loadWorkspace()
   } catch (e) { error.value = e.message }
   finally { submitting.value = false }
 }
@@ -648,7 +666,7 @@ onBeforeUnmount(() => {
     </section>
   </main>
 
-  <main v-else class="workspace">
+  <main v-else v-show="!permissionPending" :inert="permissionPending" class="workspace">
     <aside class="sidebar">
       <div class="brand"><img class="brand-icon" src="/next-favicon.svg" alt="" width="36" height="36"><span>众基 ERP</span></div>
       <div class="side-caption">工作空间</div>
@@ -889,6 +907,11 @@ onBeforeUnmount(() => {
       </nav>
     </section>
   </main>
+<main v-if="permissionPending && user" class="loading-screen">
+ <div v-if="!verificationError" class="loader"></div>
+ <span v-if="!verificationError">正在重新验证账户权限…</span>
+ <template v-else><p role="alert">{{verificationError}}</p><button class="primary-button" @click="retryPermissions">重新验证</button><button class="secondary-button" @click="logout()">退出并重新登录</button></template>
+</main>
 </template>
 <style scoped>
 .brand-icon{width:36px;height:36px;border-radius:10px;display:block;flex:0 0 36px;object-fit:contain}
