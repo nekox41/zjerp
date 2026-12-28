@@ -11,7 +11,7 @@ const props=defineProps({permissions:{type:Array,default:()=>[]},destination:Obj
 const setMobileTopbarAction=inject('setMobileTopbarAction',null)
 const canEdit=computed(()=>props.permissions.includes('employee:write'))
 const q=ref(''),type=ref(''),busy=ref(false),error=ref(''),notice=ref('')
-const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/employees',()=>({q:q.value,type:type.value}))
+const {rememberRow,rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/employees',()=>({q:q.value,type:type.value}),{q,type})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({})
 const labels={operator:'操作员',engineer:'工程师'},genders={male:'男',female:'女'}
 const blank=()=>({fullName:'',gender:'',age:'',employeeType:'operator',idNumber:'',phone:'',certificateNo:'',extraFields:[],documents:[],certificateFiles:[],identityFiles:[]})
@@ -36,6 +36,7 @@ async function removeEmployee(record){
 let detailSeq=0
 onBeforeUnmount(()=>{detailSeq++})
 async function show(id,event){
+  rememberRow(id)
  const seq=++detailSeq
  origin.value=event?.currentTarget?.getBoundingClientRect()||null
  try{error.value='';const row=await api('/business/employees/'+id);if(seq===detailSeq&&String(row.id)===String(id))detail.value=row}catch(e){if(seq===detailSeq)error.value=e.message}
@@ -95,7 +96,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  </div></div>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="employee-table"><thead><tr><th>姓名</th><th>性别</th><th>年龄</th><th>类型</th><th>手机号码</th><th>证书编号</th><th class="employee-col-action">操作</th></tr></thead>
- <tbody><tr v-for="r in rows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b class="employee-ellipsis" :title="r.full_name">{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
+ <tbody><tr v-for="r in rows" :key="r.id"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><b class="employee-ellipsis" :title="r.full_name">{{r.full_name}}</b></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
  <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
@@ -109,7 +110,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
      <div class="m-card-kv"><span>性别 / 年龄</span><b>{{genders[r.gender]||'—'}} · {{r.age??'—'}}</b></div>
      <div class="m-card-kv full"><span>证书编号</span><b>{{r.certificate_no||'—'}}</b></div>
     </div>
-    <div class="m-card-actions"><button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></div>
+    <div class="m-card-actions"><button type="button" class="m-btn-primary" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></div>
    </article>
   </div>
   <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/>

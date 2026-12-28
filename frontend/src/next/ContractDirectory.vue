@@ -64,7 +64,7 @@ const initialType=serviceCategories.some(x=>x.id===props.destination?.serviceTyp
 const activeType=ref(initialType),q=ref(''),customers=ref([]),partners=ref([]),projects=ref([])
 const selectedServiceTypes=ref(['maintenance']),changingServiceSelection=ref(false)
 const busy=ref(false),error=ref(''),notice=ref('')
-const {rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/contracts',()=>({q:q.value,serviceType:activeType.value==='all'?'':activeType.value}))
+const {rememberRow,focusResult,rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/contracts',()=>({q:q.value,serviceType:activeType.value==='all'?'':activeType.value}),{q,serviceType:activeType})
 const selected=ref(null),origin=ref(null),createOpen=ref(false),editOpen=ref(false)
 const files=ref([]),uploadedFileIds=ref([])
 const numberReservation=ref(null),reservingNumber=ref(false),numberExpired=ref(false),renewedNumber=ref('')
@@ -126,6 +126,7 @@ async function loadAux(){
 }
 let detailSeq=0
 async function show(id,event){
+  rememberRow(id)
  const mine=++detailSeq
  origin.value=event?.currentTarget?.getBoundingClientRect?.()||null
  try{
@@ -158,7 +159,7 @@ async function removeRecord(project=null){
   await api('/business/contracts/'+contract.id+suffix,{method:project||permanent?'DELETE':'POST'})
   selected.value=null
   await load()
-  if(!permanent)await show(contract.id)
+  if(!permanent)await show(contract.id);else focusResult(null)
   notice.value=project?'已删除项目 '+project.project_no:permanent?'已删除合同并释放编号 '+contract.contract_no:'已注销合同，编号仍保留'
  }catch(e){removalError.value=e.message}
  finally{busy.value=false}
@@ -400,7 +401,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
     <td class="contract-money num-col">{{money(r.amount)}}</td>
     <td class="contract-ellipsis" :title="r.intermediary_names||'公司自主签订'">{{r.intermediary_names||'公司自主签订'}}</td>
     <td class="num-col">{{r.file_count||0}} 个</td>
-    <td class="contract-col-action"><button type="button" class="secondary-button contract-row-btn" @click="show(r.id,$event)">查看详情</button></td>
+    <td class="contract-col-action"><button type="button" class="secondary-button contract-row-btn" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button></td>
    </tr></tbody>
   </table>
   <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="合同" @retry="retry" @clear="q='';activeType='all';load(true)"/>
@@ -428,7 +429,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
      </div>
      <div class="m-card-actions">
       <button v-if="!r.cancelled_at&&can('contract:write')" type="button" class="secondary-button" @click="editFromRow(r,$event)">编辑</button>
-      <button type="button" class="m-btn-primary" @click="show(r.id,$event)">查看详情</button>
+      <button type="button" class="m-btn-primary" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button>
      </div>
     </article>
    </div>
