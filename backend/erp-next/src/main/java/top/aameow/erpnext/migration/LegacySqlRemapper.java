@@ -188,6 +188,9 @@ public class LegacySqlRemapper {
 
         String archiveSha = dump.sha256();
         String decisionSha = opts.decisionSha256();
+        // A partner merge may redirect multiple source keys to the surviving archive.
+        // Take the same lock before reading IDs; a stale import must not recreate its source.
+        jdbc.execute("LOCK TABLE erp_legacy_migration_map IN SHARE ROW EXCLUSIVE MODE");
         Map<String, Long> existingMap = loadExistingMapTargets();
         Stats stats = new Stats();
 

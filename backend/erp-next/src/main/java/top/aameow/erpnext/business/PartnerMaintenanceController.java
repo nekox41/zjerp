@@ -1,6 +1,7 @@
 package top.aameow.erpnext.business;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -28,6 +29,8 @@ public class PartnerMaintenanceController {
     @GetMapping("/partners/{id}") @PreAuthorize("hasAuthority('partner:read')")
     public Map<String,Object> partner(@PathVariable long id){
         Map<String,Object> p=new LinkedHashMap<>(one("SELECT * FROM erp_partner WHERE id=?",id));
+        p.put("hasImportLinks",jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM erp_legacy_migration_map WHERE target_table='erp_partner' AND target_id=?)",Boolean.class,id));
+        p.put("projectCount",jdbc.queryForObject("SELECT COUNT(*) FROM erp_project WHERE partner_id=?",Long.class,id));
         p.put("contracts",jdbc.queryForList("SELECT c.id,c.contract_no,c.title FROM erp_contract_partner cp JOIN erp_contract c ON c.id=cp.contract_id WHERE cp.partner_id=? ORDER BY c.created_at DESC,c.id DESC",id));
         return p;
     }
@@ -49,6 +52,75 @@ public class PartnerMaintenanceController {
         jdbc.update("UPDATE erp_partner SET name=?,contact=?,region=? WHERE id=?",name,contact,region,id);
         return partner(id);
     }
+    private static final class PartnerActionError extends ResponseStatusException {
+        PartnerActionError(HttpStatus status,String reason){super(status,reason);}
+    }
+    // Expose only these user-safe business errors, not arbitrary database errors.
+    @ExceptionHandler(PartnerActionError.class)
+    public ProblemDetail partnerActionError(PartnerActionError ex){return ex.getBody();}
+
+    public record MergePartner(Long targetId) {}
+
+    @PostMapping("/partners/{id}/merge") @Transactional
+    @PreAuthorize("hasAuthority('partner:write') and hasAuthority('contract:write') and hasAuthority('project:write')")
+    public Map<String,Object> mergePartner(@PathVariable long id,@RequestBody MergePartner request,Authentication a) {
+        Long target=request.targetId();
+        if(target==null||target<=0||target==id)
+            throw new PartnerActionError(HttpStatus.BAD_REQUEST,"请选择另一份要保留的中间人档案");
+        // Consistent lock order for reversed merges. FK inserts/updates cannot attach
+        // new references to either parent between the conflict check and deletion.
+        // Import mappings use polymorphic IDs, not FKs. Serialize against the importer
+        // before either side reads partner IDs, so a stale mapping cannot be inserted.
+        jdbc.execute("LOCK TABLE erp_legacy_migration_map IN SHARE ROW EXCLUSIVE MODE");
+        var locked=jdbc.queryForList("SELECT id FROM erp_partner WHERE id IN (?,?) ORDER BY id FOR UPDATE",Long.class,id,target);
+        if(locked.size()!=2)throw new PartnerActionError(HttpStatus.NOT_FOUND,"来源或目标档案已不存在，请刷新列表");
+        var overlaps=jdbc.queryForList("""
+            SELECT c.contract_no FROM erp_contract_partner s
+            JOIN erp_contract_partner t ON t.contract_id=s.contract_id AND t.partner_id=?
+            JOIN erp_contract c ON c.id=s.contract_id WHERE s.partner_id=?
+            ORDER BY c.contract_no LIMIT 6
+            """,String.class,target,id);
+        if(!overlaps.isEmpty())throw new PartnerActionError(HttpStatus.CONFLICT,
+            "两份档案同时绑定合同 "+String.join("、",overlaps.subList(0,Math.min(5,overlaps.size())))+
+            (overlaps.size()>5?" 等":"")+"。请先核对这些合同的分成和备注，再合并；本次未作更改。");
+
+        int contracts=jdbc.update("UPDATE erp_contract_partner SET partner_id=? WHERE partner_id=?",target,id);
+        int projects=jdbc.update("""
+            WITH moved AS (
+                UPDATE erp_project SET partner_id=? WHERE partner_id=? RETURNING id
+            )
+            INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content)
+            SELECT id,?,'updated',? FROM moved
+            """,target,id,actor(a),"中间人档案合并：#"+id+" → #"+target);
+        jdbc.update("UPDATE erp_legacy_migration_map SET target_id=? WHERE target_table='erp_partner' AND target_id=?",target,id);
+        jdbc.update("""
+            UPDATE erp_partner t SET contact=CASE WHEN NULLIF(BTRIM(t.contact),'') IS NULL THEN s.contact ELSE t.contact END,
+                region=CASE WHEN NULLIF(BTRIM(t.region),'') IS NULL THEN s.region ELSE t.region END, updated_at=CURRENT_TIMESTAMP
+            FROM erp_partner s WHERE t.id=? AND s.id=?
+            """,target,id);
+        jdbc.update("DELETE FROM erp_partner WHERE id=?",id);
+        return Map.of("targetId",target,"movedContracts",contracts,"movedProjects",projects);
+    }
+
+    @DeleteMapping("/partners/{id}") @PreAuthorize("hasAuthority('partner:write')") @Transactional
+    public Map<String,Object> deletePartner(@PathVariable long id) {
+        jdbc.execute("LOCK TABLE erp_legacy_migration_map IN SHARE ROW EXCLUSIVE MODE");
+        if(jdbc.queryForList("SELECT id FROM erp_partner WHERE id=? FOR UPDATE",Long.class,id).isEmpty())
+            throw new PartnerActionError(HttpStatus.NOT_FOUND,"档案已不存在，请刷新列表");
+        var refs=one("""
+            SELECT (SELECT COUNT(*) FROM erp_contract_partner WHERE partner_id=?) contracts,
+                   (SELECT COUNT(*) FROM erp_project WHERE partner_id=?) projects,
+                   EXISTS(SELECT 1 FROM erp_legacy_migration_map WHERE target_table='erp_partner' AND target_id=?) imported
+            """,id,id,id);
+        if(((Number)refs.get("contracts")).longValue()>0||((Number)refs.get("projects")).longValue()>0)
+            throw new PartnerActionError(HttpStatus.CONFLICT,"仍关联 "+refs.get("contracts")+" 份合同、"+
+                refs.get("projects")+" 个项目，不能删除。可合并到另一份中间人档案。");
+        if(Boolean.TRUE.equals(refs.get("imported")))
+            throw new PartnerActionError(HttpStatus.CONFLICT,"档案仍有导入来源记录，不能删除；请使用合并以保留来源。");
+        jdbc.update("DELETE FROM erp_partner WHERE id=?",id);
+        return Map.of("deleted",true);
+    }
+
     private String optional(Map<String,Object>b,String key){
         Object value=b.get(key);
         if(value==null)return null;
