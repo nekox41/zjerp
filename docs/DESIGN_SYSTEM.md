@@ -43,7 +43,7 @@
 - 档案、首页以及项目页面复用 `.erp-page-title` / `.erp-section-title` / `.erp-meta`、`.erp-card`、`.erp-table` 和 `.erp-money`；需要新布局就组合它们，不把组件颜色拷贝回业务页。
 - 保持表格局部横滚、长中文名称可查看、手机控制不越界；弹窗 teleport 到 body，在同一个主题根下消费 token。焦点不以鼠标 hover 代替。
 - 对齐主题基座与后续信息架构改动：基座只定义颜色、比例、通用状态；档案/工作台/项目任务负责实际入口、字段主次和布局；动效任务负责节奏/交互可中断性。模板或业务职责改动不应重新定义整套主题。
-- `frontend/tests/next-theme-browser.cjs` 用真实构建产物 + 虚构 GET 数据验证两主题、六个宽度（1440/1280/1024/768/390/320）、表格及详情、焦点/禁用、长名称、系统跟随与持久化。运行方式：
+- `frontend/tests/next-theme-browser.cjs` 用真实构建产物 + 虚构 API 数据验证两主题、六个宽度（1440/1280/1024/768/390/320）、表格及详情、焦点/禁用、长名称、系统跟随与持久化，并通过真实服务工作包的照片导入控件验证原生文件选择器键盘激活、焦点和前景色。运行方式：
   `cd frontend && npm run build:prod && CHROMIUM_PATH=/path/to/chromium node tests/next-theme-browser.cjs`（环境需有 Playwright）。可用 `THEME_SCREENSHOTS=/tmp/visuals` 保存截图。
 - 普通文字实际颜色对比 ≥4.5:1，关键操作边界/焦点 ≥3:1。用页面 computed style 计算，不只测静态色板；具体页面使用自定义背景、透明遮罩时仍需复核。
 
@@ -52,3 +52,5 @@
 [浅色桌面：合同表格、金额和键盘焦点](assets/theme/contract-light.webp) · [深色手机：合同详情、待确认状态](assets/theme/contract-dark-mobile.webp)
 
 此次基线六个视口均无整页横向溢出。实测浅/深两组，侧栏说明 6.22/8.33，统计说明 5.70/9.30，选中服务类别 6.34/6.59，表头 5.59/7.25；输入框边界 3.91/4.43。测量基于此 fixture 的 computed style，包括实际元素及其祖先背景色；不代表第三方内容或所有页面都已审计。
+
+暗色实心操作不能固定白色前景，使用 accent/on-accent 配对。上传标签保留原生 input（视觉隐藏但不禁用键盘聚焦），`focus-within` 显示标签焦点，disabled 对应实际 input。照片导入真实入口实测浅/深文字对比 7.16/8.56，桌面和手机均以键盘打开文件选择并在虚构接口上传；手机主题开关最小高度 44px。

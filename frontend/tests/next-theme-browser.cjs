@@ -38,7 +38,7 @@ async function run() {
       const mobile=width<768
       const page=await browser.newPage({viewport:{width,height:840},colorScheme:'light',reducedMotion:'reduce'})
       page.setDefaultTimeout(7000)
-      let failNextList=false
+      let failNextList=false, photoUploads=0
       const errors=[];page.on('pageerror',e=>errors.push(e.message))
       await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','synthetic-theme'))
       await page.route('**/*',async route=>{
@@ -46,10 +46,20 @@ async function run() {
         if(url.origin!=='http://fixture.local') return route.abort()
         if(!url.pathname.startsWith('/next-api/')) return route.fulfill({path:path.join(__dirname,'../dist',url.pathname)})
         const p=url.pathname.slice(9)
-        assert.equal(route.request().method(),'GET','fixture only permits reads: '+p)
+        if(p==='/files'&&route.request().method()==='POST'){
+          photoUploads++;return route.fulfill({json:{id:10}})
+        }
+        if(p==='/service-workflow/photo-batches/31/photos'&&route.request().method()==='POST'){
+          assert.equal(route.request().postDataJSON().fileId,10);return route.fulfill({json:{id:11}})
+        }
+        assert.equal(route.request().method(),'GET','fixture only permits reads and synthetic photo upload: '+p)
         const json=data=>route.fulfill({json:data})
         if(p==='/bootstrap/status')return json({initialized:true})
-        if(p==='/auth/me')return json({displayName:'主题测试',permissions:['workspace:read','contract:read','contract:write','partner:read','project:read']})
+        if(p==='/auth/me')return json({displayName:'主题测试',permissions:['workspace:read','contract:read','contract:write','partner:read','project:read','service:read','report:photo:read','report:photo:write','file:upload']})
+        if(p==='/service-workflow/projects')return json([{id:1,project_no:'P1',name:'模拟项目'}])
+        if(p==='/service-workflow/projects/1/work-packages')return json([{id:21,package_no:'WP1',title:'模拟工作包'}])
+        if(p==='/service-workflow/work-packages/21/photo-batches')return json([{id:31,title:'模拟照片',photo_count:0,visit_date:'2026-12-01',status:'collecting'}])
+        if(p==='/service-workflow/photo-batches/31')return json({id:31,title:'模拟照片',visit_date:'2026-12-01',status:'collecting',photos:[]})
         if(p==='/business/overview')return json({asOfDate:'2026-12-01',totalContracts:2,totalMaintenanceContracts:1,otherServiceContracts:1})
         if(p==='/business/contracts'||p==='/business/contracts/page'){
           if(failNextList){failNextList=false;return route.fulfill({status:503,json:{detail:'模拟服务暂不可用'}})}
@@ -117,6 +127,27 @@ async function run() {
         const alert=page.getByRole('alert').filter({hasText:'模拟服务暂不可用'})
         await alert.waitFor();notes[appearance+'-error']=await contrast(alert,'failed read feedback')
         await search.click();await alert.waitFor({state:'hidden'})
+        if(width===1440||width===390){
+          await visit('service-workflow/1')
+          await page.getByRole('button',{name:'照片批次',exact:true}).click()
+          await page.getByRole('button',{name:'打开',exact:true}).click()
+          const label=page.locator('label.erp-file-action').filter({hasText:'批量导入照片'})
+          const file=label.locator('input[type="file"]')
+          await label.waitFor()
+          notes[appearance+'-upload']=await contrast(label,'photo import label')
+          assert.ok((await label.boundingBox()).height>=size)
+          await file.focus()
+          assert.ok(await label.evaluate(el=>el.matches(':focus-within')&&getComputedStyle(el).outlineStyle==='solid'))
+          // Native keyboard activation uses a live file picker; synthetic bytes stay in fixture only.
+          const [picker]=await Promise.all([page.waitForEvent('filechooser'),page.keyboard.press('Space')])
+          await picker.setFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from('synthetic')})
+          await page.getByText('已导入 1 张照片',{exact:false}).waitFor()
+          assert.equal(photoUploads,appearance==='light'?1:2)
+          const switcher=page.getByRole('switch').filter({visible:true})
+          if(await switcher.count())assert.ok((await switcher.first().boundingBox()).height>=size)
+          await noOverflow()
+          await shot(appearance+'-upload')
+        }
       }
       // A manual override must survive both reload and an OS change.
       if(width===1440){
