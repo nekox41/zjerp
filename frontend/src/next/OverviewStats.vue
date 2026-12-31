@@ -65,4 +65,16 @@ function drill(filter){emit('navigate','business','projects',null,'maintenance',
 .oh-task{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-inline-start:3px solid var(--erp-warning)}.oh-task strong,.oh-stats dd{font-variant-numeric:tabular-nums}.oh-task strong{font-size:1.65rem}.overview-tasks small{font-weight:400;color:var(--erp-muted);font-size:var(--erp-type-meta)}.oh-task strong small{margin-left:4px}.oh-task button{justify-self:start;min-height:var(--erp-control-size);color:var(--erp-accent)}
 .oh-link{display:inline-flex;align-items:center;gap:6px;padding:4px 2px;min-height:32px;color:var(--erp-accent);background:none;border:0;cursor:pointer}.oh-track{display:flex;height:8px;overflow:hidden;border-radius:8px;background:var(--erp-subtle);margin:10px 0 3px}.oh-track i{display:block}.oh-legend{display:flex;gap:16px;flex-wrap:wrap}.oh-legend i{width:8px;height:8px;border-radius:2px}.oh-stats dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:12px 0 0;gap:0}.oh-stats dl div{padding:8px 10px;border-block-start:1px solid var(--erp-divider)}.oh-stats dt{font-size:var(--erp-type-meta);color:var(--erp-muted)}.oh-stats dd{margin:4px 0 0;font-size:1.15rem;font-weight:650}
 @media(max-width:767px){.oh-actions{grid-template-columns:1fr;gap:8px}.oh-task{grid-template-columns:minmax(0,1fr) auto auto;padding:12px;gap:8px}.oh-task h3,.oh-progress h3,.oh-stats h3{font-size:1rem}.oh-task strong{font-size:1.25rem}.oh-task button{padding-inline:9px}.oh-link{min-height:44px}.oh-legend{gap:8px}.oh-progress,.oh-stats{padding:12px}}
+.oh-task{transition:box-shadow var(--erp-motion-menu)}
+.oh-track i{transition:filter var(--erp-motion-fast)}
+.oh-stats dl div{transition:background-color var(--erp-motion-menu)}
+.oh-task:focus-within{box-shadow:0 2px 8px var(--erp-border)}
+@media(hover:hover){
+ .oh-task:hover{box-shadow:0 2px 8px var(--erp-border)}
+ .oh-track i:hover{filter:brightness(1.12)}
+ .oh-stats dl div:hover{background-color:var(--erp-subtle)}
+}
+@media(prefers-reduced-motion:reduce){
+ .oh-task,.oh-track i,.oh-stats dl div{transition:none}
+}
 </style>

@@ -245,15 +245,15 @@ onBeforeUnmount(()=>{
 .erp-calendar-weekdays{margin-bottom:5px}
 .erp-calendar-weekdays span{height:29px;display:grid;place-items:center;color:var(--erp-muted);font-size:11px;font-weight:650}
 .erp-calendar-grid button{height:34px;min-width:0;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--erp-text);font-size:12px;font-variant-numeric:tabular-nums;transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast),color var(--erp-motion-fast)}
-.erp-calendar-grid button:hover:not(:disabled){background:var(--erp-accent-soft);color:var(--erp-accent)}
-.erp-calendar-grid button.outside{color:var(--erp-muted);opacity:.48}
+.erp-calendar-grid button:hover:not(:disabled):not(.selected){background:var(--erp-accent-soft);color:var(--erp-accent)}
+.erp-calendar-grid button.outside:not(.selected){color:var(--erp-muted);opacity:.48}
 .erp-calendar-grid button.today:not(.selected){border-color:color-mix(in srgb,var(--erp-accent) 45%,var(--erp-border));color:var(--erp-accent);font-weight:700}
-.erp-calendar-grid button.selected{background:var(--erp-accent);border-color:var(--erp-accent);color:#fff;font-weight:750;box-shadow:0 3px 9px color-mix(in srgb,var(--erp-accent) 28%,transparent)}
+.erp-calendar-grid button.selected{background:var(--erp-accent);border-color:var(--erp-accent);color:var(--erp-on-accent);font-weight:750;box-shadow:0 3px 9px color-mix(in srgb,var(--erp-accent) 28%,transparent)}
 .erp-calendar-grid button:disabled{opacity:.24;cursor:not-allowed}
 .erp-calendar-choice-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:5px 0 9px}
 .erp-calendar-choice-grid button{height:43px;border:1px solid transparent;border-radius:10px;background:var(--erp-subtle);color:var(--erp-text);font-size:12px;font-weight:600}
 .erp-calendar-choice-grid button:hover{border-color:var(--erp-accent);background:var(--erp-accent-soft);color:var(--erp-accent)}
-.erp-calendar-choice-grid button.selected{background:var(--erp-accent);color:white}
+.erp-calendar-choice-grid button.selected{background:var(--erp-accent);color:var(--erp-on-accent)}
 .erp-calendar-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--erp-border);margin-top:11px;padding-top:10px}
 .erp-calendar-footer button{border:0;border-radius:8px;padding:6px 9px;background:transparent;font-size:12px;font-weight:650}
 .erp-calendar-footer button.clear{color:var(--erp-muted)}.erp-calendar-footer button.today{color:var(--erp-accent)}

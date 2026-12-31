@@ -1,4 +1,5 @@
 <script setup>
+import ErpIcon from './theme/ErpIcon.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { api } from './api'
 import {activeFormStatus} from './form-draft.mjs'
@@ -147,7 +148,7 @@ const businessHubGroups = computed(() => {
   const core = [
     can('contract:read') && {
       key: 'contracts',
-      icon: '▤',
+      icon: 'contract',
       title: '合同管理',
       desc: '合同台账、服务类别、金额与附件管理',
       badge: overviewStats.value?.totalContracts != null ? `${overviewStats.value.totalContracts} 份` : '',
@@ -155,7 +156,7 @@ const businessHubGroups = computed(() => {
     },
     (can('project:read') || can('maintenance:read')) && {
       key: 'maintenance',
-      icon: '◈',
+      icon: 'maintenance',
       title: '维保项目',
       desc: '维保服务台账、维保卡生成与邮寄登记',
       badge: overviewStats.value?.activeMaintenanceProjects != null ? `在期 ${overviewStats.value.activeMaintenanceProjects}` : '',
@@ -163,7 +164,7 @@ const businessHubGroups = computed(() => {
     },
     can('project:read') && {
       key: 'other-projects',
-      icon: '◇',
+      icon: 'project',
       title: '其他技术服务',
       desc: '消防检测、评定、评估项目与编号申请',
       badge: overviewStats.value?.otherServiceProjects != null ? `${overviewStats.value.otherServiceProjects} 个` : '',
@@ -171,7 +172,7 @@ const businessHubGroups = computed(() => {
     },
     can('service:read') && {
       key: 'service-workflow',
-      icon: '⚑',
+      icon: 'workflow',
       title: '技术服务交付',
       desc: '现场服务、问题整改、照片与报告交付',
       badge: '',
@@ -182,7 +183,7 @@ const businessHubGroups = computed(() => {
   const archive = [
     can('customer:read') && {
       key: 'customers',
-      icon: '▦',
+      icon: 'customer',
       title: '甲方管理',
       desc: '甲方单位主体资料、联系人与历史记录',
       badge: overviewStats.value?.totalCustomers != null ? `${overviewStats.value.totalCustomers} 家` : '',
@@ -190,7 +191,7 @@ const businessHubGroups = computed(() => {
     },
     can('partner:read') && {
       key: 'partners',
-      icon: '♧',
+      icon: 'partner',
       title: '中间人管理',
       desc: '业务介绍人及合作方联系资料',
       badge: '',
@@ -198,7 +199,7 @@ const businessHubGroups = computed(() => {
     },
     can('employee:read') && {
       key: 'employees',
-      icon: '♙',
+      icon: 'employee',
       title: '员工档案',
       desc: '操作员与工程师资质、证件附件管理',
       badge: '',
@@ -206,7 +207,7 @@ const businessHubGroups = computed(() => {
     },
     can('contract:read') && {
       key: 'links',
-      icon: '⇄',
+      icon: 'migration',
       title: '合同关联与附件',
       desc: '维护合同合作方分成与关联合同项目',
       badge: '',
@@ -214,7 +215,7 @@ const businessHubGroups = computed(() => {
     },
     (can('project:read') && can('project:write')) && {
       key: 'leadership',
-      icon: '★',
+      icon: 'partner',
       title: '项目人员分配',
       desc: '指定项目负责人与技术负责人',
       badge: '',
@@ -232,14 +233,14 @@ const moreHubGroups = computed(() => {
   const tools = [
     can('workspace:read') && {
       key: 'pdf-color-split',
-      icon: '◑',
+      icon: 'split',
       title: 'PDF 分色打印',
       desc: '自动逐页识别黑白与彩色内容并重组拆分',
       action: () => sidebar('pdf-color-split')
     },
     can('report:template:write') && {
       key: 'inspection-templates',
-      icon: '▤',
+      icon: 'template',
       title: '检测报告模板',
       desc: '维护公共基础模板与各消防系统 Word 章节',
       action: () => sidebar('inspection-templates')
@@ -249,21 +250,21 @@ const moreHubGroups = computed(() => {
   const system = [
     can('identity:write') && {
       key: 'identities',
-      icon: '♙',
+      icon: 'account',
       title: '账户管理',
       desc: '维护员工与管理员登录账号及权限分级',
       action: () => sidebar('identities')
     },
     can('identity:write') && {
       key: 'system-status',
-      icon: '◎',
+      icon: 'status',
       title: '系统状态 / UPnP',
       desc: '公网 IPv4 映射、数据库健康度与存储空间',
       action: () => sidebar('system-status')
     },
     can('identity:write') && {
       key: 'migration',
-      icon: '⇄',
+      icon: 'migration',
       title: 'SQL 数据迁移',
       desc: '导入旧版 MySQL 导出文件并同步编号池',
       action: () => sidebar('migration')
@@ -702,50 +703,50 @@ onBeforeUnmount(() => {
     <aside class="sidebar">
       <div class="brand"><img class="brand-icon" src="/next-favicon.svg" alt="" width="36" height="36"><span>众基 ERP</span></div>
       <div class="side-caption">工作空间</div>
-      <button :class="{active:tab==='overview'}" @click="sidebar('overview')"><span>⌂</span>首页</button>
-      <button v-if="can('workspace:read')" :class="{active:tab==='equipment'}" @click="sidebar('equipment')"><span>⚙</span>设备管理</button>
+      <button :class="{active:tab==='overview'}" @click="sidebar('overview')"><ErpIcon name="home" />首页</button>
+      <button v-if="can('workspace:read')" :class="{active:tab==='equipment'}" @click="sidebar('equipment')"><ErpIcon name="equipment" />设备管理</button>
       <template v-if="can('contract:read')||can('project:read')||can('maintenance:read')||can('service:read')">
         <button type="button" class="side-caption side-toggle" :aria-expanded="navGroups.contracts" @click="navGroups.contracts=!navGroups.contracts">
-          <span>合同与项目</span><i class="side-chevron" :class="{open:navGroups.contracts}">›</i>
+          <span>合同与项目</span><ErpIcon name="chevron" class="side-chevron" :class="{open:navGroups.contracts}" />
         </button>
         <template v-if="navGroups.contracts">
-          <button v-if="can('contract:read')" :class="{active:activeBusiness('contracts')||(tab==='partner-maintenance'&&destination?.section==='links')}" @click="navigate('business','contracts')"><span>▤</span>合同管理</button>
+          <button v-if="can('contract:read')" :class="{active:activeBusiness('contracts')||(tab==='partner-maintenance'&&destination?.section==='links')}" @click="navigate('business','contracts')"><ErpIcon name="contract" />合同管理</button>
           <template v-for="p in projectTypes" :key="p.type">
-            <button v-if="p.type==='maintenance'?(can('project:read')||can('maintenance:read')):can('project:read')" :class="{active:activeBusiness('projects',p.type)||(p.type==='maintenance'&&tab==='partner-maintenance'&&destination?.section==='maintenance')}" @click="navigate('business','projects',null,p.type)"><span>◈</span>{{p.title}}</button>
+            <button v-if="p.type==='maintenance'?(can('project:read')||can('maintenance:read')):can('project:read')" :class="{active:activeBusiness('projects',p.type)||(p.type==='maintenance'&&tab==='partner-maintenance'&&destination?.section==='maintenance')}" @click="navigate('business','projects',null,p.type)"><ErpIcon :name="p.type==='maintenance' ? 'maintenance' : 'project'" />{{p.title}}</button>
           </template>
-          <button v-if="can('service:read')" :class="{active:tab==='service-workflow'}" @click="navigate('service-workflow')"><span>⚑</span>技术服务交付</button>
+          <button v-if="can('service:read')" :class="{active:tab==='service-workflow'}" @click="navigate('service-workflow')"><ErpIcon name="workflow" />技术服务交付</button>
         </template>
       </template>
       <template v-if="['employee:read','partner:read','customer:read','report:template:write'].some(can)">
         <button type="button" class="side-caption side-toggle" :aria-expanded="navGroups.materials" @click="navGroups.materials=!navGroups.materials">
-          <span>资料管理</span><i class="side-chevron" :class="{open:navGroups.materials}">›</i>
+          <span>资料管理</span><ErpIcon name="chevron" class="side-chevron" :class="{open:navGroups.materials}" />
         </button>
         <template v-if="navGroups.materials">
-          <button v-if="can('employee:read')" :class="{active:activeBusiness('employees')}" @click="navigate('business','employees')"><span>♙</span>员工档案</button>
-          <button v-if="can('partner:read')" :class="{active:tab==='partner-maintenance'&&destination?.section==='partners'}" @click="navigate('partner-maintenance','partners')"><span>♧</span>中间人管理</button>
-          <button v-if="can('customer:read')" :class="{active:activeBusiness('customers')}" @click="navigate('business','customers')"><span>▦</span>甲方管理</button>
-          <button v-if="can('report:template:write')" :class="{active:tab==='inspection-templates'}" @click="sidebar('inspection-templates')"><span>▤</span>检测报告模板</button>
+          <button v-if="can('employee:read')" :class="{active:activeBusiness('employees')}" @click="navigate('business','employees')"><ErpIcon name="employee" />员工档案</button>
+          <button v-if="can('partner:read')" :class="{active:tab==='partner-maintenance'&&destination?.section==='partners'}" @click="navigate('partner-maintenance','partners')"><ErpIcon name="partner" />中间人管理</button>
+          <button v-if="can('customer:read')" :class="{active:activeBusiness('customers')}" @click="navigate('business','customers')"><ErpIcon name="customer" />甲方管理</button>
+          <button v-if="can('report:template:write')" :class="{active:tab==='inspection-templates'}" @click="sidebar('inspection-templates')"><ErpIcon name="template" />检测报告模板</button>
         </template>
       </template>
       <template v-if="can('workspace:read')">
         <button type="button" class="side-caption side-toggle" :aria-expanded="navGroups.tools" @click="navGroups.tools=!navGroups.tools">
-          <span>工具</span><i class="side-chevron" :class="{open:navGroups.tools}">›</i>
+          <span>工具</span><ErpIcon name="chevron" class="side-chevron" :class="{open:navGroups.tools}" />
         </button>
         <template v-if="navGroups.tools">
-          <button :class="{active:tab==='pdf-color-split'}" @click="sidebar('pdf-color-split')"><span>◑</span>分色打印</button>
+          <button :class="{active:tab==='pdf-color-split'}" @click="sidebar('pdf-color-split')"><ErpIcon name="split" />分色打印</button>
         </template>
       </template>
       <template v-if="can('identity:read')">
         <button type="button" class="side-caption side-toggle" :aria-expanded="navGroups.system" @click="navGroups.system=!navGroups.system">
-          <span>系统管理</span><i class="side-chevron" :class="{open:navGroups.system}">›</i>
+          <span>系统管理</span><ErpIcon name="chevron" class="side-chevron" :class="{open:navGroups.system}" />
         </button>
         <template v-if="navGroups.system">
-          <button :class="{active:tab==='identities'}" @click="sidebar('identities')"><span>♙</span>账户管理</button>
-          <button v-if="can('identity:write')" :class="{active:tab==='migration'}" @click="sidebar('migration')"><span>⇄</span>数据迁移</button>
-          <button v-if="can('identity:write')" :class="{active:tab==='system-status'}" @click="sidebar('system-status')"><span>◎</span>系统状态</button>
+          <button :class="{active:tab==='identities'}" @click="sidebar('identities')"><ErpIcon name="account" />账户管理</button>
+          <button v-if="can('identity:write')" :class="{active:tab==='migration'}" @click="sidebar('migration')"><ErpIcon name="migration" />数据迁移</button>
+          <button v-if="can('identity:write')" :class="{active:tab==='system-status'}" @click="sidebar('system-status')"><ErpIcon name="status" />系统状态</button>
         </template>
       </template>
-      <div class="sidebar-bottom"><div class="user-meta"><b>{{ user.displayName }}</b><small>{{ user.username }}</small></div><button class="logout" @click="logout" title="退出登录">↗</button></div>
+      <div class="sidebar-bottom"><div class="user-meta"><b>{{ user.displayName }}</b><small>{{ user.username }}</small></div><button class="logout" @click="logout" aria-label="退出登录" title="退出登录"><ErpIcon name="logout" /></button></div>
     </aside>
     <section class="workspace-main" :class="{'has-mobile-tabbar': isMobile && !isImmersiveMobile}">
       <!-- Desktop Topbar -->
@@ -758,7 +759,7 @@ onBeforeUnmount(() => {
       <header v-if="isMobile" class="mobile-topbar" :class="{immersive: isImmersiveMobile}">
         <template v-if="isImmersiveMobile">
           <button type="button" class="mobile-back-btn" @click="goBackMobile">
-            <span aria-hidden="true">←</span>
+            <ErpIcon name="back" />
             <span>{{ mobileBackLabel }}</span>
           </button>
           <h1 class="mobile-topbar-title">{{ pageTitle }}</h1>
@@ -810,13 +811,13 @@ onBeforeUnmount(() => {
                 class="mobile-hub-item"
                 @click="item.action()"
               >
-                <span class="mobile-hub-icon" aria-hidden="true">{{ item.icon }}</span>
+                <span class="mobile-hub-icon" aria-hidden="true"><ErpIcon :name="item.icon" /></span>
                 <div class="mobile-hub-copy">
                   <strong>{{ item.title }}</strong>
                   <small>{{ item.desc }}</small>
                 </div>
                 <span v-if="item.badge" class="mobile-hub-badge">{{ item.badge }}</span>
-                <span class="mobile-hub-arrow" aria-hidden="true">›</span>
+                <ErpIcon class="mobile-hub-arrow" name="chevron" />
               </button>
             </div>
           </div>
@@ -843,18 +844,18 @@ onBeforeUnmount(() => {
                 class="mobile-hub-item"
                 @click="item.action()"
               >
-                <span class="mobile-hub-icon" aria-hidden="true">{{ item.icon }}</span>
+                <span class="mobile-hub-icon" aria-hidden="true"><ErpIcon :name="item.icon" /></span>
                 <div class="mobile-hub-copy">
                   <strong>{{ item.title }}</strong>
                   <small>{{ item.desc }}</small>
                 </div>
-                <span class="mobile-hub-arrow" aria-hidden="true">›</span>
+                <ErpIcon class="mobile-hub-arrow" name="chevron" />
               </button>
             </div>
           </div>
 
           <button type="button" class="mobile-logout-btn" @click="logout">
-            <span>↗</span> 退出当前账号登录
+            <ErpIcon name="logout" /> 退出当前账号登录
           </button>
         </section>
 
@@ -900,7 +901,7 @@ onBeforeUnmount(() => {
           :class="{ active: mobileActiveRoot === 'overview' }"
           @click="switchMobileRoot('overview')"
         >
-          <span class="mobile-tab-icon" aria-hidden="true">⌂</span>
+          <ErpIcon name="home" />
           <span class="mobile-tab-label">概览</span>
         </button>
         <button
@@ -909,7 +910,7 @@ onBeforeUnmount(() => {
           :class="{ active: mobileActiveRoot === 'business' }"
           @click="switchMobileRoot('business')"
         >
-          <span class="mobile-tab-icon" aria-hidden="true">▤</span>
+          <ErpIcon name="business" />
           <span class="mobile-tab-label">业务</span>
         </button>
         <button
@@ -919,7 +920,7 @@ onBeforeUnmount(() => {
           :class="{ active: mobileActiveRoot === 'equipment' }"
           @click="switchMobileRoot('equipment')"
         >
-          <span class="mobile-tab-icon" aria-hidden="true">⚙</span>
+          <ErpIcon name="equipment" />
           <span class="mobile-tab-label">设备</span>
         </button>
         <button
@@ -928,7 +929,7 @@ onBeforeUnmount(() => {
           :class="{ active: mobileActiveRoot === 'more' }"
           @click="switchMobileRoot('more')"
         >
-          <span class="mobile-tab-icon" aria-hidden="true">☰</span>
+          <ErpIcon name="more" />
           <span class="mobile-tab-label">更多</span>
         </button>
       </nav>
@@ -964,16 +965,18 @@ onBeforeUnmount(() => {
   color:inherit;
 }
 .sidebar > button.side-toggle .side-chevron{
-  font-style:normal;
-  font-size:14px;
-  line-height:1;
   color:var(--erp-fg-8b98ac);
   transition:transform var(--erp-motion-menu) var(--erp-motion-ease);
 }
 .sidebar > button.side-toggle .side-chevron.open{
   transform:rotate(90deg);
 }
+.sidebar > button.side-toggle[aria-expanded="true"]{
+  background:linear-gradient(90deg,var(--erp-subtle),transparent);
+}
 .quick-jump-card{
+  background-image:linear-gradient(110deg,var(--erp-accent-soft),transparent 60%);
+
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -1001,6 +1004,10 @@ onBeforeUnmount(() => {
 }
 .quick-jump-actions .primary-button{
   gap:12px;
+  box-shadow:0 2px 6px color-mix(in srgb,var(--erp-accent) 18%,transparent);
+}
+.quick-jump-actions .secondary-button{
+  font-weight:500;
 }
 .overview-heading{
   margin-top:24px;
@@ -1085,7 +1092,7 @@ onBeforeUnmount(() => {
   border:0;
   border-radius:11px;
   background:var(--erp-accent);
-  color:#fff;
+  color:var(--erp-on-accent);
   font-size:13px;
   font-weight:700;
   white-space:nowrap;
@@ -1126,10 +1133,6 @@ onBeforeUnmount(() => {
   padding:4px 6px;
   touch-action:manipulation;
   transition:color var(--erp-motion-fast), background var(--erp-motion-fast);
-}
-.mobile-tab-icon{
-  font-size:18px;
-  line-height:1.1;
 }
 .mobile-tab-label{
   font-size:11px;
@@ -1183,6 +1186,7 @@ onBeforeUnmount(() => {
   display:grid;
 }
 .mobile-hub-item{
+  transition:background-color var(--erp-motion-fast);
   display:flex;
   align-items:center;
   gap:12px;

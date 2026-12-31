@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { api } from './api'
 import ModalDialog from './ModalDialog.vue'
+import CameraCaptureModal from './CameraCaptureModal.vue'
 import EquipmentQrPrintModal from './EquipmentQrPrintModal.vue'
 import TablePager from './TablePager.vue'
 
@@ -25,6 +26,8 @@ const PRESET_TYPES = [
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
+const modalError = ref('')
+const cameraOpen = ref(false)
 const notice = ref('')
 
 const items = ref([])
@@ -203,6 +206,11 @@ function clearSelection() {
   selectedIds.value = []
 }
 
+function clearFilters() {
+  filters.value = { q: '', type: '', status: '' }
+  applyFiltersAndLoad()
+}
+
 function applyFiltersAndLoad() {
   // A new filter defines a new selection scope, including when its request fails.
   clearSelection()
@@ -235,8 +243,22 @@ async function copyCode(code) {
   }
 }
 
+function closeActionModal() {
+  cameraOpen.value = false
+  formModalOpen.value = false
+  borrowTarget.value = null
+  returnTarget.value = null
+  modalError.value = ''
+}
+
+function fallbackPhoto() {
+  cameraOpen.value = false
+  photoInput.value?.click()
+}
+
 async function openCreate() {
   error.value = ''
+  modalError.value = ''
   notice.value = ''
   editingId.value = null
   showTypes.value = false
@@ -259,6 +281,7 @@ async function openCreate() {
 
 function openEdit(item) {
   error.value = ''
+  modalError.value = ''
   notice.value = ''
   editingId.value = item.id
   showTypes.value = false
@@ -319,11 +342,11 @@ async function uploadPhotoFile(file) {
   if (!file) return
   const okType = /^image\/(jpeg|jpg|png|webp)$/i.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)
   if (!okType) {
-    error.value = '仅支持 JPG、PNG、WEBP 格式的图片'
+    modalError.value = '仅支持 JPG、PNG、WEBP 格式的图片'
     return
   }
   photoUploading.value = true
-  error.value = ''
+  modalError.value = ''
   try {
     const compressed = await compressImageToJpeg(file)
     const fd = new FormData()
@@ -334,7 +357,7 @@ async function uploadPhotoFile(file) {
     })
     form.value.photoPath = uploaded.photoPath
   } catch (e) {
-    error.value = e.message || '上传设备照片失败'
+    modalError.value = e.message || '上传设备照片失败'
   } finally {
     photoUploading.value = false
     if (photoInput.value) {
@@ -373,11 +396,11 @@ async function onPhotoDrop(event) {
 
 async function saveEquipment() {
   if (!form.value.equipmentType.trim()) {
-    error.value = '请填写或选择设备类型'
+    modalError.value = '请填写或选择设备类型'
     return
   }
   busy.value = true
-  error.value = ''
+  modalError.value = ''
   notice.value = ''
   try {
     const payload = {
@@ -399,10 +422,10 @@ async function saveEquipment() {
       })
       notice.value = `已新增设备：${created.equipmentCode}`
     }
-    formModalOpen.value = false
+    closeActionModal()
     await loadList()
   } catch (e) {
-    error.value = e.message || '保存设备失败'
+    modalError.value = e.message || '保存设备失败'
   } finally {
     busy.value = false
   }
@@ -428,6 +451,7 @@ async function removeEquipment(item) {
 
 function openBorrow(item) {
   error.value = ''
+  modalError.value = ''
   notice.value = ''
   borrowTarget.value = item
   borrowForm.value = { holderName: '', note: '' }
@@ -437,11 +461,11 @@ async function submitBorrow() {
   if (!borrowTarget.value) return
   const holderName = borrowForm.value.holderName.trim()
   if (!holderName) {
-    error.value = '请输入使用人姓名'
+    modalError.value = '请输入使用人姓名'
     return
   }
   busy.value = true
-  error.value = ''
+  modalError.value = ''
   try {
     await api(`/equipment/${borrowTarget.value.id}/borrow`, {
       method: 'POST',
@@ -451,10 +475,10 @@ async function submitBorrow() {
       })
     })
     notice.value = `${borrowTarget.value.equipmentCode} 已借出给 ${holderName}`
-    borrowTarget.value = null
+    closeActionModal()
     await loadList()
   } catch (e) {
-    error.value = e.message || '借出失败'
+    modalError.value = e.message || '借出失败'
   } finally {
     busy.value = false
   }
@@ -462,6 +486,7 @@ async function submitBorrow() {
 
 function openReturn(item) {
   error.value = ''
+  modalError.value = ''
   notice.value = ''
   returnTarget.value = item
   returnNote.value = ''
@@ -470,7 +495,7 @@ function openReturn(item) {
 async function submitReturn() {
   if (!returnTarget.value) return
   busy.value = true
-  error.value = ''
+  modalError.value = ''
   try {
     await api(`/equipment/${returnTarget.value.id}/return`, {
       method: 'POST',
@@ -479,10 +504,10 @@ async function submitReturn() {
       })
     })
     notice.value = `${returnTarget.value.equipmentCode} 已归还入库`
-    returnTarget.value = null
+    closeActionModal()
     await loadList()
   } catch (e) {
-    error.value = e.message || '归还失败'
+    modalError.value = e.message || '归还失败'
   } finally {
     busy.value = false
   }
@@ -601,6 +626,7 @@ onBeforeUnmount(() => {
             <option value="IN_USE">使用中</option>
           </select>
           <button type="button" class="secondary-button" :disabled="loading" @click="applyFiltersAndLoad">搜索</button>
+          <button v-if="filterQuery" type="button" class="secondary-button eq-clear" @click="clearFilters">清除筛选</button>
         </div>
 
         <div class="m-only eq-mobile-pills">
@@ -618,7 +644,8 @@ onBeforeUnmount(() => {
             class="secondary-button"
             @click="openPrintBatch"
           >
-            🖨 批量打印二维码（已选 {{ selectedEquipmentList.length }} 台）
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM16 11h2"/></svg>
+            批量打印二维码（已选 {{ selectedEquipmentList.length }} 台）
           </button>
           <button type="button" class="primary-button" @click="openCreate">
             <span>＋ 新增设备</span>
@@ -868,9 +895,10 @@ onBeforeUnmount(() => {
       v-if="formModalOpen"
       :title="editingId ? '编辑设备' : '新增设备'"
       :busy="busy || photoUploading"
-      @close="formModalOpen = false"
+      @close="closeActionModal"
     >
-      <form class="eq-modal-form" @submit.prevent="saveEquipment">
+      <p v-if="modalError" class="message error eq-modal-error" role="alert">{{ modalError }}</p>
+      <form id="eq-equipment" novalidate class="eq-modal-form" @submit.prevent="saveEquipment">
         <label>
           设备编号
           <input
@@ -954,12 +982,13 @@ onBeforeUnmount(() => {
             :disabled="photoUploading"
             @click="photoInput?.click()"
           >
-            <span class="eq-dropzone-icon" aria-hidden="true">📷</span>
+            <span class="eq-dropzone-icon" aria-hidden="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></span>
             <span class="eq-dropzone-copy">
               <strong>{{ photoUploading ? '正在压缩上传…' : (photoDragging ? '松开即可上传照片' : '点击选择或拖放设备照片') }}</strong>
               <small>支持 JPG、PNG、WEBP，自动压缩至 1280px 以内</small>
             </span>
           </button>
+          <button type="button" class="secondary-button eq-camera" :disabled="busy || photoUploading" @click="cameraOpen = true">拍摄设备照片</button>
         </div>
 
         <label>
@@ -975,13 +1004,23 @@ onBeforeUnmount(() => {
 
       <template #footer>
         <footer class="eq-modal-footer">
-          <button type="button" class="secondary-button" :disabled="busy || photoUploading" @click="formModalOpen = false">取消</button>
-          <button type="button" class="primary-button" :disabled="busy || photoUploading" @click="saveEquipment">
+          <button type="button" class="secondary-button" :disabled="busy || photoUploading" @click="closeActionModal">取消</button>
+          <button type="submit" form="eq-equipment" class="primary-button" :disabled="busy || photoUploading">
             {{ busy ? '正在保存…' : '保存' }}
           </button>
         </footer>
       </template>
     </ModalDialog>
+
+    <CameraCaptureModal
+      v-if="cameraOpen"
+      label="设备照片"
+      :max-count="1"
+      :multiple="false"
+      @capture="files => uploadPhotoFile(files[0])"
+      @fallback="fallbackPhoto"
+      @close="cameraOpen = false"
+    />
 
     <!-- 借出弹窗 -->
     <ModalDialog
@@ -989,9 +1028,10 @@ onBeforeUnmount(() => {
       :title="`借出设备：${borrowTarget.equipmentCode}`"
       :description="`${borrowTarget.equipmentType}${borrowTarget.remark ? ' · ' + borrowTarget.remark : ''}`"
       :busy="busy"
-      @close="borrowTarget = null"
+      @close="closeActionModal"
     >
-      <form class="eq-modal-form" @submit.prevent="submitBorrow">
+      <p v-if="modalError" class="message error eq-modal-error" role="alert">{{ modalError }}</p>
+      <form id="eq-borrow" novalidate class="eq-modal-form" @submit.prevent="submitBorrow">
         <label>
           使用人姓名 *
           <SearchSelect v-model="borrowForm.holderName" free-text required :maxlength="32"
@@ -1011,8 +1051,8 @@ onBeforeUnmount(() => {
 
       <template #footer>
         <footer class="eq-modal-footer">
-          <button type="button" class="secondary-button" :disabled="busy" @click="borrowTarget = null">取消</button>
-          <button type="button" class="primary-button" :disabled="busy" @click="submitBorrow">
+          <button type="button" class="secondary-button" :disabled="busy" @click="closeActionModal">取消</button>
+          <button type="submit" form="eq-borrow" class="primary-button" :disabled="busy">
             {{ busy ? '正在提交…' : '确认借出' }}
           </button>
         </footer>
@@ -1025,9 +1065,10 @@ onBeforeUnmount(() => {
       :title="`归还设备：${returnTarget.equipmentCode}`"
       :description="`${returnTarget.equipmentType} · 当前使用人：${returnTarget.currentHolderName || '未知'}`"
       :busy="busy"
-      @close="returnTarget = null"
+      @close="closeActionModal"
     >
-      <form class="eq-modal-form" @submit.prevent="submitReturn">
+      <p v-if="modalError" class="message error eq-modal-error" role="alert">{{ modalError }}</p>
+      <form id="eq-return" novalidate class="eq-modal-form" @submit.prevent="submitReturn">
         <p class="eq-return-notice">
           确认将 <strong>{{ returnTarget.equipmentCode }}</strong>（当前使用人：<strong>{{ returnTarget.currentHolderName }}</strong>）归还入库吗？
         </p>
@@ -1044,8 +1085,8 @@ onBeforeUnmount(() => {
 
       <template #footer>
         <footer class="eq-modal-footer">
-          <button type="button" class="secondary-button" :disabled="busy" @click="returnTarget = null">取消</button>
-          <button type="button" class="primary-button" :disabled="busy" @click="submitReturn">
+          <button type="button" class="secondary-button" :disabled="busy" @click="closeActionModal">取消</button>
+          <button type="submit" form="eq-return" class="primary-button" :disabled="busy">
             {{ busy ? '正在归还…' : '确认归还' }}
           </button>
         </footer>
@@ -1123,6 +1164,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .eq-module {
+  font-variant-numeric: tabular-nums;
   display: grid;
   gap: 18px;
 }
@@ -1146,11 +1188,11 @@ onBeforeUnmount(() => {
 }
 
 .eq-num-ok {
-  color: var(--erp-fg-287449) !important;
+  color: var(--erp-success) !important;
 }
 
 .eq-num-use {
-  color: var(--erp-fg-315fca) !important;
+  color: var(--erp-accent) !important;
 }
 
 .eq-panel {
@@ -1209,11 +1251,40 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
+.eq-camera { display: none; }
+@media (pointer: coarse), (max-width: 767px) {
+  .eq-camera { display: inline-flex; min-height: 44px; }
+}
+
+.eq-modal-error {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--erp-danger-soft);
+  color: var(--erp-danger);
+}
+
+.eq-filters > input,
+.eq-filters > select,
+.eq-filters > button,
+.eq-type-filter :deep(.search-select-control) {
+  box-sizing: border-box;
+  height: var(--eq-control-height, 38px);
+  min-height: var(--eq-control-height, 38px);
+  border-color: var(--erp-control-border);
+  border-radius: 8px;
+}
+
 .eq-type-filter{max-width:180px}
+.eq-type-filter :deep(.search-select-control input) {
+  height: 100%;
+  min-height: 0;
+  padding-block: 0 !important;
+}
 .eq-filters input,
 .eq-filters select {
-  border: 1px solid var(--erp-border);
-  border-radius: 9px;
+  border: 1px solid var(--erp-control-border);
+  border-radius: 8px;
   padding: 9px 12px;
   font-size: 13px;
 }
@@ -1241,7 +1312,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--erp-border);
   border-radius: 8px;
   overflow: hidden;
-  background: var(--erp-bg-f8f9fb);
+  background: var(--erp-subtle);
   display: block;
 }
 
@@ -1294,13 +1365,13 @@ onBeforeUnmount(() => {
 }
 
 .eq-badge.available {
-  background: var(--erp-bg-e7f8ee);
-  color: var(--erp-fg-257448);
+  background: var(--erp-success-soft);
+  color: var(--erp-success);
 }
 
 .eq-badge.in-use {
-  background: var(--erp-bg-edf3ff);
-  color: var(--erp-fg-315bb3);
+  background: var(--erp-accent-soft);
+  color: var(--erp-accent);
 }
 
 .eq-borrow-time {
@@ -1338,9 +1409,9 @@ onBeforeUnmount(() => {
 }
 
 .eq-op-btn.return {
-  border-color: var(--erp-border-ccebd9);
-  background: var(--erp-bg-eef9f3);
-  color: var(--erp-fg-23774d);
+  border-color: var(--erp-success);
+  background: var(--erp-success-soft);
+  color: var(--erp-success);
   font-weight: 600;
 }
 
@@ -1385,7 +1456,7 @@ onBeforeUnmount(() => {
 
 .eq-chip {
   border: 1px solid var(--erp-border);
-  background: var(--erp-bg-f8f9fb);
+  background: var(--erp-subtle);
   color: var(--erp-muted);
   border-radius: 999px;
   padding: 4px 10px;
@@ -1442,7 +1513,7 @@ onBeforeUnmount(() => {
   background: var(--erp-surface);
   white-space: nowrap;
   z-index: 1;
-  box-shadow: -6px 0 12px -10px rgba(15, 23, 42, .22);
+  box-shadow: -6px 0 12px -10px var(--erp-border);
 }
 
 th.eq-col-action {
@@ -1458,7 +1529,7 @@ tbody tr:hover .eq-col-action {
   padding: 10px 12px;
   border: 1.5px dashed var(--erp-border);
   border-radius: 12px;
-  background: var(--erp-bg-f8f9fb);
+  background: var(--erp-subtle);
   transition: border-color 0.2s, background 0.2s;
 }
 
@@ -1559,7 +1630,7 @@ tbody tr:hover .eq-col-action {
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--erp-border);
-  background: var(--erp-bg-f8f9fb);
+  background: var(--erp-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1583,11 +1654,13 @@ tbody tr:hover .eq-col-action {
   display: grid;
   justify-items: center;
   gap: 8px;
-  background: #ffffff;
-  color: #111827;
+  background: var(--erp-surface);
+  color: var(--erp-text);
 }
 
 .eq-detail-qr-svg {
+  background: white;
+  padding: 6px;
   width: 140px;
   height: 140px;
 }
@@ -1600,7 +1673,7 @@ tbody tr:hover .eq-col-action {
 
 .eq-detail-qr-url {
   font-size: 10px;
-  color: #6b7280;
+  color: var(--erp-muted);
   word-break: break-all;
   text-align: center;
 }
@@ -1617,7 +1690,7 @@ tbody tr:hover .eq-col-action {
   font-size: 13px;
   padding: 10px 14px;
   border-radius: 10px;
-  background: var(--erp-bg-f8f9fb);
+  background: var(--erp-subtle);
 }
 
 .eq-detail-logs h4 {
@@ -1720,7 +1793,9 @@ tbody tr:hover .eq-col-action {
     max-width: 100%;
   }
 
+  .eq-clear { grid-column: 1 / -1; }
   .eq-filters {
+    --eq-control-height: 44px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     width: 100%;

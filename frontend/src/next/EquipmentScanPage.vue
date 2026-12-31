@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import ThemeSwitch from './ThemeSwitch.vue'
 
 const props = defineProps({
   qrToken: { type: String, required: true }
@@ -20,7 +21,8 @@ const borrowForm = ref({
   note: ''
 })
 
-const returnConfirmOpen = ref(false)
+const holderPrefilled = ref(false)
+const returnDialog = ref(null)
 const returnNote = ref('')
 const logsExpanded = ref(false)
 
@@ -111,7 +113,7 @@ function openReturnConfirm() {
   error.value = ''
   notice.value = ''
   returnNote.value = ''
-  returnConfirmOpen.value = true
+  returnDialog.value.showModal()
 }
 
 async function confirmReturn() {
@@ -125,11 +127,11 @@ async function confirmReturn() {
         note: returnNote.value.trim() || null
       })
     })
-    returnConfirmOpen.value = false
+    returnDialog.value?.close()
     returnNote.value = ''
     notice.value = '归还成功！设备已恢复为可用状态。'
   } catch (e) {
-    returnConfirmOpen.value = false
+    returnDialog.value?.close()
     error.value = e.message || '归还失败'
     await loadEquipment().catch(() => {})
   } finally {
@@ -142,6 +144,7 @@ onMounted(() => {
     const saved = localStorage.getItem(HOLDER_STORAGE_KEY)
     if (saved) {
       borrowForm.value.holderName = saved
+      holderPrefilled.value = true
     }
   } catch {
     // Ignore storage access errors.
@@ -158,6 +161,7 @@ onMounted(() => {
           <img src="/next-favicon.svg" alt="" width="24" height="24">
           <span>河南众基消防 · 设备台账</span>
         </div>
+        <ThemeSwitch />
         <button type="button" class="scan-refresh-btn" :disabled="loading" @click="loadEquipment">刷新</button>
       </header>
 
@@ -194,7 +198,11 @@ onMounted(() => {
           <div class="scan-photo-box">
             <img v-if="photoSrc" :src="photoSrc" :alt="equipment.equipmentCode">
             <div v-else class="scan-photo-empty">
-              <span>📷</span>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 6h5l2-3h6l2 3h5v14H2Z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
               <small>暂无设备实拍图</small>
             </div>
           </div>
@@ -223,7 +231,7 @@ onMounted(() => {
             <h2>我要借出</h2>
             <form class="scan-form" @submit.prevent="submitBorrow">
               <label>
-                使用人姓名 <span class="req">*</span>
+                <span>使用人姓名 <span class="req" aria-hidden="true">*</span></span>
                 <input
                   v-model="borrowForm.holderName"
                   type="text"
@@ -231,7 +239,10 @@ onMounted(() => {
                   maxlength="32"
                   placeholder="请输入您的姓名（如：张三）"
                   autocomplete="name"
+                  :aria-describedby="holderPrefilled ? 'holder-hint' : undefined"
+                  @input="holderPrefilled = false"
                 >
+                <small v-if="holderPrefilled" id="holder-hint" class="scan-muted">已自动填入上次使用人姓名</small>
               </label>
               <label>
                 用途备注（选填）
@@ -268,6 +279,7 @@ onMounted(() => {
           <button
             type="button"
             class="scan-logs-toggle"
+            :aria-expanded="logsExpanded"
             @click="logsExpanded = !logsExpanded"
           >
             <span>最近借还记录（{{ equipment.recentLogs?.length || 0 }}）</span>
@@ -294,9 +306,16 @@ onMounted(() => {
       </template>
     </div>
 
-    <div v-if="returnConfirmOpen" class="scan-modal-backdrop" @click.self="!submitting && (returnConfirmOpen = false)">
-      <div class="scan-modal" role="dialog" aria-modal="true" aria-label="确认归还设备">
-        <h3>确认归还设备？</h3>
+    <dialog
+      ref="returnDialog"
+      class="scan-modal-backdrop"
+      aria-labelledby="return-title"
+      :aria-busy="submitting"
+      @cancel="submitting && $event.preventDefault()"
+      @click.self="!submitting && returnDialog.close()"
+    >
+      <div class="scan-modal">
+        <h3 id="return-title">确认归还设备？</h3>
         <p>
           当前使用人：<strong>{{ equipment?.currentHolderName }}</strong><br>
           设备编号：<strong>{{ equipment?.equipmentCode }}</strong>（{{ equipment?.equipmentType }}）
@@ -305,6 +324,8 @@ onMounted(() => {
           归还备注（选填）
           <input
             v-model="returnNote"
+            autofocus
+            :readonly="submitting"
             type="text"
             maxlength="255"
             placeholder="例如：设备完好，已放回工具箱"
@@ -315,7 +336,7 @@ onMounted(() => {
             type="button"
             class="secondary-button"
             :disabled="submitting"
-            @click="returnConfirmOpen = false"
+            @click="returnDialog.close()"
           >
             取消
           </button>
@@ -329,16 +350,18 @@ onMounted(() => {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   </main>
 </template>
 
 <style scoped>
 .scan-shell {
   min-height: 100dvh;
-  background: var(--erp-bg, #f3f6fb);
-  color: var(--erp-text, #23334a);
-  padding: 14px 14px 36px;
+  background: var(--erp-canvas);
+  color: var(--erp-text);
+  padding: 14px 14px calc(36px + env(safe-area-inset-bottom));
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .scan-container {
@@ -351,11 +374,13 @@ onMounted(() => {
 .scan-brand-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   padding: 6px 4px;
 }
 
 .scan-brand-title {
+  flex: 1;
+  text-wrap: balance;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -363,8 +388,16 @@ onMounted(() => {
   font-weight: 700;
 }
 
+.scan-brand-bar .theme-switch,
+.scan-refresh-btn,
+.scan-logs-toggle,
+.scan-modal-actions button {
+  min-height: 44px;
+}
+
 .scan-refresh-btn {
-  border: 1px solid var(--erp-border);
+  flex-shrink: 0;
+  border: 1px solid var(--erp-control-border);
   background: var(--erp-surface);
   color: var(--erp-muted);
   border-radius: 9px;
@@ -373,8 +406,8 @@ onMounted(() => {
 }
 
 .scan-card {
-  background: var(--erp-surface, #fff);
-  border: 1px solid var(--erp-border, #dce5f0);
+  background: var(--erp-surface);
+  border: 1px solid var(--erp-border);
   border-radius: 18px;
   padding: 16px;
   box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
@@ -426,15 +459,15 @@ onMounted(() => {
 }
 
 .scan-status-hero.available {
-  background: #e8f8ef;
-  color: #166534;
-  border: 1px solid #bbf7d0;
+  background: var(--erp-success-soft);
+  color: var(--erp-success);
+  border: 1px solid var(--erp-success);
 }
 
 .scan-status-hero.in-use {
-  background: #eaf1ff;
-  color: #1e40af;
-  border: 1px solid #bfdbfe;
+  background: var(--erp-accent-soft);
+  color: var(--erp-accent);
+  border: 1px solid var(--erp-accent);
 }
 
 .scan-status-dot {
@@ -457,7 +490,6 @@ onMounted(() => {
 
 .scan-status-copy span {
   font-size: 12px;
-  opacity: 0.85;
 }
 
 .scan-photo-box {
@@ -465,7 +497,7 @@ onMounted(() => {
   height: 210px;
   border-radius: 12px;
   overflow: hidden;
-  background: var(--erp-bg-f8f9fb, #f8f9fb);
+  background: var(--erp-subtle);
   border: 1px solid var(--erp-border);
   display: flex;
   align-items: center;
@@ -485,10 +517,6 @@ onMounted(() => {
   color: var(--erp-muted);
 }
 
-.scan-photo-empty span {
-  font-size: 28px;
-}
-
 .scan-info-grid {
   display: grid;
   gap: 10px;
@@ -500,7 +528,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--erp-border-edf0f5, #edf0f5);
+  border-bottom: 1px solid var(--erp-divider);
   font-size: 14px;
 }
 
@@ -547,8 +575,9 @@ onMounted(() => {
 .scan-form input,
 .scan-modal-label input {
   width: 100%;
-  border: 1px solid var(--erp-border);
-  border-radius: 11px;
+  min-width: 0;
+  border: 1px solid var(--erp-control-border);
+  border-radius: var(--erp-radius-control);
   padding: 13px 14px;
   font-size: 16px;
   background: var(--erp-surface);
@@ -556,7 +585,7 @@ onMounted(() => {
 }
 
 .req {
-  color: #dc2626;
+  color: var(--erp-danger);
 }
 
 .scan-holder-hint {
@@ -572,22 +601,26 @@ onMounted(() => {
   border-radius: 13px;
   font-size: 16px;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--erp-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .scan-big-btn.borrow {
-  background: #2563eb;
+  background: var(--erp-accent);
 }
 
 .scan-big-btn.return {
-  background: #0f766e;
+  color: var(--erp-surface);
+  background: var(--erp-success);
 }
 
 .scan-big-btn:disabled {
-  opacity: 0.6;
+  opacity: 1;
+  background: var(--erp-subtle);
+  color: var(--erp-muted);
+  cursor: not-allowed;
 }
 
 .scan-logs-toggle {
@@ -611,12 +644,13 @@ onMounted(() => {
 
 .scan-log-item {
   padding-top: 10px;
-  border-top: 1px solid var(--erp-border-edf0f5, #edf0f5);
+  border-top: 1px solid var(--erp-divider);
   display: grid;
   gap: 4px;
 }
 
 .scan-log-top {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -637,13 +671,13 @@ onMounted(() => {
 }
 
 .scan-log-badge.borrow {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--erp-accent-soft);
+  color: var(--erp-accent);
 }
 
 .scan-log-badge.return {
-  background: #dcfce7;
-  color: #15803d;
+  background: var(--erp-success-soft);
+  color: var(--erp-success);
 }
 
 .scan-log-sub {
@@ -654,16 +688,33 @@ onMounted(() => {
 .scan-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: transparent;
+  color: var(--erp-text);
+}
+
+.scan-modal-backdrop::backdrop {
   background: rgba(15, 23, 42, 0.55);
+}
+
+.scan-modal-backdrop[open] {
   display: grid;
   place-items: center;
-  padding: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .scan-modal {
   width: min(100%, 400px);
-  background: var(--erp-surface, #fff);
+  max-height: 100%;
+  overflow: auto;
+  background: var(--erp-surface);
   border-radius: 18px;
   padding: 20px;
   display: grid;
@@ -687,5 +738,22 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 1fr 1.5fr;
   gap: 10px;
+}
+
+.scan-shell :is(button, input):focus-visible {
+  outline: 2px solid var(--erp-accent);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scan-modal-backdrop[open] .scan-modal,
+  .scan-modal-backdrop[open]::backdrop {
+    animation: scan-fade var(--erp-motion-menu) var(--erp-motion-ease);
+  }
+}
+
+@keyframes scan-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 </style>

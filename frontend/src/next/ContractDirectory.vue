@@ -52,6 +52,7 @@ function pickDraft(){
  pickingDraft.value=true
  findSource()
 }
+import SimilarProjectConfirmModal from './SimilarProjectConfirmModal.vue'
 import FormDialog from './FormDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -103,11 +104,14 @@ const editForm=ref({title:'',externalContractNo:'',customerId:'',amount:'0'})
 const category=computed(()=>categories.find(x=>x.id===activeType.value)||categories[0])
 const generatedHint=computed(()=>numberReservation.value?.number||'')
 const contractNumberType=computed(()=>selectedServiceTypes.value.length>1?'comprehensive':selectedServiceTypes.value[0]||'maintenance')
+const projectStatuses={planned:'计划中',in_progress:'进行中',paused:'暂停',completed:'已完成',cancelled:'已取消'}
+const reviewGroups=ref([])
 const choices=computed(()=>selectedServiceTypes.value.map(type=>{
  const eligible=projects.value.filter(p=>projectServices(p).some(s=>s.service_type===type) && projectServices(p).every(s=>selectedServiceTypes.value.includes(s.service_type)) && (type==='maintenance'
    ? form.value.customerId && String(p.customer_id)===String(form.value.customerId)
    : !p.linked && (!p.customer_id || !form.value.customerId || String(p.customer_id)===String(form.value.customerId))))
- const similar=type==='maintenance'?[]:similarProjects(form.value.title,eligible,type)
+ const pool=type==='maintenance'&&!form.value.customerId ? projects.value : eligible
+ const similar=similarProjects(form.value.title,pool,type)
  return {type,eligible,similar}
 }))
 function chooseProject(type,id){
@@ -256,10 +260,13 @@ async function createPartner(){
   newPartner.value={name:'',contact:'',region:''}
  }catch(e){relatedError.value=e.message}finally{creatingRelated.value=false}
 }
-async function save(){
+async function save(confirmed=false){
  if(numberExpired.value){error.value='请先重新预留编号并核对。';return false}
- if(choices.value.some(c=>c.similar.length && form.value.links[c.type]===undefined))
-  throw new Error('发现相似项目，请先选择关联已有项目或新建项目')
+ if(!confirmed){
+  reviewGroups.value=choices.value.filter(c=>c.similar.length&&!form.value.links[c.type])
+   .map(({type,eligible,similar})=>({type,label:serviceNames[type],eligible,matches:similar}))
+  if(reviewGroups.value.length)return false
+ }
  if(busy.value)return
  busy.value=true;error.value=''
  try{
@@ -271,7 +278,7 @@ async function save(){
    const summary=type==='maintenance'?'':'\n'+matchSummary(similar,can('project:read'))
    return label+(type==='maintenance'?'将单独新建维保项目并分配编号':'将纳入本次新建的一份技术服务项目并分配该类别编号')+summary
   })
-  if(!window.confirm(['确认保存合同《'+form.value.title+'》？',...actions,'如需修改关联，请取消并返回核对。'].join('\n\n')))return false
+  if(!confirmed&&!window.confirm(['确认保存合同《'+form.value.title+'》？',...actions,'如需修改关联，请取消并返回核对。'].join('\n\n')))return false
   const fileIds=[]
   if(uploadedFileIds.value.length===files.value.length)fileIds.push(...uploadedFileIds.value)
   else{
@@ -468,14 +475,15 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    <div v-if="can('partner:read')" class="wide"><label>中间人（选填）</label><div class="contract-select-with-action"><SearchSelect v-model="form.partnerId" :remote="can('partner:read')?partnerCandidates:undefined" :options="partners" placeholder="输入中间人姓名搜索…" empty-label="无（公司自主签订）" aria-label="搜索并选择中间人"/><button v-if="can('partner:write')" type="button" class="secondary-button" @click="relatedError='';partnerCreateOpen=true">＋ 新建中间人</button></div></div>
    <p class="wide muted">甲方可以暂不指定，合同及对应项目仍会立即创建；之后补充或修改甲方时，关联项目会自动同步。中间人不选择时，合同记录为公司自主签订。</p>
   </div>
-  <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p></div><div v-show="step===1" class="wizard-fields" data-wizard-step="1">
+  <div v-show="step===1" class="wizard-fields" data-wizard-step="1"><label>合同金额<input v-model="form.amount" type="number" min="0" step="0.01" required></label><p class="wide muted">合同不记录签订日期或服务日期；各项目的执行计划在项目管理中单独维护。</p>
    <FileDropzone v-if="can('file:upload')" class="wide" label="合同附件" :model-value="files" :multiple="true" :max-files="10" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" hint="最多10个文件；单文件默认25 MB，DOCX最大100 MB" :max-bytes="25*1024*1024" :file-limit="file=>file.name.toLowerCase().endsWith('.docx')?100*1024*1024:25*1024*1024" :disabled="busy" @update:model-value="updateFiles"/>
    <template v-if="can('project:read')">
     <div v-for="{type,eligible,similar} in choices" :key="type" class="wide">
      <template v-if="similar.length">
-      <p class="muted">关联后保留原项目和编号。合同未填甲方时，将沿用所选项目的甲方。</p>
+      <p v-if="type==='maintenance'&&!form.customerId" class="muted">请先返回上一步选择相同甲方，再关联维保项目。</p>
+      <p v-else class="muted">关联后保留原项目和编号。合同未填甲方时，将沿用所选项目的甲方。</p>
       <strong>发现相似的{{serviceNames[type]}}项目，是否关联并沿用编号？</strong>
-      <button v-for="p in similar" :key="p.id" type="button" class="contract-project-row" @click="chooseProject(type,String(p.id))">
+      <button v-for="p in similar" :key="p.id" :disabled="type==='maintenance'&&!form.customerId" type="button" class="contract-project-row" @click="chooseProject(type,String(p.id))">
        <b>{{p.project_no}} · 相似度 {{p.matchScore}}%</b><span>{{p.name}} · {{p.customer_name||'甲方待定'}}</span>
        <small>{{form.links[type]===String(p.id)?'已选择':'选择关联'}}</small>
       </button>
@@ -487,7 +495,11 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
    </template>
    <button type="submit" class="primary-button" :disabled="busy">保存合同</button>
   </div>
- </form></template>
+ </form>
+ <SimilarProjectConfirmModal v-if="reviewGroups.length" link :name="form.title" :numbers="generatedHint" :groups="reviewGroups"
+   @close="reviewGroups=[]" @select="(id,type)=>{reviewGroups=[];chooseProject(type,String(id))}"
+   @confirm="reviewGroups=[];finish(()=>save(true))" />
+ </template>
 </FormDialog>
 <FormDialog :draft="newCustomer" @discard="newCustomer=$event" v-if="customerCreateOpen" title="快速新建甲方" :steps="['甲方资料']" :busy="creatingRelated" :error="relatedError" @clear-error="relatedError=''" auto-open @close="customerCreateOpen=false">
  <template #default="{step,finish}"><form @submit.prevent="finish(createCustomer)"><div v-show="step===0" class="wizard-fields" data-wizard-step="0">
@@ -536,7 +548,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
   <section class="contract-detail-section"><div class="contract-detail-section-head"><h4>关联合同项目</h4><span>{{selected.projects?.length||0}} 个</span></div>
    <div v-if="selected.projects?.length" class="contract-project-list">
     <div v-for="p in selected.projects" :key="p.id" class="linked-project">
-     <button type="button" class="contract-project-row" @click="openProject(p)"><b>{{projectServices(p).map(n=>n.project_no).join(' / ')}}</b><span>{{p.name}}</span><small>{{p.status}}</small></button>
+     <button type="button" class="contract-project-row" @click="openProject(p)"><b>{{projectServices(p).map(n=>n.project_no).join(' / ')}}</b><span>{{p.name}}</span><small>{{projectStatuses[p.status]||'状态未知'}}</small></button>
      <button v-if="can('contract:write')&&can('project:write')" class="secondary-button removal-btn" :disabled="busy" @click="removeRecord(p)">删除项目</button>
     </div>
    </div><p v-else class="muted">暂无关联项目。</p>
@@ -613,11 +625,11 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .draft-picker input{min-width:0;flex:1;border:1px solid var(--erp-border);border-radius:8px;padding:10px}
 .draft-results{max-height:42dvh;overflow:auto}
 .draft-results button{display:grid;gap:6px;padding:12px;width:100%;border:0;border-bottom:1px solid var(--erp-border);background:transparent;color:inherit;text-align:left;cursor:pointer;overflow-wrap:anywhere}
-.draft-results button:hover{background:#2463eb12}
+.draft-results button:hover{background:var(--erp-accent-soft)}
 .quick-draft{grid-column:1/-1;white-space:nowrap}
 .contract-directory{display:grid;gap:18px;min-width:0}
 .contract-select-with-action{display:flex;align-items:center;gap:9px}
-.contract-pending-tag{display:inline-flex;align-items:center;border-radius:7px;padding:3px 8px;background:#fff4df;color:#9b6b13;font-size:11px;font-weight:650}
+.contract-pending-tag{display:inline-flex;align-items:center;border-radius:7px;padding:3px 8px;background:var(--erp-warning-soft);color:var(--erp-warning);font-size:11px;font-weight:650}
 .contract-service-picker,.contract-service-tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .contract-service-option{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);padding:9px 13px;font:inherit;font-size:12px;cursor:pointer}
 .contract-service-option.selected{background:var(--erp-accent-soft);border-color:var(--erp-accent);color:var(--erp-accent);font-weight:700}
@@ -666,7 +678,7 @@ onMounted(async()=>{void loadAux().catch(e=>{if(!disposed)auxError.value=e.messa
 .contract-page-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .contract-page-btn{min-width:32px;height:32px;padding:0 8px;border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);font:inherit;font-size:12px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;transition:background .15s,border-color .15s,color .15s}
 .contract-page-btn:hover{background:var(--erp-subtle);border-color:var(--erp-accent)}
-.contract-page-btn.active{background:var(--erp-accent);border-color:var(--erp-accent);color:#fff}
+.contract-page-btn.active{background:var(--erp-accent);border-color:var(--erp-accent);color:var(--erp-on-accent)}
 .contract-page-ellipsis{padding:0 2px;color:var(--erp-muted)}
 .contract-empty{text-align:center;padding:70px 16px;color:var(--erp-muted)}.contract-empty p{font-size:12px}
 .contract-detail{padding:20px 26px 26px}

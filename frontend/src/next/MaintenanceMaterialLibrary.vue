@@ -192,6 +192,7 @@ async function downloadMaterial(m){
   <b>已登记资料（{{filteredMaterials.length}}）</b>
   <div class="mml-filters">
    <SearchSelect v-model="employeeFilter" aria-label="按工程师筛选资料" empty-label="全部资料" preserve-type placeholder="全部资料" :options="[{id:'__general__',name:'仅通用资料'},...(engineers).map(e=>({id:String(e.id),name:e.full_name}))]"/>
+   <button v-if="search||employeeFilter" type="button" class="secondary-button" @click="search='';employeeFilter=''">清除筛选</button>
    <input v-model="search" placeholder="搜索资料名称、工程师或文件名" aria-label="搜索附带资料">
   </div>
  </div>
@@ -233,9 +234,9 @@ async function downloadMaterial(m){
 .mml-item-main{display:grid;gap:4px;min-width:0}
 .mml-item-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px}
 .mml-item-main small{font-size:11px;color:var(--erp-muted);word-break:break-all}
-.mml-tag{display:inline-flex;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f6;color:#556377}
-.mml-tag.engineer{background:#eaf1ff;color:#2e5cb8}
-.mml-tag.inactive{background:#fbeeee;color:#a33a3a}
+.mml-tag{display:inline-flex;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:var(--erp-subtle);color:var(--erp-muted)}
+.mml-tag.engineer{background:var(--erp-accent-soft);color:var(--erp-accent)}
+.mml-tag.inactive{background:var(--erp-danger-soft);color:var(--erp-danger)}
 .mml-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .mml-actions a{text-decoration:none}
 .mml-preview{display:grid;gap:8px}

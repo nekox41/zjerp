@@ -62,8 +62,9 @@ function changeSize(event){
 .erp-pager-size{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .erp-pager-size select{border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);padding:5px 8px;font:inherit;font-size:12px;cursor:pointer}
 .erp-pager-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.erp-pager-btn{min-width:32px;height:32px;padding:0 8px;border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);font:inherit;font-size:12px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;transition:background .15s,border-color .15s,color .15s}
-.erp-pager-btn:hover{background:var(--erp-subtle);border-color:var(--erp-accent)}
-.erp-pager-btn.active{background:var(--erp-accent);border-color:var(--erp-accent);color:#fff}
+.erp-pager-btn{min-width:32px;height:32px;padding:0 8px;border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);font:inherit;font-size:12px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums;transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast),color var(--erp-motion-fast)}
+.erp-pager-controls button:disabled{cursor:not-allowed;transition:none}
+.erp-pager-btn:hover:not(.active):enabled{background:var(--erp-accent-soft);color:var(--erp-accent);border-color:var(--erp-accent)}
+.erp-pager-btn.active{background:var(--erp-accent);border-color:var(--erp-accent);color:var(--erp-on-accent)}
 .erp-pager-ellipsis{padding:0 2px;color:var(--erp-muted)}
 </style>

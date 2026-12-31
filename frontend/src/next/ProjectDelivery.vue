@@ -12,17 +12,21 @@ const write=can('project:write')&&can('report:write')
 const upload=can('file:upload')&&can('report:photo:write')
 const path='/business/projects/'+props.project.id+'/deliveries'
 const services=computed(()=>projectServices(props.project))
-const remaining=computed(()=>services.value.filter(s=>!rows.value.some(r=>r.service_type===s.service_type)))
-const kinds={report:'报告照片',signature:'签字页照片'}
-const rows=ref([]), form=ref(null), files=ref({report:[],signature:[]})
+const rows=ref([]), form=ref(null), files=ref([]), previews=ref([])
+const registered=computed(()=>new Set(rows.value.map(r=>r.service_type)))
+const remaining=computed(()=>services.value.filter(s=>!registered.value.has(s.service_type)))
+const activeServiceType=computed(()=>form.value?.serviceTypes[0])
+function projectNo(type){
+  return services.value.find(s=>s.service_type===type)?.project_no ||
+    (services.value.length===1 && props.project.external_project_no) || ''
+}
 const busy=ref(false),error=ref(''),notice=ref(''),loaded=ref(false)
-const previews=ref({report:[],signature:[]})
 function release(){
-  Object.values(previews.value).flat().forEach(url=>URL.revokeObjectURL(url))
+  previews.value.forEach(url=>URL.revokeObjectURL(url))
 }
 watch(files,()=>{
   release()
-  for(const k in kinds)previews.value[k]=files.value[k].map(file=>URL.createObjectURL(file))
+  previews.value=files.value.map(file=>URL.createObjectURL(file))
 },{deep:true})
 onBeforeUnmount(release)
 async function load(){
@@ -37,13 +41,15 @@ async function load(){
 onMounted(load)
 function edit(row,copy=false){
   error.value=notice.value=''
-  files.value={report:[],signature:[]}
-  const type=row?.service_type||remaining.value[0]?.service_type||services.value[0]?.service_type
+  files.value=[]
+  const defaults=remaining.value.length ? remaining.value : services.value.slice(0,1)
+  const serviceTypes=row ? [row.service_type] : defaults.map(s=>s.service_type)
+  const reportNos=Object.fromEntries(services.value.map(s=>[s.service_type,projectNo(s.service_type)]))
+  if(row)reportNos[row.service_type]=row.report_no ?? projectNo(row.service_type)
   form.value={
-    serviceType:type,
+    serviceTypes, reportNos,
     id:copy?null:row?.id, revision:copy?null:row?.revision,
     title:row?.title||props.project.name,
-    reportNo:row?.report_no||(services.value.length===1?props.project.external_project_no:null)||services.value.find(s=>s.service_type===type)?.project_no,
     notes:copy?'':row?.notes||''
   }
   if(copy)notice.value='已沿用原报告名称和编号。请注明版本，重新上传照片。'
@@ -77,7 +83,7 @@ const vThumbnail={
 }
 function cancel(){
   form.value=null
-  files.value={report:[],signature:[]}
+  files.value=[]
   error.value=notice.value=''
 }
 async function save(){
@@ -85,14 +91,21 @@ async function save(){
   const f=form.value
   error.value=''
   if(!f.title.trim()){error.value='请填写报告名称';return}
-  const data=new FormData()
-  data.append('entry',new Blob([JSON.stringify(f)],{type:'application/json'}))
-  let size=0
-  for(const kind in kinds)for(const file of files.value[kind]){
-    size+=file.size
-    data.append(kind,file)
-  }
+  if(!f.serviceTypes.length){error.value='请至少选择一项交付服务';return}
+  const size=files.value.reduce((sum,file)=>sum+file.size,0)
   if(size>245*1024*1024){error.value='本次照片合计超过 245 MB，请分批补充';return}
+  const serviceType=f.serviceTypes[0]
+  const serviceTypes=f.id ? [serviceType] : [...f.serviceTypes]
+  const entry={
+    id:f.id || null, revision:f.id ? f.revision : null, title:f.title,
+    serviceType, serviceTypes,
+    reportNo:serviceTypes.length===1 ? (f.reportNos[serviceType] || '') : '',
+    reportNos:Object.fromEntries(serviceTypes.map(t=>[t,f.reportNos[t] || ''])),
+    notes:f.notes
+  }
+  const data=new FormData()
+  data.append('entry',new Blob([JSON.stringify(entry)],{type:'application/json'}))
+  for(const file of files.value)data.append('photos',file)
   busy.value=true
   try{
     await api(path,{method:'POST',body:data})
@@ -118,21 +131,29 @@ async function view(photo,download=false){
    <div v-if="notice" class="message success" role="status">{{notice}}</div>
    <form v-if="form" class="delivery-form" @submit.prevent="save">
     <fieldset :disabled="busy">
-     <label v-if="services.length>1">交付服务<select v-model="form.serviceType" :disabled="Boolean(form.id)" required @change="form.reportNo=services.find(s=>s.service_type===form.serviceType)?.project_no||''">
-       <option v-for="s in services" :key="s.service_type" :value="s.service_type">{{technicalServiceLabels[s.service_type]}} · {{s.project_no}}</option>
-     </select></label>
-     <label>报告名称 / 版本<input v-model.trim="form.title" required maxlength="240"></label>
-     <label>报告编号<input v-model.trim="form.reportNo" maxlength="120"></label>
+     <p v-if="form.id" class="full">交付服务：{{technicalServiceLabels[activeServiceType]}} · {{projectNo(activeServiceType)}}</p>
+     <fieldset v-else-if="services.length>1" class="full delivery-services">
+      <legend>交付服务（可多选，至少选 1 项）</legend>
+      <label v-for="s in services" :key="s.service_type" :class="{selected:form.serviceTypes.includes(s.service_type)}">
+       <input type="checkbox" v-model="form.serviceTypes" :value="s.service_type"
+         :disabled="form.serviceTypes.length===1 && activeServiceType===s.service_type">
+       <span>{{technicalServiceLabels[s.service_type]}} · {{s.project_no}}</span>
+       <small>{{registered.has(s.service_type)?'已登记':'待登记'}}</small>
+      </label>
+     </fieldset>
+     <label :class="{full:form.serviceTypes.length>1}">报告名称 / 版本<input v-model.trim="form.title" required maxlength="240"></label>
+     <label v-if="form.serviceTypes.length<=1">报告编号<input v-model.trim="form.reportNos[activeServiceType]" maxlength="120"></label>
+     <template v-else>
+      <label v-for="t in form.serviceTypes" :key="t">{{technicalServiceLabels[t]}} 报告编号<input v-model.trim="form.reportNos[t]" maxlength="120"></label>
+     </template>
      <p class="full">登记日期：{{form.id ? (rows.find(r=>r.id===form.id)?.registered_on || '历史日期未知') : '首次保存时自动记录'}}</p>
      <label class="full">备注<input v-model.trim="form.notes" maxlength="1000" placeholder="如收件人、修改说明"></label>
     </fieldset>
-    <div v-if="upload" class="groups">
-     <section v-for="(label,k) in kinds" :key="k">
-      <FileDropzone v-model="files[k]" :label="label" multiple camera :max-files="10" :disabled="busy"
-        accept="image/jpeg,image/png" hint="JPG、PNG，每张不超过 25 MB"/>
-      <div class="mini"><img v-for="url in previews[k]" :key="url" :src="url" :alt="label"></div>
-     </section>
-    </div>
+    <section v-if="upload" class="full">
+     <FileDropzone v-model="files" label="登记照片" multiple camera :max-files="20" :disabled="busy"
+       accept="image/jpeg,image/png" hint="JPG、PNG，每张不超过 25 MB，单次最多 20 张"/>
+     <div class="mini"><img v-for="url in previews" :key="url" :src="url" alt="登记照片"></div>
+    </section>
     <p v-if="form.id">本次上传的照片会追加到原记录。报告改版请返回列表选择「登记修订版」。</p>
     <div class="actions">
      <button type="button" class="secondary-button" :disabled="busy" @click="cancel">取消</button>
@@ -152,15 +173,13 @@ async function view(photo,download=false){
      <div class="bar"><b>{{r.title}}</b><strong>登记日期：{{r.registered_on || '历史日期未知'}}</strong></div>
      <p>{{technicalServiceLabels[r.service_type]||'服务报告'}} · {{r.report_no||'未填写报告编号'}}</p>
      <div v-if="r.notes">{{r.notes}}</div>
-     <div v-if="r.photos" class="groups">
-      <section v-for="(label,k) in kinds" :key="k">
-       <b>{{label}}（{{r.photos.filter(f=>f.kind===k).length}}）</b>
-       <div v-for="photo in r.photos.filter(f=>f.kind===k)" :key="photo.file_id" class="photo">
+     <section v-if="r.photos">
+       <b>登记照片（{{r.photos.length}}）</b>
+       <div v-for="photo in r.photos" :key="photo.file_id" class="photo">
         <button type="button" @click="view(photo)" title="新窗口预览"><img v-thumbnail="photo.file_id" hidden alt="">{{photo.original_name}}</button>
         <button type="button" @click="view(photo,true)">下载</button>
        </div>
-      </section>
-     </div>
+     </section>
      <div class="bar"><small>{{r.updated_name}} · {{r.updated_at?.slice(0,16).replace('T',' ')}}</small>
       <div v-if="write" class="actions">
        <button class="secondary-button" @click="edit(r,true)">登记修订版</button>
@@ -173,23 +192,29 @@ async function view(photo,download=false){
  </ModalDialog>
 </template>
 <style scoped>
-.delivery{padding:16px 20px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;font-size:14px}
+.delivery{padding:16px 20px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;font-size:.875rem}
 .bar,.actions,.photo,.mini{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bar,.photo{justify-content:space-between}
 .actions{justify-content:flex-end}
 article,.delivery-form{display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
 article{padding:16px;border:1px solid var(--erp-border);border-radius:12px}
-fieldset,.groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0;border:0;padding:0;margin:0}
-label{display:grid;gap:6px;font-weight:600;font-size:13px;min-width:0}
-input{width:100%;min-width:0;box-sizing:border-box;border-radius:8px;background:var(--erp-surface);color:inherit;border:1px solid var(--erp-border);padding:10px;font-size:15px}
+fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0;border:0;padding:0;margin:0}
+label{display:grid;gap:6px;font-weight:600;font-size:.8125rem;min-width:0}
+input:not([type="checkbox"]){min-height:38px;width:100%;min-width:0;box-sizing:border-box;border-radius:8px;background:var(--erp-surface);color:inherit;border:1px solid var(--erp-control-border);padding:10px;font-size:.9375rem}
 .full{grid-column:1/-1}
-p,small{margin:0;color:var(--erp-muted);font-size:13px;line-height:1.65}
-strong{background:#fff3d7;color:#854b00;padding:5px 10px;border-radius:16px;font-size:12px}
-.groups section{min-width:0}
-article section{background:var(--erp-subtle);border-radius:8px;padding:10px;font-size:13px}
-.photo button{background:none;border:0;color:var(--erp-primary,#2563eb);padding:7px 0;cursor:pointer}
+p,small{margin:0;color:var(--erp-muted);font-size:.8125rem;line-height:1.65}
+strong{background:var(--erp-warning-soft);color:var(--erp-warning);padding:5px 10px;border-radius:16px;font-size:.75rem}
+section{min-width:0}
+.delivery-services legend{padding:0;margin-bottom:8px;font-weight:600}
+.delivery-services label{grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid var(--erp-control-border);border-radius:8px;background:var(--erp-surface);cursor:pointer}
+.delivery-services .selected{background:var(--erp-accent-soft);border-color:var(--erp-accent)}
+.delivery-services input{width:18px;height:18px;margin:0;accent-color:var(--erp-accent)}
+.delivery-services label:focus-within{outline:2px solid var(--erp-accent);outline-offset:2px}
+.delivery button{min-height:38px}
+article section{background:var(--erp-subtle);border-radius:8px;padding:10px;font-size:.8125rem}
+.photo button{background:none;border:0;color:var(--erp-accent);padding:7px 0;cursor:pointer}
 .photo button:first-child{flex:1;min-width:0;overflow-wrap:anywhere;text-align:left}
 .photo img:not([hidden]){display:block;width:100%;height:108px;object-fit:contain;margin-bottom:5px}
 .mini img{width:72px;height:72px;object-fit:contain;margin-top:6px}
-@media(max-width:700px){fieldset,.groups{grid-template-columns:minmax(0,1fr)}.delivery{padding:12px}article{padding:12px}}
+@media(max-width:700px){.delivery button,input:not([type="checkbox"]){min-height:44px}fieldset{grid-template-columns:minmax(0,1fr)}.delivery{padding:12px}article{padding:12px}}
 </style>

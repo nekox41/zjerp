@@ -1124,10 +1124,12 @@ CREATE TABLE IF NOT EXISTS erp_project_delivery (
 CREATE INDEX IF NOT EXISTS idx_project_delivery_project ON erp_project_delivery(project_id,id DESC);
 CREATE TABLE IF NOT EXISTS erp_project_delivery_photo (
   delivery_id BIGINT NOT NULL REFERENCES erp_project_delivery(id),
-  kind VARCHAR(16) NOT NULL CHECK(kind IN ('report','signature')),
-  file_id BIGINT PRIMARY KEY REFERENCES erp_file_object(id)
+  kind VARCHAR(16) NOT NULL CONSTRAINT ck_project_delivery_photo_kind CHECK (kind IN ('report','signature','delivery')),
+  file_id BIGINT NOT NULL REFERENCES erp_file_object(id),
+  PRIMARY KEY (delivery_id, file_id)
 );
 CREATE INDEX IF NOT EXISTS idx_project_delivery_photo ON erp_project_delivery_photo(delivery_id);
+CREATE INDEX IF NOT EXISTS idx_project_delivery_photo_file ON erp_project_delivery_photo(file_id);
 
 ALTER TABLE erp_project ADD COLUMN area_sqm NUMERIC(14,2) CHECK (area_sqm >= 0);
 ALTER TABLE erp_project ADD COLUMN partner_id BIGINT REFERENCES erp_partner(id);

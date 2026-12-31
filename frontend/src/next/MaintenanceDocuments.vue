@@ -45,15 +45,46 @@ const project=computed(()=>({
 async function openPdf(id){await run(async()=>show(await fetchPdf('/files/'+id+'/download?preview=true')))}
 function resetContact(){contact.value={id:null,name:'',phone:'',active:true}}
 async function saveContact(){await run(async()=>{const c=contact.value;await api('/maintenance/contacts'+(c.id?'/'+c.id:''),{method:c.id?'PUT':'POST',body:JSON.stringify(c)});resetContact();await loadContacts();notice.value='联系人已保存'})}
-async function archive(targetId=materialId.value){await run(async()=>{await api(endpoint.value+'/materials',{method:'POST',body:JSON.stringify({materialId:Number(targetId)})});materialId.value='';await refresh();notice.value='已归档到本项目及合同'})}
+function archiveMaterial(url,id){
+  return api(url+'/materials',{method:'POST',body:JSON.stringify({materialId:Number(id)})})
+}
+async function archive(){
+  await run(async()=>{
+    await archiveMaterial(endpoint.value,materialId.value)
+    materialId.value=''
+    await refresh()
+    notice.value='已归档到本项目及合同'
+  })
+}
+async function archiveAllRecommended(){
+  await run(async()=>{
+    const url=endpoint.value
+    const pending=unarchivedRecommended.value
+    let count=0
+    const failures=[]
+    for(const m of pending){
+      if(disposed||url!==endpoint.value)return
+      try{
+        await archiveMaterial(url,m.id)
+        count++
+      }catch(e){failures.push(m.name+'：'+e.message)}
+    }
+    if(disposed||url!==endpoint.value)return
+    const result='已归档 '+count+' 份推荐资料'
+    if(failures.length)error.value=result+'，失败 '+failures.length+' 份（'+failures.join('；')+'）'
+    else notice.value=result
+    try{await refresh()}
+    catch(e){error.value+=(error.value?'。':'')+'资料列表刷新失败：'+e.message}
+  })
+}
 async function removeArchivedMaterial(m){if(!confirm(`确认移除归档附带资料「${m.title}」？`))return;await run(async()=>{await api(endpoint.value+'/materials/'+m.id,{method:'DELETE'});clearPreview();await refresh();notice.value='已移除附带资料 '+m.title})}
 async function download(id,name){await run(()=>downloadFile(id,name))}
 </script>
 <template>
 <section class="md-workspace">
   <h3>年度维保卡与附带资料</h3>
-  <p v-if="error" class="md-error" role="alert">{{error}}</p><p v-if="notice" class="md-notice" role="status">{{notice}}</p>
-  <button v-if="error&&!data" type="button" class="secondary-button" @click="load">重新读取资料</button>
+  <p v-if="error" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
+  <button v-if="error" :disabled="busy" type="button" class="secondary-button" @click="load">重新读取资料</button>
   <template v-if="data">
     <p><b>{{data.project_name}}</b> · {{data.contract_no}} · {{data.starts_on||'—'}} 至 {{data.ends_on||'—'}}</p>
     <MaintenanceCards :project="project" :data="data" :permissions="permissions" :refresh="refresh" :disabled="busy"/>
@@ -61,7 +92,7 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
     <h4>本合同及项目附带资料</h4>
     <div v-if="can('maintenance:write')&&unarchivedRecommended.length" class="md-record">
      <b>已匹配项目负责人「{{data.leader}}」固定附带资料：{{unarchivedRecommended.map(m=>m.name).join('、')}}</b>
-     <div class="md-actions"><button type="button" class="primary-button" :disabled="busy" @click="archive(unarchivedRecommended[0].id)">一键归档到本项目</button></div>
+     <div class="md-actions"><button type="button" class="primary-button" :disabled="busy" @click="archiveAllRecommended">一键归档到本项目</button></div>
     </div>
     <FormDialog :draft="materialId" @discard="materialId=$event" v-if="can('maintenance:write')" title="归档附带资料" :steps="['选择资料']" :busy="busy" :error="error" @clear-error="error=''" save-label="归档">
 <template #default="{step,finish}"><form class="md-actions" @submit.prevent="finish(()=>archive())">
@@ -89,5 +120,5 @@ async function download(id,name){await run(()=>downloadFile(id,name))}
 </section>
 </template>
 <style scoped>
-.md-workspace{display:grid;gap:12px;padding:14px;border:1px solid var(--erp-border-dfe6ef);border-radius:10px;color:var(--erp-fg-405675)}.md-workspace h3,.md-workspace h4,.md-workspace p{margin:0}.md-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.md-form label{display:grid;gap:5px;font-size:12px}.md-form .wide{grid-column:1/-1}.md-form input,.md-form select,.md-form textarea,.md-actions select{min-width:0;padding:8px;border:1px solid var(--erp-border-dfe6ef);border-radius:6px;font:inherit;background:var(--erp-bg-fff)}.md-form select[multiple]{min-height:100px}.md-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.md-record{display:grid;gap:6px;padding:10px;border:1px solid var(--erp-border-e6ebf2);border-radius:8px;font-size:12px}.md-record small{color:var(--erp-fg-667891)}.md-preview iframe{width:100%;height:420px;border:1px solid var(--erp-border-dfe6ef)}.md-error{color:var(--erp-fg-a33)}.md-notice{color:var(--erp-fg-287449)}.md-danger{color:var(--erp-danger);border-color:color-mix(in srgb,var(--erp-danger) 35%,var(--erp-border))}details{border-top:1px solid var(--erp-border-e6ebf2);padding-top:10px}summary{cursor:pointer;margin-bottom:10px}@media(max-width:767.98px){.md-form{grid-template-columns:1fr}.md-preview iframe{height:280px}.md-actions button{flex:1 1 auto;justify-content:center}}
+.md-workspace{display:grid;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr);gap:12px;padding:14px;border:1px solid var(--erp-border-dfe6ef);border-radius:10px;color:var(--erp-fg-405675)}.md-workspace h3,.md-workspace h4,.md-workspace p{margin:0}.md-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.md-form label{display:grid;gap:5px;font-size:12px}.md-form .wide{grid-column:1/-1}.md-form input,.md-form select,.md-form textarea,.md-actions select{min-width:0;padding:8px;border:1px solid var(--erp-border-dfe6ef);border-radius:6px;font:inherit;background:var(--erp-bg-fff)}.md-form select[multiple]{min-height:100px}.md-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.md-record{display:grid;gap:6px;padding:10px;border:1px solid var(--erp-border-e6ebf2);border-radius:8px;font-size:12px}.md-record small{color:var(--erp-fg-667891)}.md-preview iframe{width:100%;height:420px;border:1px solid var(--erp-border-dfe6ef)}.md-danger{color:var(--erp-danger);border-color:color-mix(in srgb,var(--erp-danger) 35%,var(--erp-border))}details{border-top:1px solid var(--erp-border-e6ebf2);padding-top:10px}summary{cursor:pointer;margin-bottom:10px}@media(max-width:767.98px){.md-form{grid-template-columns:1fr}.md-preview iframe{height:280px}.md-actions button{flex:1 1 auto;justify-content:center}}
 </style>

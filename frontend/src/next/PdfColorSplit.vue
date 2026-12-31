@@ -345,8 +345,8 @@ onBeforeUnmount(invalidate)
                     {{ p.color ? '彩色页' : '黑白页' }}
                   </span>
                 </td>
-                <td>{{ p.colorPixels }}</td>
-                <td>{{ p.colorRatioPercent }}%</td>
+                <td class="num-cell">{{ p.colorPixels }}</td>
+                <td class="num-cell">{{ p.colorRatioPercent }}%</td>
               </tr>
             </tbody>
           </table>
@@ -359,6 +359,7 @@ onBeforeUnmount(invalidate)
 <style scoped>
 .color-split-page { display: grid; gap: 18px; }
 .color-split-page h2, .color-split-page h3, .color-split-page p { margin: 0; }
+.color-split-page .message { margin: 0; }
 .upload-card { display: grid; gap: 16px; }
 
 .pdf-dropzone {
@@ -370,7 +371,7 @@ onBeforeUnmount(invalidate)
   border-radius: 12px;
   background: var(--erp-subtle);
   cursor: pointer;
-  transition: border-color .18s ease, background .18s ease;
+  transition: border-color var(--erp-motion-menu) var(--erp-motion-ease), background-color var(--erp-motion-menu) var(--erp-motion-ease);
 }
 .pdf-dropzone:hover, .pdf-dropzone.dragging {
   border-color: var(--erp-accent);
@@ -382,7 +383,7 @@ onBeforeUnmount(invalidate)
   height: 52px;
   border-radius: 12px;
   background: var(--erp-accent);
-  color: #fff;
+  color: var(--erp-on-accent);
   display: grid;
   place-items: center;
   font-weight: 800;
@@ -410,6 +411,7 @@ onBeforeUnmount(invalidate)
   cursor: pointer;
   display: grid;
   gap: 4px;
+  transition: border-color var(--erp-motion-fast) var(--erp-motion-ease), background-color var(--erp-motion-fast) var(--erp-motion-ease);
 }
 .sens-btn b { font-size: 13px; }
 .sens-btn small { font-size: 11px; color: var(--erp-muted); line-height: 1.45; }
@@ -483,21 +485,28 @@ onBeforeUnmount(invalidate)
   font-size: 11px;
   font-weight: 600;
 }
+.num-cell { font-variant-numeric: tabular-nums; }
 .type-badge.bw { background: var(--erp-subtle); color: var(--erp-muted); }
 .type-badge.color { background: var(--erp-accent-soft); color: var(--erp-accent); }
 
+@media (prefers-reduced-motion: reduce) {
+  .pdf-dropzone, .sens-btn { transition: none; }
+}
+
 @media (max-width: 767.98px) {
   .color-split-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
+  .section-heading button { min-height: 44px; }
   .upload-card, .output-card, .preview-panel { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .pdf-dropzone { flex-direction: column; align-items: flex-start; padding: 18px 16px; gap: 12px; }
   .sens-options { grid-template-columns: 1fr; }
-  .sens-row > .secondary-button { justify-self: stretch; width: 100%; justify-content: center; }
+  .sens-btn { min-height: 44px; }
+  .sens-row > .secondary-button { justify-self: stretch; width: 100%; min-height: 44px; justify-content: center; }
   .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .summary-strip > :first-child { grid-column: 1 / -1; }
   .split-cards { grid-template-columns: 1fr; gap: 12px; }
   .output-actions { width: 100%; }
   .output-actions button, .output-actions a { flex: 1 1 0; justify-content: center; min-height: 44px; text-align: center; text-decoration: none; display: inline-flex; align-items: center; }
   .preview-panel iframe { height: 340px; }
-  .details-head button { width: 100%; justify-content: center; }
+  .details-head button { width: 100%; min-height: 44px; justify-content: center; }
 }
 </style>

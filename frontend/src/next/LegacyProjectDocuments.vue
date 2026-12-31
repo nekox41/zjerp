@@ -12,11 +12,17 @@ onMounted(()=>load(true))
 <template>
 <section class="legacy-documents">
  <h4>旧版历史档案</h4><p>原版报告及项目文件，只读留存，不视为新版审核、签发或交付记录。</p>
- <p v-if="error" role="alert">{{error}}</p><p v-if="!items.length&&!busy">暂无已关联的旧版档案。</p>
- <article v-for="d in items" :key="d.id"><b>{{d.title}}</b><small>{{d.report_no||'无报告编号'}} · {{d.original_created_at||'原日期未记录'}} · {{d.source_table}} #{{d.source_key}}</small><small v-if="d.original_status">原状态：{{d.original_status}}</small><p v-if="d.archive_note">{{d.archive_note}}</p><small v-if="!d.files.length">原件未关联，详见迁移档案。</small><button v-if="permissions.includes('file:read')" v-for="f in d.files" :key="f.file_id" @click="download(f)">{{f.original_name}} · 下载原件</button></article>
- <button v-if="more" :disabled="busy" @click="load()">加载更多</button>
+ <p v-if="error" class="message error" role="alert">{{error}}</p><p v-if="!error&&!items.length&&!busy">暂无已关联的旧版档案。</p>
+ <article v-for="d in items" :key="d.id"><b>{{d.title}}</b><small>{{d.report_no||'无报告编号'}} · {{d.original_created_at||'原日期未记录'}} · {{d.source_table}} #{{d.source_key}}</small><small v-if="d.original_status">原状态：{{d.original_status}}</small><p v-if="d.archive_note">{{d.archive_note}}</p><small v-if="!d.files.length">原件未关联，详见迁移档案。</small><button type="button" class="secondary-button" v-if="permissions.includes('file:read')" v-for="f in d.files" :key="f.file_id" @click="download(f)">{{f.original_name}} · 下载原件</button></article>
+ <button type="button" class="secondary-button" v-if="more" :disabled="busy" @click="load()">加载更多</button>
 </section>
 </template>
 <style scoped>
-.legacy-documents{display:grid;gap:9px;margin-top:16px;padding:12px;border:1px solid var(--erp-border-e3e9f1);border-radius:8px}.legacy-documents h4,.legacy-documents p{margin:0}.legacy-documents p,.legacy-documents small{font-size:12px;color:var(--erp-fg-64748b);line-height:1.6}.legacy-documents article{display:grid;gap:6px;border-top:1px solid var(--erp-border-edf0f5);padding-top:10px}.legacy-documents button{justify-self:start;padding:7px 10px;background:var(--erp-bg-fff);border:1px solid var(--erp-border-dfe6ef);border-radius:6px;color:var(--erp-fg-405675);cursor:pointer;font-size:12px}
+.legacy-documents,.legacy-documents article{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;color:var(--erp-text)}
+.legacy-documents{margin-top:16px}
+.legacy-documents h4,.legacy-documents p{margin:0}
+.legacy-documents p:not(.message),.legacy-documents small{font-size:var(--erp-type-meta);color:var(--erp-muted);line-height:1.6}
+.legacy-documents article{padding:12px;background:var(--erp-surface);border:1px solid var(--erp-border);border-radius:var(--erp-radius-card)}
+.legacy-documents .secondary-button{justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere;min-height:38px}
+@media(max-width:767px){.legacy-documents .secondary-button{min-height:44px}}
 </style>

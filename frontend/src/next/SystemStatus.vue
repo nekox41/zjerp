@@ -10,6 +10,8 @@ const statusData = ref(null)
 const copiedUrl = ref(false)
 const autoRefresh = ref(false)
 let refreshTimer = null
+let copyTimer = null
+let disposed = false
 
 const upnpForm = ref({
   enabled: true,
@@ -155,10 +157,29 @@ async function disableUpnp() {
 async function copyPublicUrl(url) {
   if (!url) return
   try {
-    await navigator.clipboard.writeText(url)
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url)
+    } else {
+      const previous = document.activeElement
+      const field = document.createElement('textarea')
+      field.value = url
+      field.readOnly = true
+      field.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
+      document.body.appendChild(field)
+      try {
+        field.focus()
+        field.select()
+        if (!document.execCommand('copy')) throw new Error('Copy failed')
+      } finally {
+        field.remove()
+        previous?.focus?.({ preventScroll: true })
+      }
+    }
+    if (disposed) return
+    clearTimeout(copyTimer)
     copiedUrl.value = true
     notice.value = '已复制公司 IPv4 访问地址：' + url
-    setTimeout(() => { copiedUrl.value = false }, 2000)
+    copyTimer = setTimeout(() => { copiedUrl.value = false }, 2000)
   } catch {
     error.value = '复制失败，请手动复制：' + url
   }
@@ -177,6 +198,8 @@ function toggleAutoRefresh() {
 
 onMounted(loadStatus)
 onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(copyTimer)
   if (refreshTimer) clearInterval(refreshTimer)
 })
 </script>
@@ -395,7 +418,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.system-status-page { display: grid; gap: 18px; }
+.system-status-page { font-variant-numeric: tabular-nums; display: grid; gap: 18px; }
 .system-status-page h2, .system-status-page h3, .system-status-page h4, .system-status-page p { margin: 0; }
 .head-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .head-actions button.active { border-color: var(--erp-accent); color: var(--erp-accent); background: var(--erp-accent-soft); }
@@ -410,10 +433,10 @@ onBeforeUnmount(() => {
   font-weight: 700;
   white-space: nowrap;
 }
-.status-pill.ok { background: rgba(16, 185, 129, .14); color: #047857; }
+.status-pill.ok { background: var(--erp-success-soft); color: var(--erp-success); }
 .status-pill.info { background: var(--erp-accent-soft); color: var(--erp-accent); }
-.status-pill.warn { background: rgba(245, 158, 11, .14); color: #b45309; }
-.status-pill.danger { background: rgba(239, 68, 68, .14); color: #b91c1c; }
+.status-pill.warn { background: var(--erp-warning-soft); color: var(--erp-warning); }
+.status-pill.danger { background: var(--erp-danger-soft); color: var(--erp-danger); }
 .status-pill.muted { background: var(--erp-subtle); color: var(--erp-muted); }
 
 .kv-grid {
@@ -444,11 +467,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   padding: 12px 16px;
   border-radius: 10px;
-  border: 1px solid rgba(16, 185, 129, .35);
-  background: rgba(16, 185, 129, .08);
+  border: 1px solid var(--erp-success);
+  background: var(--erp-success-soft);
 }
 .public-url-bar small { display: block; font-size: 11px; color: var(--erp-muted); }
-.public-url-bar b { font-size: 14px; color: #047857; }
+.public-url-bar b { font-size: 14px; color: var(--erp-success); }
 
 .upnp-form {
   display: grid;
@@ -460,9 +483,10 @@ onBeforeUnmount(() => {
 }
 .upnp-form label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: var(--erp-muted); }
 .upnp-form input, .upnp-form select {
+  min-height: 38px;
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--erp-border);
+  border: 1px solid var(--erp-control-border);
   border-radius: 8px;
   padding: 9px 11px;
   font: inherit;
@@ -499,12 +523,16 @@ onBeforeUnmount(() => {
 .bar-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; flex-wrap: wrap; }
 .bar-head span { color: var(--erp-muted); }
 .bar-track { height: 7px; border-radius: 999px; background: var(--erp-border); overflow: hidden; }
-.bar-track span { display: block; height: 100%; border-radius: 999px; background: var(--erp-accent); transition: width .25s ease; }
+.bar-track span { display: block; height: 100%; border-radius: 999px; background: var(--erp-accent); transition: width var(--erp-motion-menu) ease; }
+@media (prefers-reduced-motion: reduce) {
+  .bar-track span { transition: none; }
+}
 
 .net-section { display: grid; gap: 10px; }
 .net-section h4 { font-size: 13px; color: var(--erp-text); }
 
 @media (max-width: 767.98px) {
+  .upnp-form input, .upnp-form select { min-height: 44px; }
   .system-status-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
   .status-card { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .head-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

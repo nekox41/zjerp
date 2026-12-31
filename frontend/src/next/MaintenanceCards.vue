@@ -204,7 +204,7 @@ async function change(card,key) {
         <button v-if="manual(c)" type="button" class="secondary-button" :disabled="blocked" @click="choose(c)">替换原件</button>
         <button type="button" class="secondary-button" :disabled="blocked" @click="change(c,'printed')">{{c.printed?'撤销打印登记':'登记已打印'}}</button>
         <button type="button" :class="c.id===activeCard?.id&&!c.sent?'primary-button':'secondary-button'" :disabled="blocked" @click="change(c,'sent')">{{c.sent?'撤销邮寄登记':'登记已邮寄'}}</button>
-        <button type="button" class="secondary-button" :disabled="blocked" @click="change(c)">删除</button>
+        <button type="button" class="secondary-button danger-button" :disabled="blocked" @click="change(c)">删除</button>
       </template>
     </div>
     <details v-if="data.history?.some(h=>h.card_id===c.id)">
@@ -256,12 +256,15 @@ async function change(card,key) {
 .cards,article,.card-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;overflow-wrap:anywhere}
 .cards p,.cards h3,.card-form p{margin:0}
 .cards p,small,.card-form{font-size:13px;line-height:1.6;color:var(--erp-muted)}
+.cards,.card-form,.card-form input{font-variant-numeric:tabular-nums}
+@media(hover:hover){article:hover{border-color:var(--erp-accent)}}
+@media(prefers-reduced-motion:no-preference){article{transition:border-color var(--erp-motion-fast)}}
 article{border:1px solid var(--erp-border);padding:14px;border-radius:12px}
 .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .actions h3{margin-right:auto}
 .card-form input:not([type=checkbox]),select{display:block;width:100%;min-width:0;color:var(--erp-text);background:var(--erp-surface);border:1px solid var(--erp-border);border-radius:8px;padding:10px}
 iframe{display:block;width:100%;height:380px;border:0}
-@media(max-width:767px){.actions button{flex:1 1 auto;min-height:42px}.actions h3{width:100%}iframe{height:260px}}
+@media(max-width:767px){.actions button{flex:1 1 auto;min-height:44px}.actions h3{width:100%}iframe{height:260px}}
 </style>
 
 <style scoped>.card-period{scroll-margin-top:270px;display:grid;gap:10px}.card-period-title{scroll-margin-top:270px;margin:10px 0 0;padding-top:8px;border-top:1px solid var(--erp-border);font-size:14px}@media(max-width:767px){.card-period,.card-period-title{scroll-margin-top:90px}}</style>
