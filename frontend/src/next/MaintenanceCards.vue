@@ -28,7 +28,8 @@ const selected = computed(() => contracts.value.find(c => c.id === form.value.co
 const picker = ref(null), replacing = ref(null), file = ref(null), attach = ref(false)
 const original = computed(() => !!file.value || (manual(editing.value) && !form.value.systems?.trim()))
 const previewed = ref(false), stale = ref(false), localFile = ref('')
-let generation = 0
+let generation = 0, context = 0, contactRequest = 0
+let pickerContext = -1
 function clearPreview() {
   generation++
   previewed.value = false
@@ -44,23 +45,40 @@ function close() {
   localFile.value = ''
   file.value = null
 }
-onBeforeUnmount(close)
+function resetProject() {
+  context++
+  close()
+  busy.value = loadingContacts.value = false
+  error.value = notice.value = refreshError.value = contactError.value = dialogError.value = ''
+  contacts.value = []
+  editing.value = replacing.value = null
+  form.value = {}
+  attach.value = stale.value = false
+}
+watch(endpoint, resetProject)
+onBeforeUnmount(resetProject)
 async function loadContacts() {
-  if (loadingContacts.value) return
+  const ticket = ++contactRequest, scope = context
+  const current = () => ticket === contactRequest && scope === context && opened.value
   loadingContacts.value = true
   contactError.value = ''
-  try { contacts.value = await api('/maintenance/contacts') }
-  catch (e) { contacts.value = []; contactError.value = '联系人加载失败，可手动输入。' + e.message }
-  finally { loadingContacts.value = false }
+  try {
+    const rows = await api('/maintenance/contacts')
+    if (current()) contacts.value = rows
+  } catch {
+    if (current()) contactError.value = '联系人加载失败，可手动输入。'
+  } finally { if (current()) loadingContacts.value = false }
 }
 function choose(card = null) {
+  if (blocked.value) return
+  pickerContext = context
   replacing.value = card
   picker.value.click()
 }
 function picked(event) {
   const f = event.target.files?.[0]
   event.target.value = ''
-  if (!f) return
+  if (!f || pickerContext !== context || blocked.value) return
   if (!/\.pdf$/i.test(f.name) || (f.type && f.type !== 'application/pdf') || !f.size || f.size > 25*1024*1024) {
     error.value = '请选择非空、最大 25MB 的单页 PDF'
     return
@@ -68,11 +86,13 @@ function picked(event) {
   open(replacing.value, f)
 }
 async function open(card = null, upload = null) {
-  if (blocked.value) return
+  if (blocked.value || opened.value) return
+  const scope = context
   busy.value = true
   error.value = notice.value = dialogError.value = ''
   try {
     if (props.prepare) await props.prepare()
+    if (scope !== context) return
     const p = props.project
     if (!p.planned_start || !p.planned_end || p.planned_end < p.planned_start)
       throw new Error('请先在项目工作台填写有效的维保服务起止日期')
@@ -89,17 +109,28 @@ async function open(card = null, upload = null) {
     stale.value = false
     opened.value = true
     void loadContacts()
-  } catch (e) { error.value = e.message }
-  finally { busy.value = false }
+  } catch (e) { if (scope === context) error.value = e.message }
+  finally { if (scope === context) busy.value = false }
 }
 function validate() {
   if (!selected.value) throw new Error('请选择归档合同')
   if (!validPhone(form.value.phone)) throw new Error('请输入有效的手机号、座机或分机')
   if (!original.value && !form.value.systems.trim()) throw new Error('请填写维护保养内容')
 }
+async function download(card) {
+  if (busy.value) return
+  const scope = context
+  busy.value = true
+  error.value = ''
+  try { await downloadFile(card.file_id, card.code+'.pdf') }
+  catch (e) { if (scope === context) error.value = '下载失败，请重试。'+e.message }
+  finally { if (scope === context) busy.value = false }
+}
 async function show(card) {
+  if (busy.value) return
   clearPreview()
   const ticket = generation
+  const scope = context
   busy.value = true
   error.value = dialogError.value = ''
   try {
@@ -110,23 +141,29 @@ async function show(card) {
     previewed.value = true
     stale.value = false
   } catch (e) {
-    if (opened.value) dialogError.value = e.message
-    else error.value = e.message
-  } finally { busy.value = false }
+    if (ticket !== generation) return
+    const message = '预览失败。'+e.message
+    if (opened.value) dialogError.value = message
+    else error.value = message
+  } finally { if (scope === context) busy.value = false }
 }
 async function refresh() {
+  const scope = context
   busy.value = true
-  try { await props.refresh(); refreshError.value = '' }
-  catch (e) { refreshError.value = '列表刷新失败，已完成的操作无需再次提交。' + e.message }
-  finally { busy.value = false }
+  try { await props.refresh(); if (scope === context) refreshError.value = '' }
+  catch (e) { if (scope === context) refreshError.value = '列表刷新失败，已完成的操作无需再次提交。' + e.message }
+  finally { if (scope === context) busy.value = false }
 }
 async function save() {
-  if (busy.value) return
+  if (blocked.value || !opened.value || !canWrite.value) return false
+  const scope = context
   busy.value = true
   dialogError.value = ''
   try {
     validate()
     const f = form.value
+    const extras = attach.value ? [...props.recommended] : []
+    const url = endpoint.value
     let saved
     if (file.value) {
       const body = new FormData()
@@ -141,38 +178,43 @@ async function save() {
       saved = await api(editing.value ? '/maintenance/cards/'+f.cardId : endpoint.value+'/cards',
         {method: editing.value ? 'PUT':'POST',body: JSON.stringify(f)})
     }
+    if (scope !== context) return
     notice.value = '已归档维保卡，编号：' + saved.code + (original.value && !file.value ? '（仅修改登记，原件未变）':'')
     close()
-    if (attach.value) {
+    if (extras.length) {
       const failed = []
-      for (const item of props.recommended) {
+      for (const item of extras) {
+        if (scope !== context) return
         try {
-          await api(endpoint.value+'/materials',{method:'POST',body:JSON.stringify({materialId:item.id,contractId:saved.contract_id})})
+          await api(url+'/materials',{method:'POST',body:JSON.stringify({materialId:item.id,contractId:saved.contract_id})})
         } catch { failed.push(item.name) }
       }
+      if (scope !== context) return
       notice.value += failed.length ? '。未关联资料：'+failed.join('、') : '。已关联附带资料'
     }
     await refresh()
-  } catch (e) { dialogError.value = e.message }
-  finally { busy.value = false }
+  } catch (e) { if (scope === context) dialogError.value = e.message }
+  finally { if (scope === context) busy.value = false }
 }
 async function change(card,key) {
   if (blocked.value || (!key && !confirm('确认永久删除维保卡 '+card.code+' 及其登记历史？'))) return
+  const scope = context
   busy.value = true
   error.value = notice.value = ''
   try {
     const path = '/maintenance/cards/'+card.id
     if (key) await api(path+'/status',{method:'PUT',body:JSON.stringify({fileId:card.file_id,[key]:!card[key]})})
     else await api(path,{method:'DELETE'})
+    if (scope !== context) return
     clearPreview()
     notice.value = (key?'登记已更新：':'已删除：')+card.code
     await refresh()
-  } catch (e) { error.value = e.message }
-  finally { busy.value = false }
+  } catch (e) { if (scope === context) error.value = e.message }
+  finally { if (scope === context) busy.value = false }
 }
 </script>
 <template>
-<section class="cards">
+<section class="cards" :aria-busy="busy">
   <div class="actions">
     <h3>维保卡</h3>
     <template v-if="canWrite">
@@ -187,7 +229,7 @@ async function change(card,key) {
   <p v-if="notice" class="message success" role="status">{{notice}}</p>
   <p v-if="error" class="message error" role="alert">{{error}}</p>
   <div v-if="refreshError" role="alert">{{refreshError}} <button type="button" class="secondary-button" :disabled="busy" @click="refresh">重新读取列表</button></div>
-  <p v-if="data&&!data.cards.length">暂无维保卡生成记录。</p>
+  <p v-if="data&&!data.cards?.length">暂无维保卡记录。{{canWrite&&contracts.length?'可生成维保卡或上传原件。':''}}</p>
   <component :is="group.key==='history'?'details':'section'" v-for="group in groups" :key="group.key" :id="group.key==='history'?'mp-section-history':undefined" class="card-period">
   <component :is="group.key==='history'?'summary':'h4'" class="card-period-title">{{group.title}} <span class="muted">· {{group.records.length}} 份</span></component>
   <p v-if="!group.records.length&&data" class="muted">{{group.key==='current'?'本期尚无维保卡':'暂无其他年度维保卡'}}</p>
@@ -197,7 +239,7 @@ async function change(card,key) {
     <div class="actions">
       <template v-if="canReadFile">
         <button type="button" class="secondary-button" :disabled="busy" @click="show(c)">预览 / 打印</button>
-        <button type="button" class="secondary-button" @click="downloadFile(c.file_id,c.code+'.pdf').catch(e=>error=e.message)">下载</button>
+        <button type="button" class="secondary-button" :disabled="busy" @click="download(c)">下载</button>
       </template>
       <template v-if="canWrite">
         <button type="button" class="secondary-button" :disabled="blocked" @click="open(c)">修改</button>
@@ -214,7 +256,7 @@ async function change(card,key) {
   </article>
   </component>
   <FormDialog :draft="[form,attach]" v-if="opened" auto-open :title="file?(editing?'替换原件':'上传维保卡 PDF'):(editing?'修改维保卡':'生成维保卡')"
-    :steps="file?['核对原件与登记']:['归档合同及电话','维护保养内容']" :busy="busy" :error="dialogError"
+    :steps="file?['核对原件与登记']:['归档合同及电话','维护保养内容']" :busy="busy||disabled" :error="dialogError"
     :save-label="file?(editing?'替换原件':'上传并归档'):editing?(original?'保存登记':'保存并重新生成'):'生成并归档'"
     @clear-error="dialogError=''" @close="close">
     <template #default="{step,finish}">
@@ -262,7 +304,9 @@ async function change(card,key) {
 article{border:1px solid var(--erp-border);padding:14px;border-radius:12px}
 .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .actions h3{margin-right:auto}
-.card-form input:not([type=checkbox]),select{display:block;width:100%;min-width:0;color:var(--erp-text);background:var(--erp-surface);border:1px solid var(--erp-border);border-radius:8px;padding:10px}
+.card-form input:not([type=checkbox]),select{display:block;width:100%;min-width:0;color:var(--erp-text);background:var(--erp-surface);border:1px solid var(--erp-control-border);border-radius:8px;padding:10px}
+.card-form a{color:var(--erp-accent)}
+@media(max-width:767.98px){.cards :is(button,summary),.card-form :is(button,input:not([type=checkbox]),label,a){min-height:44px}.card-form a{display:inline-flex;align-items:center}}
 iframe{display:block;width:100%;height:380px;border:0}
 @media(max-width:767px){.actions button{flex:1 1 auto;min-height:44px}.actions h3{width:100%}iframe{height:260px}}
 </style>

@@ -12,6 +12,8 @@ const autoRefresh = ref(false)
 let refreshTimer = null
 let copyTimer = null
 let disposed = false
+let formDirty = false
+const lifetime = new AbortController()
 
 const upnpForm = ref({
   enabled: true,
@@ -30,7 +32,7 @@ const upnpBadge = computed(() => ({
   disabled: { text: '已停用', cls: 'muted' },
   error: { text: '映射失败', cls: 'danger' },
   idle: { text: '未初始化', cls: 'muted' }
-}[upnpState.value] || { text: upnpState.value, cls: 'muted' }))
+}[upnpState.value] || { text: '状态未知', cls: 'muted' }))
 
 const heapPercent = computed(() => {
   const rt = statusData.value?.runtime
@@ -85,6 +87,7 @@ function formatTime(iso) {
 
 function syncFormFromStatus(u) {
   if (!u) return
+  formDirty = false
   upnpForm.value = {
     enabled: !!u.enabled,
     externalPort: Number(u.externalPort) || 8089,
@@ -96,22 +99,23 @@ function syncFormFromStatus(u) {
 }
 
 async function loadStatus() {
-  if (loading.value) return
+  if (loading.value || upnpBusy.value || disposed) return
   loading.value = true
   error.value = ''
   try {
-    const res = await api('/system/status')
+    const res = await api('/system/status', { signal: lifetime.signal })
+    if (disposed) return
     statusData.value = res
-    syncFormFromStatus(res.upnp)
+    if (!formDirty) syncFormFromStatus(res.upnp)
   } catch (e) {
-    error.value = e.message
+    if (!disposed) error.value = /[一-龥]/.test(e.message) ? e.message : '请求失败，请检查网络并重试'
   } finally {
     loading.value = false
   }
 }
 
 async function applyUpnp() {
-  if (upnpBusy.value) return
+  if (upnpBusy.value || loading.value || disposed) return
   upnpBusy.value = true
   error.value = ''
   notice.value = ''
@@ -127,28 +131,30 @@ async function applyUpnp() {
         description: upnpForm.value.description
       })
     })
+    if (disposed) return
     if (statusData.value) statusData.value.upnp = res
     syncFormFromStatus(res)
     notice.value = res.statusMessage || 'UPnP 映射检查已完成'
   } catch (e) {
-    error.value = e.message
+    if (!disposed) error.value = /[一-龥]/.test(e.message) ? e.message : '请求失败，请检查网络并重试'
   } finally {
     upnpBusy.value = false
   }
 }
 
 async function disableUpnp() {
-  if (upnpBusy.value) return
+  if (upnpBusy.value || loading.value || disposed) return
   upnpBusy.value = true
   error.value = ''
   notice.value = ''
   try {
     const res = await api('/system/upnp/unmap', { method: 'POST' })
+    if (disposed) return
     if (statusData.value) statusData.value.upnp = res
     syncFormFromStatus(res)
     notice.value = res.statusMessage || '已关闭 UPnP 自动端口转发'
   } catch (e) {
-    error.value = e.message
+    if (!disposed) error.value = /[一-龥]/.test(e.message) ? e.message : '请求失败，请检查网络并重试'
   } finally {
     upnpBusy.value = false
   }
@@ -199,6 +205,7 @@ function toggleAutoRefresh() {
 onMounted(loadStatus)
 onBeforeUnmount(() => {
   disposed = true
+  lifetime.abort()
   clearTimeout(copyTimer)
   if (refreshTimer) clearInterval(refreshTimer)
 })
@@ -213,9 +220,9 @@ onBeforeUnmount(() => {
       </div>
       <div class="head-actions">
         <button type="button" class="secondary-button" :class="{ active: autoRefresh }" @click="toggleAutoRefresh">
-          {{ autoRefresh ? '自动刷新中（15s）' : '开启自动刷新' }}
+          {{ autoRefresh ? '自动刷新中（15 秒）' : '开启自动刷新' }}
         </button>
-        <button type="button" class="primary-button" :disabled="loading" @click="loadStatus">
+        <button type="button" class="primary-button" :disabled="loading || upnpBusy" @click="loadStatus">
           {{ loading ? '检测中…' : '刷新全部状态' }}
         </button>
       </div>
@@ -229,7 +236,7 @@ onBeforeUnmount(() => {
       <section class="panel status-card">
         <div class="card-head">
           <div>
-            <span class="eyebrow">UPNP PORT FORWARDING</span>
+            <span class="eyebrow">网络映射</span>
             <h3>UPnP 自动端口转发（公司 IPv4 映射）</h3>
             <p class="muted">{{ statusData.upnp?.statusMessage }}</p>
           </div>
@@ -267,7 +274,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <form class="upnp-form" @submit.prevent="applyUpnp">
+        <form class="upnp-form" @input="formDirty = true" @submit.prevent="applyUpnp">
           <label>
             外部端口（公司 IPv4）
             <input v-model.number="upnpForm.externalPort" type="number" min="1" max="65535" required :disabled="upnpBusy">
@@ -292,10 +299,10 @@ onBeforeUnmount(() => {
             <input v-model.trim="upnpForm.description" maxlength="64" required :disabled="upnpBusy">
           </label>
           <div class="upnp-actions">
-            <button type="submit" class="primary-button" :disabled="upnpBusy">
+            <button type="submit" class="primary-button" :disabled="upnpBusy || loading">
               {{ upnpBusy ? '正在探测网关…' : '立即 UPnP 自动映射' }}
             </button>
-            <button type="button" class="secondary-button" :disabled="upnpBusy" @click="disableUpnp">
+            <button type="button" class="secondary-button" :disabled="upnpBusy || loading" @click="disableUpnp">
               移除映射并停用
             </button>
           </div>
@@ -306,9 +313,9 @@ onBeforeUnmount(() => {
       <section class="panel status-card">
         <div class="card-head">
           <div>
-            <span class="eyebrow">POSTGRESQL DATABASE</span>
+            <span class="eyebrow">数据库监控</span>
             <h3>数据库服务状态</h3>
-            <p class="muted">{{ statusData.database?.version || 'PostgreSQL 17' }}</p>
+            <p class="muted">{{ statusData.database?.version || '版本未知' }}</p>
           </div>
           <span class="status-pill" :class="statusData.database?.status === 'UP' ? 'ok' : 'danger'">
             {{ statusData.database?.status === 'UP' ? `运行正常 · ${statusData.database.latencyMs} ms` : '连接异常' }}
@@ -346,7 +353,7 @@ onBeforeUnmount(() => {
       <section class="panel status-card">
         <div class="card-head">
           <div>
-            <span class="eyebrow">APPLICATION & STORAGE</span>
+            <span class="eyebrow">运行环境</span>
             <h3>应用运行环境、存储与网卡信息</h3>
             <p class="muted">检查时间：{{ formatTime(statusData.checkedAt) }} · 主机名：{{ statusData.runtime?.hostname }}</p>
           </div>
@@ -418,7 +425,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.system-status-page { font-variant-numeric: tabular-nums; display: grid; gap: 18px; }
+.system-status-page { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; display: grid; gap: 18px; }
 .system-status-page h2, .system-status-page h3, .system-status-page h4, .system-status-page p { margin: 0; }
 .head-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .head-actions button.active { border-color: var(--erp-accent); color: var(--erp-accent); background: var(--erp-accent-soft); }
@@ -528,11 +535,11 @@ onBeforeUnmount(() => {
   .bar-track span { transition: none; }
 }
 
-.net-section { display: grid; gap: 10px; }
+.net-section { min-width: 0; grid-template-columns: minmax(0, 1fr); display: grid; gap: 10px; }
 .net-section h4 { font-size: 13px; color: var(--erp-text); }
 
 @media (max-width: 767.98px) {
-  .upnp-form input, .upnp-form select { min-height: 44px; }
+  .system-status-page button, .upnp-form input, .upnp-form select { min-height: 44px; }
   .system-status-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
   .status-card { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .head-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

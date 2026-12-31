@@ -21,7 +21,21 @@ public class InspectionTemplateController {
     private static final String DOCX="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     private long actor(Authentication a){return ((CurrentUser)a.getPrincipal()).id();}
     private Map<String,Object> one(String sql,Object...args){var rows=jdbc.queryForList(sql,args);if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"模板或文件不存在");return rows.get(0);}
-    private String required(Map<String,Object>b,String key,int max){String s=Objects.toString(b.get(key),"").trim();if(s.isEmpty()||s.length()>max)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,key+" 无效");return s;}
+    private String required(Map<String,Object>b,String key,int max){
+        String value=b.get(key) instanceof String s?s.strip():"";
+        if(value.isEmpty()||value.length()>max||value.indexOf(0)>=0){
+            String label=switch(key){case "kind"->"模板类型";case "system"->"消防系统名称";default->"模板名称";};
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,label+"无效");
+        }
+        return value;
+    }
+    private String notes(Map<String,Object> body){
+        Object raw=body.get("notes");
+        if(raw==null)return "";
+        if(!(raw instanceof String text)||text.indexOf(0)>=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"模板备注无效");
+        if(text.length()>1000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"备注过长");
+        return text;
+    }
     private long fileId(Object raw){try{long id=Long.parseLong(raw.toString());if(id>0)return id;}catch(RuntimeException ignored){}throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"文件ID无效");}
     @GetMapping
     @PreAuthorize("hasAuthority('report:read') or hasAuthority('report:template:write')")
@@ -43,7 +57,7 @@ public class InspectionTemplateController {
         String system="system".equals(kind)?required(b,"system",80):"";
         if(system.contains("{{")||system.contains("}}")||system.contains("[")||system.contains("]")||system.equals("现场检测照片")||system.chars().anyMatch(Character::isISOControl))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"消防系统名称无效");
         if(!Boolean.TRUE.equals(b.get("cleanConfirmed")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请确认模板已清除旧项目、检测结果、照片、签署及其他不应复用的信息");
-        String notes=Objects.toString(b.get("notes"),"");if(notes.length()>1000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"备注过长");
+        String notes=notes(b);
         var f=one("SELECT * FROM erp_file_object WHERE id=?",fileId(b.get("fileId")));
         if(!(f.get("uploaded_by") instanceof Number owner)||owner.longValue()!=actor(a)||!DOCX.equals(f.get("media_type")))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"请上传自己的 DOCX 模板");
         var path=storage.resolve(f.get("storage_key").toString());
@@ -52,7 +66,11 @@ public class InspectionTemplateController {
         byte[] bytes=Files.readAllBytes(path);
         String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         if(!hash.equals(f.get("sha256")))throw new ResponseStatusException(HttpStatus.CONFLICT,"模板原件校验失败");
-        var info=InspectionTemplateComposer.inspect(bytes,"base".equals(kind));
+        InspectionTemplateComposer.Info info;
+        try{info=InspectionTemplateComposer.inspect(bytes,"base".equals(kind));}
+        catch(org.xml.sax.SAXException|java.io.IOException e){
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无法解析 DOCX 模板，请检查文件内容",e);
+        }
         // Serialize template revision allocation with an existing stable row; never replace an old revision.
         jdbc.queryForObject("SELECT id FROM erp_permission WHERE code='report:template:write' FOR UPDATE",Long.class);
         int next=jdbc.queryForObject("SELECT COALESCE(MAX(revision_no),0)+1 FROM erp_inspection_template WHERE template_kind=? AND system_name=? AND template_name=?",Integer.class,kind,system,name);
@@ -64,8 +82,7 @@ public class InspectionTemplateController {
     @PostMapping("/starter")
     @PreAuthorize("hasAuthority('report:template:write') and hasAuthority('file:upload')") @Transactional(rollbackFor=Exception.class)
     public Map<String,Object> createStarter(@RequestBody Map<String,Object>b,Authentication a)throws Exception{
-        String name=required(b,"name",150),notes=Objects.toString(b.get("notes"),"");
-        if(notes.length()>1000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"备注过长");
+        String name=required(b,"name",150),notes=notes(b);
         if(!Boolean.TRUE.equals(b.get("confirmed")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请确认该基础模板仅为空白起点，需公司实际版式验收");
         if(!(b.get("sections") instanceof List<?> list)||list.size()>4||list.stream().anyMatch(x->!(x instanceof String)||!InspectionBaseStarter.OPTIONAL.contains(x)))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"公共模板可选分区无效");
         Set<String> sections=new HashSet<>();for(Object x:list)sections.add(x.toString());
@@ -86,7 +103,7 @@ public class InspectionTemplateController {
     @PreAuthorize("hasAuthority('report:template:write')") @Transactional
     public Map<String,Object> active(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         one("SELECT id FROM erp_inspection_template WHERE id=? FOR UPDATE",id);
-        if(!(b.get("active") instanceof Boolean value))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"active 必须为布尔值");
+        if(!(b.get("active") instanceof Boolean value))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"启用状态必须为布尔值");
         jdbc.update("UPDATE erp_inspection_template SET active=? WHERE id=?",value,id);
         return Map.of("id",id,"active",value);
     }

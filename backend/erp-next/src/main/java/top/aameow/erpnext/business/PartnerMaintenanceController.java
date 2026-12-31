@@ -18,9 +18,9 @@ public class PartnerMaintenanceController {
     private final JdbcTemplate jdbc;
     public PartnerMaintenanceController(JdbcTemplate jdbc){this.jdbc=jdbc;}
     private long actor(Authentication a){return ((CurrentUser)a.getPrincipal()).id();}
-    private String req(Map<String,Object>b,String k){Object v=b.get(k);if(v==null||v.toString().isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,k+" 不能为空");return v.toString().trim();}
+    private String req(Map<String,Object>b,String k){Object v=b.get(k);if(v==null||v.toString().isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,k+" 不能为空");return v.toString().strip();}
     private Map<String,Object> one(String sql,Object...args){List<Map<String,Object>> r=jdbc.queryForList(sql,args);if(r.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"记录不存在");return r.get(0);}
-    private Long opt(Map<String,Object>b,String k){Object v=b.get(k);return v==null||v.toString().isBlank()?null:Long.valueOf(v.toString());}
+    private Long opt(Map<String,Object>b,String k){Object v=b.get(k);return v==null||v.toString().isBlank()?null:BusinessInput.id(v);}
 
     @GetMapping("/partners") @PreAuthorize("hasAuthority('partner:read')")
     public List<Map<String,Object>> partners(@RequestParam(defaultValue="") String q) {
@@ -32,7 +32,7 @@ public class PartnerMaintenanceController {
         return partnersQuery(q).page(jdbc,page,pageSize);
     }
     private DirectoryQuery partnersQuery(String q) {
-        String keyword=q==null?"":q.trim();
+        String keyword=DirectoryQuery.keyword(q);
         if(keyword.matches("#[0-9]+")){
             // Only the explicit # prefix triggers ID mode; numeric names/phones stay text searches.
             long id;
@@ -52,6 +52,7 @@ public class PartnerMaintenanceController {
     }
     @PostMapping("/partners") @PreAuthorize("hasAuthority('partner:write')") @Transactional
     public Map<String,Object> createPartner(@RequestBody Map<String,Object>b){
+        BusinessInput.checkText(b);
         String name=req(b,"name");
         String contact=optional(b,"contact"),region=optional(b,"region");
         validatePartnerFields(name,contact,region);
@@ -61,6 +62,7 @@ public class PartnerMaintenanceController {
     }
     @PutMapping("/partners/{id}") @PreAuthorize("hasAuthority('partner:write')") @Transactional
     public Map<String,Object> updatePartner(@PathVariable long id,@RequestBody Map<String,Object>b){
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_partner WHERE id=?",id);
         String name=req(b,"name");
         String contact=optional(b,"contact"),region=optional(b,"region");
@@ -140,7 +142,7 @@ public class PartnerMaintenanceController {
     private String optional(Map<String,Object>b,String key){
         Object value=b.get(key);
         if(value==null)return null;
-        String text=value.toString().trim();
+        String text=value.toString().strip();
         return text.isEmpty()?null:text;
     }
     private void validatePartnerFields(String name,String contact,String region){
@@ -150,9 +152,12 @@ public class PartnerMaintenanceController {
     }
     @PostMapping("/contracts/{id}/partners") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> linkPartner(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        one("SELECT id FROM erp_contract WHERE id=? AND cancelled_at IS NULL FOR UPDATE",id);long partner=Long.parseLong(req(b,"partnerId"));one("SELECT id FROM erp_partner WHERE id=?",partner);
-        java.math.BigDecimal share=new java.math.BigDecimal(req(b,"sharePercent"));
+        BusinessInput.checkText(b);
+        long partner=BusinessInput.id(req(b,"partnerId"));
+        java.math.BigDecimal share=BusinessInput.decimal(req(b,"sharePercent"),3);
         if(share.signum()<0||share.compareTo(java.math.BigDecimal.valueOf(100))>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"分成比例必须在 0 到 100 之间");
+        one("SELECT id FROM erp_contract WHERE id=? AND cancelled_at IS NULL FOR UPDATE",id);
+        one("SELECT id FROM erp_partner WHERE id=? FOR KEY SHARE",partner);
         java.math.BigDecimal existing=jdbc.queryForObject("SELECT COALESCE(SUM(share_percent),0) FROM erp_contract_partner WHERE contract_id=? AND partner_id<>?",java.math.BigDecimal.class,id,partner);
         if(existing.add(share).compareTo(java.math.BigDecimal.valueOf(100))>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"该合同合作方分成比例合计不能超过 100%");
         jdbc.update("INSERT INTO erp_contract_partner(contract_id,partner_id,share_percent,notes) VALUES(?,?,?,?) ON CONFLICT (contract_id,partner_id) DO UPDATE SET share_percent=EXCLUDED.share_percent,notes=EXCLUDED.notes",id,partner,share,b.get("notes"));
@@ -181,7 +186,8 @@ public class PartnerMaintenanceController {
     }
     @PostMapping("/contracts/{id}/projects") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> linkProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",id);long project=Long.parseLong(req(b,"projectId"));
+        BusinessInput.checkText(b);
+        Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",id);long project=BusinessInput.id(req(b,"projectId"));
         Map<String,Object> p=one("SELECT id,customer_id,contract_id,service_type FROM erp_project WHERE id=? FOR UPDATE",project);
         if(!Objects.equals(c.get("customer_id"),p.get("customer_id")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同与项目必须属于同一客户");
         String type=b.get("relationType")==null?"service":b.get("relationType").toString();
@@ -226,8 +232,9 @@ public class PartnerMaintenanceController {
     }
     @PutMapping("/projects/{id}/leadership") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> leadership(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_project WHERE id=?",id);
-        long manager=Long.parseLong(req(b,"managerEmployeeId")),technical=Long.parseLong(req(b,"technicalLeadEmployeeId"));
+        long manager=BusinessInput.id(req(b,"managerEmployeeId")),technical=BusinessInput.id(req(b,"technicalLeadEmployeeId"));
         if(manager==technical)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
         validateEngineer(manager);validateEngineer(technical);
         jdbc.update("UPDATE erp_project SET manager_employee_id=?,technical_lead_employee_id=? WHERE id=?",manager,technical,id);
@@ -245,10 +252,13 @@ public class PartnerMaintenanceController {
     @PreAuthorize("hasAuthority('contract:write') and hasAuthority('maintenance:write')")
     @Transactional
     public Map<String,Object> renewMaintenance(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        Map<String,Object> project=one("SELECT id,customer_id FROM erp_project WHERE id=?",id);
+        BusinessInput.checkText(b);
+        var fileIds=BusinessInput.files(b,a);
+        var amount=BusinessInput.decimal(Objects.toString(b.get("amount"),"0"),16);
+        Map<String,Object> project=one("SELECT id,customer_id FROM erp_project WHERE id=? AND service_type='maintenance' FOR UPDATE",id);
         Integer previous=jdbc.queryForObject("""
             SELECT COUNT(*) FROM erp_contract_project cp JOIN erp_contract c ON c.id=cp.contract_id
-            WHERE cp.project_id=? AND c.service_type='maintenance'
+            WHERE cp.project_id=? AND (c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance'))
             """,Integer.class,id);
         if(previous==null||previous==0)
             throw new ResponseStatusException(HttpStatus.CONFLICT,"此项目尚无维保合同，首次签约请使用普通合同流程");
@@ -259,23 +269,12 @@ public class PartnerMaintenanceController {
         Object externalValue=b.get("externalContractNo");
         String externalNo=externalValue==null||externalValue.toString().isBlank()?null:externalValue.toString().trim();
         if(externalNo!=null&&externalNo.length()>160)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"外部合同编号不能超过160个字符");
-        java.math.BigDecimal amount;
-        try{amount=new java.math.BigDecimal(Objects.toString(b.get("amount"),"0"));}
-        catch(NumberFormatException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额格式错误");}
-        if(amount.signum()<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额不能为负数");
         jdbc.update("""
             INSERT INTO erp_contract(contract_no,external_contract_no,title,customer_id,contract_type,service_type,amount,currency,status,notes,signing_source,partner_share_percent)
             VALUES(?,?,?,?,'renewal','maintenance',?,'CNY','active',?,'direct',0)
             """,contractNo,externalNo,title,project.get("customer_id"),amount,b.get("notes"));
         long contractId=jdbc.queryForObject("SELECT lastval()",Long.class);
-        Object rawFiles=b.get("fileIds");
-        LinkedHashSet<Long> fileIds=new LinkedHashSet<>();
-        if(rawFiles instanceof Collection<?> collection){
-            for(Object value:collection)if(value!=null&&!value.toString().isBlank())fileIds.add(Long.valueOf(value.toString()));
-        }
         if(!fileIds.isEmpty()){
-            if(a.getAuthorities().stream().noneMatch(x->x.getAuthority().equals("file:upload")))
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"没有上传合同文件权限");
             for(Long fileId:fileIds){
                 Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=? FOR UPDATE",fileId);
                 if(!(f.get("uploaded_by") instanceof Number owner)||owner.longValue()!=actor(a))
@@ -296,24 +295,26 @@ public class PartnerMaintenanceController {
         state=new LinkedHashMap<>(state);
         state.put("visits",jdbc.queryForList("SELECT v.*,c.contract_no,(SELECT string_agg(e.full_name, '、' ORDER BY e.full_name) FROM erp_maintenance_visit_staff vs JOIN erp_employee e ON e.id=vs.employee_id WHERE vs.visit_id=v.id) staff_names FROM erp_maintenance_visit v LEFT JOIN erp_contract c ON c.id=v.contract_id WHERE v.project_id=? ORDER BY v.visit_date DESC",id));
         state.put("contractHistory",jdbc.queryForList("""
-            SELECT c.id,c.contract_no,c.title,
+            SELECT c.id,c.contract_no,c.title,c.amount,cp.relation_type,
                    s.honeybee_contract_uploaded,s.honeybee_project_created,s.project_materials_completed,s.public_card_status,s.notes,
                    s.updated_at state_updated_at
             FROM erp_contract_project cp JOIN erp_contract c ON c.id=cp.contract_id
             LEFT JOIN erp_maintenance_contract_state s ON s.contract_id=cp.contract_id AND s.project_id=cp.project_id
-            WHERE cp.project_id=? AND c.service_type='maintenance' ORDER BY c.signed_on DESC,c.id DESC
+            WHERE cp.project_id=? AND (c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance'))
+            ORDER BY c.signed_on DESC,c.id DESC
             """,id));
         return state;
     }
     @PutMapping("/projects/{id}/maintenance") @PreAuthorize("hasAuthority('maintenance:write')") @Transactional
     public Map<String,Object> updateMaintenance(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        one("SELECT id FROM erp_project WHERE id=? FOR UPDATE",id);
+        BusinessInput.checkText(b);
+        one("SELECT id FROM erp_project WHERE id=? AND service_type='maintenance' FOR UPDATE",id);
         Map<String,Object> projectState=jdbc.queryForList("SELECT * FROM erp_maintenance_project WHERE project_id=?",id)
             .stream().findFirst().orElse(Map.of());
         Long oldCurrent=opt(projectState,"current_contract_id");
         Long current=b.containsKey("currentContractId")?opt(b,"currentContractId"):oldCurrent;
         if(current!=null){
-            one("SELECT c.id FROM erp_contract c JOIN erp_contract_project cp ON cp.contract_id=c.id WHERE c.id=? AND cp.project_id=? AND c.service_type='maintenance'",current,id);
+            one("SELECT c.id FROM erp_contract c JOIN erp_contract_project cp ON cp.contract_id=c.id WHERE c.id=? AND cp.project_id=? AND c.cancelled_at IS NULL AND (c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance'))",current,id);
         }
         // The state of an unselected annual contract must never be copied from the previous year.
         Map<String,Object> previous=current==null
@@ -345,12 +346,18 @@ public class PartnerMaintenanceController {
     }
     @PostMapping("/projects/{id}/maintenance-visits") @PreAuthorize("hasAuthority('maintenance:write')") @Transactional
     public Map<String,Object> addMaintenanceVisit(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        one("SELECT id FROM erp_project WHERE id=?",id);Long contract=opt(b,"contractId");
-        if(contract!=null)one("SELECT c.id FROM erp_contract c JOIN erp_contract_project cp ON cp.contract_id=c.id WHERE c.id=? AND cp.project_id=? AND c.service_type='maintenance'",contract,id);
-        jdbc.update("INSERT INTO erp_maintenance_visit(project_id,contract_id,visit_date,notes,created_by) VALUES(?,?,?,?,?)",id,contract,req(b,"visitDate"),b.get("notes"),actor(a));
+        BusinessInput.checkText(b);
+        var staff=BusinessInput.ids(b.get("employeeIds"));
+        java.time.LocalDate date;
+        try{date=BusinessInput.date(req(b,"visitDate"));}
+        catch(java.time.format.DateTimeParseException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"到访日期无效");}
+        Long contract=opt(b,"contractId");
+        if(contract!=null)one("SELECT id FROM erp_contract WHERE id=? AND cancelled_at IS NULL FOR SHARE",contract);
+        one("SELECT id FROM erp_project WHERE id=? AND service_type='maintenance' FOR UPDATE",id);
+        if(contract!=null)one("SELECT c.id FROM erp_contract c JOIN erp_contract_project cp ON cp.contract_id=c.id WHERE c.id=? AND cp.project_id=? AND c.cancelled_at IS NULL AND (c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance'))",contract,id);
+        jdbc.update("INSERT INTO erp_maintenance_visit(project_id,contract_id,visit_date,notes,created_by) VALUES(?,?,?,?,?)",id,contract,date,b.get("notes"),actor(a));
         long visit=jdbc.queryForObject("SELECT lastval()",Long.class);
-        Object staff=b.get("employeeIds");
-        if(staff instanceof List<?> ids)for(Object value:ids){long employee=Long.parseLong(value.toString());one("SELECT id FROM erp_employee WHERE id=?",employee);jdbc.update("INSERT INTO erp_maintenance_visit_staff(visit_id,employee_id) VALUES(?,?)",visit,employee);}
+        for(long employee:staff){one("SELECT id FROM erp_employee WHERE id=?",employee);jdbc.update("INSERT INTO erp_maintenance_visit_staff(visit_id,employee_id) VALUES(?,?)",visit,employee);}
         
         return one("SELECT * FROM erp_maintenance_visit WHERE id=?",visit);
     }
@@ -366,14 +373,19 @@ public class PartnerMaintenanceController {
 
     @PostMapping("/contracts/{id}/files") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> addContractFile(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        one("SELECT id FROM erp_contract WHERE id=? AND cancelled_at IS NULL FOR UPDATE",id);long file=Long.parseLong(req(b,"fileId"));
-        Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=?",file);
+        BusinessInput.checkText(b);
+        long file=BusinessInput.id(req(b,"fileId"));
+        BusinessInput.requireUpload(a);
+        one("SELECT id FROM erp_contract WHERE id=? AND cancelled_at IS NULL FOR UPDATE",id);
+        Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=? FOR UPDATE",file);
         if(!(f.get("uploaded_by") instanceof Number uploader)||uploader.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能关联自己上传的文件");
         String type=b.get("fileType")==null?"contract":b.get("fileType").toString();
         if(!Set.of("contract","maintenance_card","project_material","other").contains(type))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效合同文件类型");
         jdbc.update("INSERT INTO erp_contract_file(contract_id,file_id,file_type,title,created_by) VALUES(?,?,?,?,?)",id,file,type,b.get("title"),actor(a));
         long record=jdbc.queryForObject("SELECT lastval()",Long.class);
-        if("contract".equals(type))ContractProjectCreation.createIfUnlinked(jdbc,id,actor(a));
+        if("contract".equals(type) && Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT blank_batch IS NULL OR blank_returned_at IS NOT NULL FROM erp_contract WHERE id=?",Boolean.class,id)))
+            ContractProjectCreation.createIfUnlinked(jdbc,id,actor(a));
         return one("SELECT cf.*,f.original_name FROM erp_contract_file cf JOIN erp_file_object f ON f.id=cf.file_id WHERE cf.id=?",record);
     }
 }

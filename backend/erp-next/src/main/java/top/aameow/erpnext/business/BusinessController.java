@@ -107,9 +107,9 @@ public class BusinessController {
         return stats;
     }
     private String required(Map<String,Object> b,String key) {
-        Object v=b.get(key); if(v==null || v.toString().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,key+" 不能为空"); return v.toString().trim();
+        Object v=b.get(key); if(v==null || v.toString().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,key+" 不能为空"); return v.toString().strip();
     }
-    private Long optionalLong(Map<String,Object>b,String k) { Object v=b.get(k); return v==null||v.toString().isBlank()?null:Long.valueOf(v.toString()); }
+    private Long optionalLong(Map<String,Object>b,String k) { Object v=b.get(k); return v==null||v.toString().isBlank()?null:BusinessInput.id(v); }
     private Map<String,Object> one(String sql,Object... args) {
         List<Map<String,Object>> rows=jdbc.queryForList(sql,args);
         if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"记录不存在");
@@ -131,6 +131,7 @@ public class BusinessController {
     }
     @PostMapping("/organizations") @PreAuthorize("hasAuthority('organization:write')") @Transactional
     public Map<String,Object> createOrganization(@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         String name=required(b,"name"); Long parent=optionalLong(b,"parentId");
         if(parent!=null) one("SELECT id FROM erp_organization WHERE id=?",parent);
         jdbc.update("INSERT INTO erp_organization(name,parent_id,status) VALUES(?,?,?)",name,parent,"active");
@@ -140,6 +141,7 @@ public class BusinessController {
 
     @PutMapping("/organizations/{id}") @PreAuthorize("hasAuthority('organization:write')") @Transactional
     public Map<String,Object> updateOrganization(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_organization WHERE id=?",id);
         Long parent=optionalLong(b,"parentId");
         if(parent!=null) { if(parent==id) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"部门不能设为自身上级"); one("SELECT id FROM erp_organization WHERE id=?",parent); }
@@ -157,14 +159,14 @@ public class BusinessController {
         return customersQuery(q, status).page(jdbc,page,pageSize);
     }
     private DirectoryQuery customersQuery(String q,String status) {
-        String term="%"+q.trim()+"%";
+        String term="%"+DirectoryQuery.keyword(q)+"%";
         return new DirectoryQuery("""
           SELECT c.*,e.full_name owner_name,(SELECT COUNT(*) FROM erp_customer_contact cc WHERE cc.customer_id=c.id) contact_count,
                  (SELECT COUNT(*) FROM erp_contract ct WHERE ct.customer_id=c.id) contract_count
           FROM erp_customer c LEFT JOIN erp_employee e ON e.id=c.owner_employee_id
           WHERE (?='' OR c.name ILIKE ? OR c.customer_code ILIKE ? OR c.credit_code ILIKE ?)
             AND (?='' OR c.status=?)
-          ""","c.id DESC",q.trim(),term,term,term,status,status);
+          ""","c.id DESC",DirectoryQuery.keyword(q),term,term,term,status,status);
     }
     @GetMapping("/customers/{id}") @PreAuthorize("hasAuthority('customer:read')")
     public Map<String,Object> customer(@PathVariable long id) {
@@ -175,6 +177,7 @@ public class BusinessController {
     }
     @PostMapping("/customers") @PreAuthorize("hasAuthority('customer:write')") @Transactional
     public Map<String,Object> createCustomer(@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         String name=required(b,"name"); Long owner=optionalLong(b,"ownerEmployeeId");
         if(owner!=null) one("SELECT id FROM erp_employee WHERE id=?",owner);
         jdbc.update("""
@@ -186,6 +189,7 @@ public class BusinessController {
     }
     @PutMapping("/customers/{id}") @PreAuthorize("hasAuthority('customer:write')") @Transactional
     public Map<String,Object> updateCustomer(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_customer WHERE id=?",id);
         Long owner=optionalLong(b,"ownerEmployeeId");
         if(b.containsKey("ownerEmployeeId")&&owner!=null) one("SELECT id FROM erp_employee WHERE id=?",owner);
@@ -200,6 +204,7 @@ public class BusinessController {
     public List<Map<String,Object>> contacts(@PathVariable long id) { one("SELECT id FROM erp_customer WHERE id=?",id); return jdbc.queryForList("SELECT * FROM erp_customer_contact WHERE customer_id=? ORDER BY is_primary DESC,id",id); }
     @PostMapping("/customers/{id}/contacts") @PreAuthorize("hasAuthority('customer:write')") @Transactional
     public Map<String,Object> addContact(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_customer WHERE id=?",id); String name=required(b,"name");
         boolean primary=Boolean.parseBoolean(val(b,"isPrimary","false"));
         if(primary) jdbc.update("UPDATE erp_customer_contact SET is_primary=FALSE WHERE customer_id=?",id);
@@ -210,6 +215,7 @@ public class BusinessController {
     }
     @PutMapping("/contacts/{id}") @PreAuthorize("hasAuthority('customer:write')") @Transactional
     public Map<String,Object> updateContact(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         Map<String,Object> existing=one("SELECT id,customer_id FROM erp_customer_contact WHERE id=?",id);
         if(b.containsKey("name")) required(b,"name");
         if(b.containsKey("isPrimary") && !(b.get("isPrimary") instanceof Boolean))
@@ -228,32 +234,62 @@ public class BusinessController {
         jdbc.update("DELETE FROM erp_customer_contact WHERE id=?",id); 
     }
 
+    @PreAuthorize("hasAuthority('contract:read')")
+    public List<Map<String,Object>> contracts(String q,String status,String serviceType) {
+        return contracts(q,status,serviceType,"");
+    }
+    @PreAuthorize("hasAuthority('contract:read')")
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> contractsPage(String q,String status,String serviceType,int page,int pageSize) {
+        return contractsPage(q,status,serviceType,"",page,pageSize);
+    }
+
     @GetMapping("/contracts") @PreAuthorize("hasAuthority('contract:read')")
     public List<Map<String,Object>> contracts(@RequestParam(defaultValue="") String q,
                                                @RequestParam(defaultValue="") String status,
-                                               @RequestParam(defaultValue="") String serviceType) {
-        return contractsQuery(q, status, serviceType).candidates(jdbc);
+                                               @RequestParam(defaultValue="") String serviceType,
+                                               @RequestParam(defaultValue="") String attachment) {
+        return contractsQuery(q, status, serviceType, attachment).candidates(jdbc);
     }
     @GetMapping("/contracts/page") @PreAuthorize("hasAuthority('contract:read')")
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> contractsPage(@RequestParam(defaultValue="") String q,
                                                @RequestParam(defaultValue="") String status,
-                                               @RequestParam(defaultValue="") String serviceType, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
-        return contractsQuery(q, status, serviceType).page(jdbc,page,pageSize);
+                                               @RequestParam(defaultValue="") String serviceType,
+                                               @RequestParam(defaultValue="") String attachment, @RequestParam(defaultValue="1") int page,@RequestParam(defaultValue="20") int pageSize) {
+        return contractsQuery(q, status, serviceType, attachment).page(jdbc,page,pageSize);
     }
     private DirectoryQuery contractsQuery(String q,
                                                String status,
-                                               String serviceType) {
+                                               String serviceType,String attachment) {
+        String filter=switch(attachment) {
+            case "" -> "";
+            case "missing","present" -> " AND ct.cancelled_at IS NULL AND (ct.blank_batch IS NULL OR ct.blank_returned_at IS NOT NULL) AND files.file_count"
+                + ("missing".equals(attachment)?"=0":">0");
+            case "pending_blank" -> " AND ct.cancelled_at IS NULL AND ct.blank_batch IS NOT NULL AND ct.blank_returned_at IS NULL";
+            case "cancelled" -> " AND ct.cancelled_at IS NOT NULL";
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"附件状态筛选无效");
+        };
         if(!serviceType.isBlank()) ContractProjectCreation.requireType(serviceType);
-        String keyword=q==null?"":q.trim();
+        String keyword=DirectoryQuery.keyword(q);
         return new DirectoryQuery("""
           SELECT ct.*,c.name customer_name,e.full_name owner_name,
                  COALESCE((SELECT string_agg(p.name,'、' ORDER BY p.name)
                            FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id
                            WHERE cp.contract_id=ct.id),'公司自主签订') intermediary_names,
-                 (SELECT COUNT(*) FROM erp_contract_file cf WHERE cf.contract_id=ct.id AND %s) file_count,
+                 files.file_count,linked.project_count,linked.project_nos,
                  (SELECT string_agg(cs.service_type, ',' ORDER BY cs.service_type) FROM erp_contract_service cs WHERE cs.contract_id=ct.id) service_types
           FROM erp_contract ct
+          CROSS JOIN LATERAL (
+            SELECT count(*) file_count FROM erp_contract_file cf WHERE cf.contract_id=ct.id AND %s
+          ) files
+          CROSS JOIN LATERAL (
+            SELECT count(*)::integer project_count,string_agg(p.project_no,' / ' ORDER BY p.id) project_nos
+            FROM erp_project p WHERE p.id IN (
+              SELECT project_id FROM erp_contract_project WHERE contract_id=ct.id
+              UNION SELECT id FROM erp_project WHERE contract_id=ct.id
+            )
+          ) linked
           LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id
           WHERE (CAST(? AS TEXT)='' OR ct.title ILIKE CONCAT('%',CAST(? AS TEXT),'%')
                  OR ct.contract_no ILIKE CONCAT('%',CAST(? AS TEXT),'%')
@@ -262,12 +298,12 @@ public class BusinessController {
             AND (CAST(? AS TEXT)='' OR ct.status=CAST(? AS TEXT))
             AND (CAST(? AS TEXT)='' OR EXISTS (SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=ct.id AND cs.service_type=CAST(? AS TEXT)))
 
-          """.replace("%s", CONTRACT_ATTACHMENT),"ct.id DESC",keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
+          """.replace("%s", CONTRACT_ATTACHMENT)+filter,"ct.id DESC",keyword,keyword,keyword,keyword,keyword,status,status,serviceType,serviceType);
     }
     private void validateContractFields(Map<String,Object> b,Map<String,Object> current){
         try{
             java.math.BigDecimal amount=new BigDecimal(Objects.toString(b.get("amount"),Objects.toString(current.get("amount"),"0")));
-            if(amount.signum()<0||amount.scale()>2||amount.precision()-amount.scale()>16)
+            if(amount.signum()<0||amount.scale()>2||(long)amount.precision()-amount.scale()>16)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额必须为非负金额，最多两位小数");
         }catch(NumberFormatException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同金额格式错误");}
         Object external=b.get("externalContractNo");
@@ -278,17 +314,27 @@ public class BusinessController {
     private java.time.LocalDate contractDate(Map<String,Object>b,Map<String,Object>current,String key,String column){
         Object value=b.containsKey(key)?b.get(key):current.get(column);
         if(value==null||value.toString().isBlank())return null;
-        try{return java.time.LocalDate.parse(value.toString());}
+        try{return BusinessInput.date(value.toString());}
         catch(java.time.format.DateTimeParseException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"合同日期格式错误："+key);}
     }
 
     @PostMapping("/contracts") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> createContract(@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
+        var files=BusinessInput.files(b,a);
+        Set<Long> links=BusinessInput.ids(b.get("existingProjectIds"));
+        Long partnerId=optionalLong(b,"partnerId");
+        if(partnerId!=null&&!hasAuthority(a,"partner:read"))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无权选择中间人");
         validateContractFields(b,Map.of());
         List<String> serviceTypes=readContractServiceTypes(b);
         String serviceType=serviceTypes.size()>1?"comprehensive":serviceTypes.get(0);
-        String reservationId=required(b,"numberReservationId");
-        String no=BusinessNumberPool.lock(jdbc,reservationId,serviceType,"contract",actor(a)).number(), title=required(b,"title");
+        String manual=optionalText(b,"manualContractNo");
+        String reservationId=manual==null?required(b,"numberReservationId"):optionalText(b,"numberReservationId");
+        String title=required(b,"title");
+        if(manual!=null && reservationId!=null) BusinessNumberPool.release(jdbc,reservationId,actor(a));
+        String no=manual==null?BusinessNumberPool.lock(jdbc,reservationId,serviceType,"contract",actor(a)).number()
+            :BusinessNumberPool.prepareManual(jdbc,manual,"contract",null,null);
         Long customer=optionalLong(b,"customerId"), owner=optionalLong(b,"ownerEmployeeId");
         if(customer!=null) one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
         if(owner!=null) one("SELECT id FROM erp_employee WHERE id=?",owner);
@@ -301,19 +347,14 @@ public class BusinessController {
           """,no,externalNo,title,customer,b.get("contractType"),serviceType,amount,val(b,"currency","CNY"),"active",owner,b.get("notes"));
         long id=jdbc.queryForObject("SELECT lastval()",Long.class);
         for(String type:serviceTypes)jdbc.update("INSERT INTO erp_contract_service(contract_id,service_type) VALUES(?,?)",id,type);
-        Long partnerId=optionalLong(b,"partnerId");
         if(partnerId!=null){
             one("SELECT id FROM erp_partner WHERE id=?",partnerId);
             jdbc.update("INSERT INTO erp_contract_partner(contract_id,partner_id,share_percent) VALUES(?,?,0) ON CONFLICT (contract_id,partner_id) DO NOTHING",id,partnerId);
             jdbc.update("UPDATE erp_contract SET signing_source='partner',partner_share_percent=0 WHERE id=?",id);
         }
-        attachFiles(id,b,a);
-        Set<Long> links=new TreeSet<>();
+        attachFiles(id,files,a);
         Long legacy=optionalLong(b,"existingProjectId");
         if(legacy!=null) links.add(legacy);
-        if(b.get("existingProjectIds") instanceof Collection<?> values){
-            for(Object value:values) links.add(Long.valueOf(String.valueOf(value)));
-        }
         Set<String> linkedTypes=new HashSet<>();
         for(Long existing:links){
             Map<String,Object> project=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",existing);
@@ -333,25 +374,20 @@ public class BusinessController {
             jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,?)",id,existing,maintenance?"renewal":"service");
             jdbc.update("UPDATE erp_project SET contract_id=? WHERE id=? AND contract_id IS NULL",id,existing);
         }
+        if(manual!=null){
+            BusinessNumberPool.claimManualContractNumber(jdbc,no,id,actor(a));
+            ContractNumberController.log(jdbc,"manual_create",id,null,null,no,"",actor(a));
+        }
         // Existing links are reused, only missing service types need a new number.
         List<Long> projectIds=ContractProjectCreation.createForContract(jdbc,id,actor(a));
-        BusinessNumberPool.consume(jdbc,reservationId,actor(a),id,projectIds.isEmpty()?null:projectIds.get(0));
+        if(manual==null) BusinessNumberPool.consume(jdbc,reservationId,actor(a),id,projectIds.isEmpty()?null:projectIds.get(0));
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id WHERE ct.id=?",id));
         if(!projectIds.isEmpty()){result.put("projectIds",projectIds);result.put("projectId",projectIds.get(0));}
         result.put("serviceTypes",serviceTypes);
         return result;
     }
-    private void attachFiles(long id,Map<String,Object> b,Authentication a){
-        LinkedHashSet<Long> fileIds=new LinkedHashSet<>();
-        Long singleFile=optionalLong(b,"fileId");
-        if(singleFile!=null)fileIds.add(singleFile);
-        Object rawFiles=b.get("fileIds");
-        if(rawFiles instanceof Collection<?> collection){
-            for(Object value:collection)if(value!=null&&!value.toString().isBlank())fileIds.add(Long.valueOf(value.toString()));
-        }
+    private void attachFiles(long id,Set<Long> fileIds,Authentication a){
         if(!fileIds.isEmpty()){
-            if(a.getAuthorities().stream().noneMatch(x->x.getAuthority().equals("file:upload")))
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,"没有上传合同文件权限");
             for(Long fileId:fileIds){
                 Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=? FOR UPDATE",fileId);
                 if(!(f.get("uploaded_by") instanceof Number n)||n.longValue()!=actor(a))
@@ -362,18 +398,20 @@ public class BusinessController {
     }
     private List<String> readContractServiceTypes(Map<String,Object> body){
         Object raw=body.get("serviceTypes");LinkedHashSet<String> types=new LinkedHashSet<>();
-        if(raw instanceof Collection<?> values){for(Object value:values){if(value==null||value.toString().isBlank())continue;String type=value.toString().trim();ContractProjectCreation.requireType(type);types.add(type);}}
+        if(raw instanceof Collection<?> values){for(Object value:values){if(value==null||value.toString().isBlank())continue;String type=value.toString().strip();ContractProjectCreation.requireType(type);types.add(type);}}
         else if(body.get("serviceType")!=null){String type=body.get("serviceType").toString().trim();ContractProjectCreation.requireType(type);types.add(type);}
         if(types.isEmpty())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"至少选择一种消防服务类型");return List.copyOf(types);
     }
     private String optionalText(Map<String,Object>b,String key){
         Object value=b.get(key);
         if(value==null)return null;
-        String text=value.toString().trim();
+        String text=value.toString().strip();
         return text.isEmpty()?null:text;
     }
     @PutMapping("/contracts/{id}") @PreAuthorize("hasAuthority('contract:write')") @Transactional
     public Map<String,Object> updateContract(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
+        var files=BusinessInput.files(b,a);
         Map<String,Object> current=one("SELECT * FROM erp_contract WHERE id=? FOR UPDATE",id);
         if(current.get("cancelled_at")!=null)throw new ResponseStatusException(HttpStatus.CONFLICT,"已注销合同不能编辑");
         validateContractFields(b,current);
@@ -385,7 +423,7 @@ public class BusinessController {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"寄回登记请填写正式合同名称并选择甲方");
             jdbc.update("UPDATE erp_contract SET status='active',blank_returned_at=CURRENT_TIMESTAMP WHERE id=?",id);
         }
-        attachFiles(id,b,a);
+        attachFiles(id,files,a);
         if(b.containsKey("title"))required(b,"title");
         Long owner=optionalLong(b,"ownerEmployeeId");
         if(b.containsKey("ownerEmployeeId")&&owner!=null)one("SELECT id FROM erp_employee WHERE id=?",owner);
@@ -479,7 +517,7 @@ public class BusinessController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"中间人筛选无效");
         if(!serviceType.isBlank()) ContractProjectCreation.requireType(serviceType);
         if(!excludeServiceType.isBlank()) ContractProjectCreation.requireType(excludeServiceType);
-        String term="%"+q.trim()+"%";
+        String term="%"+DirectoryQuery.keyword(q)+"%";
         StringBuilder sql=new StringBuilder("""
           SELECT """ + " " + ProjectServiceNumbers.PROJECTION + """
                  ,p.*,c.name customer_name,ct.contract_no,e.full_name manager_name,t.full_name technical_lead_name,
@@ -504,7 +542,7 @@ public class BusinessController {
             AND (?='' OR (service_delivery.service_total>0 AND service_delivery.registered_service_total=service_delivery.service_total)=(?='registered'))
           """);
         java.util.List<Object> args=new java.util.ArrayList<>(java.util.List.of(
-            serviceType,serviceType,serviceType,serviceType,q.trim(),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
+            serviceType,serviceType,serviceType,serviceType,DirectoryQuery.keyword(q),term,term,term,term,status,status,serviceType,serviceType,excludeServiceType,excludeServiceType,delivery,delivery
         ));
         if(startDate!=null||endDate!=null){
             sql.append(" AND EXISTS (SELECT 1 FROM erp_project_delivery d WHERE d.project_id=p.id AND (?='' OR d.service_type=?)");
@@ -519,7 +557,7 @@ public class BusinessController {
     }
     private static java.sql.Date parseOptionalDate(String raw,String message){
         if(raw==null||raw.isBlank())return null;
-        try{return java.sql.Date.valueOf(java.time.LocalDate.parse(raw.trim()));}
+        try{return java.sql.Date.valueOf(BusinessInput.date(raw.strip()));}
         catch(java.time.format.DateTimeParseException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
     }
     private void saveTechnicalFields(long id,String service,Map<String,Object> body,Authentication a){
@@ -542,6 +580,7 @@ public class BusinessController {
 
     @PostMapping("/projects") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> createProject(@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         String name=required(b,"name");
         String externalProjectNo=optionalText(b,"externalProjectNo");
         if(externalProjectNo!=null&&externalProjectNo.length()>160)
@@ -584,7 +623,7 @@ public class BusinessController {
         saveTechnicalFields(id,service,b,a);
         if(contract!=null) jdbc.update("INSERT INTO erp_contract_project(contract_id,project_id,relation_type) VALUES(?,?,'service')",contract,id);
         jdbc.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'created',?)",id,actor(a),"项目已创建");
-        BusinessNumberPool.consume(jdbc,reservation.id().toString(),actor(a),contract,id);
+        ProjectServiceNumbers.consume(jdbc,id,contract,actor(a),reservation);
         for(String t:selected)if(!t.equals(service))ProjectServiceNumbers.add(jdbc,id,contract,actor(a),reservations.get(t));
         var result=new LinkedHashMap<>(one("SELECT * FROM erp_project WHERE id=?",id));
         result.put("serviceNumbers",ProjectServiceNumbers.rows(jdbc,id));
@@ -593,6 +632,7 @@ public class BusinessController {
 
     @PutMapping("/projects/{id}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> updateProject(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         Map<String,Object> existing=one("SELECT * FROM erp_project WHERE id=? FOR UPDATE",id);
         if(b.containsKey("serviceTypes")||(b.containsKey("serviceType")&&!Objects.equals(b.get("serviceType"),existing.get("service_type")))||b.containsKey("numberReservationIds"))
             throw ProjectServiceNumbers.bad("项目编号不能通过编辑替换，请使用追加服务");
@@ -611,7 +651,7 @@ public class BusinessController {
         Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):optionalLong(existing,"customer_id");
         if(b.containsKey("customerId")&&customer!=null&&!Objects.equals(customer,optionalLong(existing,"customer_id")))
             one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
-        BigDecimal progress=b.get("progress")==null?null:new BigDecimal(b.get("progress").toString());
+        BigDecimal progress=b.get("progress")==null?null:BusinessInput.decimal(b.get("progress"),3);
         if(progress!=null&&progress.compareTo(BigDecimal.valueOf(100))==0&&ProjectServiceNumbers.pendingMulti(jdbc,id))
             throw ProjectServiceNumbers.conflict("各项服务全部交付后进度才能达到 100%");
         if(progress!=null&&(progress.compareTo(BigDecimal.ZERO)<0||progress.compareTo(BigDecimal.valueOf(100))>0))
@@ -645,6 +685,7 @@ public class BusinessController {
         Map<String,Object> result=new LinkedHashMap<>(one("SELECT ct.*,c.name customer_name,e.full_name owner_name FROM erp_contract ct LEFT JOIN erp_customer c ON c.id=ct.customer_id LEFT JOIN erp_employee e ON e.id=ct.owner_employee_id WHERE ct.id=?",id));
         result.put("serviceTypes",jdbc.queryForList("SELECT service_type FROM erp_contract_service WHERE contract_id=? ORDER BY service_type",String.class,id));
         result.put("partners",jdbc.queryForList("SELECT p.id,p.name,cp.share_percent,cp.notes FROM erp_contract_partner cp JOIN erp_partner p ON p.id=cp.partner_id WHERE cp.contract_id=? ORDER BY p.name",id));
+        result.put("numberLogs",ContractNumberController.logs(jdbc,id));
         result.put("projects",jdbc.queryForList("""
             SELECT """ + " " + ProjectServiceNumbers.PROJECTION + """
             ,p.id,p.project_no,p.name,p.status,p.service_type,cp.relation_type
@@ -668,6 +709,7 @@ public class BusinessController {
 
     @PutMapping("/projects/{id}/members/{employeeId}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public void updateMember(@PathVariable long id,@PathVariable long employeeId,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         int changed=jdbc.update("UPDATE erp_project_member SET member_role=? WHERE project_id=? AND employee_id=?",b.get("role"),id,employeeId);
         if(changed==0) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"项目成员不存在");
         
@@ -680,9 +722,10 @@ public class BusinessController {
     }
     @PutMapping("/milestones/{id}") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> updateMilestone(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_project_milestone WHERE id=?",id);
         jdbc.update("UPDATE erp_project_milestone SET title=COALESCE(?,title),description=COALESCE(?,description),due_on=COALESCE(?,due_on),sort_order=COALESCE(?,sort_order) WHERE id=?",
-            b.get("title"),b.get("description"),b.get("dueOn"),b.get("sortOrder"),id);
+            b.get("title"),b.get("description"),contractDate(b,Map.of(),"dueOn","due_on"),BusinessInput.order(b.get("sortOrder")),id);
          return one("SELECT * FROM erp_project_milestone WHERE id=?",id);
     }
     @PutMapping("/milestones/{id}/skip") @PreAuthorize("hasAuthority('project:write')") @Transactional
@@ -695,7 +738,8 @@ public class BusinessController {
 
     @PostMapping("/projects/{id}/members") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public void addMember(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
-        one("SELECT id FROM erp_project WHERE id=?",id); long employee=Long.parseLong(required(b,"employeeId")); one("SELECT id FROM erp_employee WHERE id=?",employee);
+        BusinessInput.checkText(b);
+        one("SELECT id FROM erp_project WHERE id=?",id); long employee=BusinessInput.id(required(b,"employeeId")); one("SELECT id FROM erp_employee WHERE id=?",employee);
         jdbc.update("INSERT INTO erp_project_member(project_id,employee_id,member_role) VALUES(?,?,?) ON CONFLICT (project_id,employee_id) DO UPDATE SET member_role=EXCLUDED.member_role",id,employee,b.get("role"));
         
     }
@@ -705,8 +749,9 @@ public class BusinessController {
     }
     @PostMapping("/projects/{id}/milestones") @PreAuthorize("hasAuthority('project:write')") @Transactional
     public Map<String,Object> addMilestone(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a) {
+        BusinessInput.checkText(b);
         one("SELECT id FROM erp_project WHERE id=?",id); String title=required(b,"title");
-        jdbc.update("INSERT INTO erp_project_milestone(project_id,title,description,due_on,sort_order) VALUES(?,?,?,?,?)",id,title,b.get("description"),b.get("dueOn"),b.get("sortOrder")==null?0:Integer.valueOf(b.get("sortOrder").toString()));
+        jdbc.update("INSERT INTO erp_project_milestone(project_id,title,description,due_on,sort_order) VALUES(?,?,?,?,?)",id,title,b.get("description"),contractDate(b,Map.of(),"dueOn","due_on"),b.get("sortOrder")==null?0:BusinessInput.order(b.get("sortOrder")));
         long mid=jdbc.queryForObject("SELECT lastval()",Long.class); 
         return one("SELECT * FROM erp_project_milestone WHERE id=?",mid);
     }
@@ -722,5 +767,63 @@ public class BusinessController {
     @GetMapping("/projects/{id}/logs") @PreAuthorize("hasAuthority('project:read')")
     public List<Map<String,Object>> logs(@PathVariable long id) {
         return jdbc.queryForList("SELECT l.*,i.display_name actor_name FROM erp_project_log l LEFT JOIN erp_identity i ON i.id=l.actor_identity_id WHERE l.project_id=? ORDER BY l.id DESC LIMIT 100",id);
+    }
+}
+
+final class BusinessInput {
+    private BusinessInput(){}
+
+    static void checkText(Map<String,Object> body){
+        for(Object value:body.values()) if(value instanceof String text) DirectoryQuery.checkText(text);
+    }
+
+    static long id(Object value){
+        try{
+            long id=Long.parseLong(Objects.toString(value,"").strip());
+            if(id>0)return id;
+        }catch(NumberFormatException ignored){}
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"编号必须为正整数");
+    }
+
+    static Set<Long> ids(Object raw){
+        Set<Long> result=new TreeSet<>();
+        if(raw==null)return result;
+        if(!(raw instanceof Collection<?> values))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"编号列表格式错误");
+        for(Object value:values)result.add(id(value));
+        return result;
+    }
+
+    static Set<Long> files(Map<String,Object> body,Authentication a){
+        Set<Long> files=ids(body.get("fileIds"));
+        Object single=body.get("fileId");
+        if(single!=null&&!single.toString().isBlank())files.add(id(single));
+        if(!files.isEmpty())requireUpload(a);
+        return files;
+    }
+
+    static void requireUpload(Authentication a){
+        if(a==null||a.getAuthorities().stream().noneMatch(x->"file:upload".equals(x.getAuthority())))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"没有上传合同文件权限");
+    }
+
+    static Integer order(Object value){
+        try{return value==null?null:Integer.valueOf(value.toString());}
+        catch(NumberFormatException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"排序值必须为整数");}
+    }
+
+    static LocalDate date(String raw){
+        LocalDate date=LocalDate.parse(raw);
+        if(date.getYear()<1||date.getYear()>9999)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"日期年份超出范围");
+        return date;
+    }
+
+    static BigDecimal decimal(Object raw,int digits){
+        try{
+            BigDecimal value=new BigDecimal(raw.toString());
+            if(value.signum()>=0 && value.scale()<=2 && (long)value.precision()-value.scale()<=digits)return value;
+        }catch(NumberFormatException ignored){}
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"数值无效或超出范围，最多两位小数");
     }
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { systemOptions } from '../utils/wbcard'
 
 const props = defineProps({
@@ -10,6 +10,37 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const keyword = ref('')
+const searchInput = ref(null), grid = ref(null), order = ref(null)
+
+function navigate(event) {
+ if (props.disabled || event.isComposing || event.keyCode === 229) return
+ const inSearch = event.target === searchInput.value
+ const options = [...grid.value.querySelectorAll('input')]
+ const index = options.indexOf(event.target)
+ if (event.key === 'Escape' && keyword.value) {
+  keyword.value = ''
+  searchInput.value.focus()
+ } else if (event.key === 'Enter') {
+  if (!inSearch && !event.repeat) event.target.click()
+  else if (inSearch) options[0]?.focus()
+ } else if (event.key === 'ArrowDown') {
+  options[index + 1]?.focus()
+ } else if (event.key === 'ArrowUp') {
+  if (index === 0) searchInput.value.focus()
+  else options[inSearch ? options.length - 1 : index - 1]?.focus()
+ } else return
+ event.preventDefault()
+ event.stopPropagation()
+}
+
+async function restoreFocus(index, operation) {
+ await nextTick()
+ const tags = order.value?.querySelectorAll('.sys-tag')
+ const tag = tags?.[Math.min(index, tags.length - 1)]
+ const action = tag?.querySelectorAll('button')[operation]
+ if (action && !action.disabled) action.focus()
+ else (tag?.querySelector('.remove') || searchInput.value)?.focus()
+}
 
 const tokens = computed(() =>
  String(props.modelValue || '')
@@ -33,11 +64,9 @@ function updateTokens(list) {
 
 function toggleOption(opt) {
  if (props.disabled) return
- const list = [...tokens.value]
- const idx = list.indexOf(opt)
- if (idx >= 0) list.splice(idx, 1)
- else list.push(opt)
- updateTokens(list)
+ updateTokens(tokens.value.includes(opt)
+  ? tokens.value.filter(item => item !== opt)
+  : [...tokens.value, opt])
 }
 
 function selectAll() {
@@ -67,6 +96,7 @@ function moveToken(index, delta) {
  const [item] = list.splice(index, 1)
  list.splice(target, 0, item)
  updateTokens(list)
+ void restoreFocus(target, delta < 0 ? 0 : 1)
 }
 
 function removeToken(index) {
@@ -74,6 +104,7 @@ function removeToken(index) {
  const list = [...tokens.value]
  list.splice(index, 1)
  updateTokens(list)
+ void restoreFocus(index, 2)
 }
 </script>
 
@@ -86,7 +117,7 @@ function removeToken(index) {
    </div>
    <div class="sys-actions">
     <input
-     v-model="keyword"
+     ref="searchInput" v-model="keyword" @keydown="navigate"
      type="search"
      class="sys-search"
      placeholder="筛选系统名称…"
@@ -94,11 +125,11 @@ function removeToken(index) {
      :disabled="disabled"
     >
     <button type="button" class="secondary-button sys-btn" :disabled="disabled || !filteredOptions.length" @click="selectAll">全选当前</button>
-    <button type="button" class="secondary-button sys-btn" :disabled="disabled || !tokens.length" @click="clearAll">清空</button>
+    <button type="button" class="secondary-button sys-btn" :disabled="disabled || !tokens.length || (keyword.trim() && !filteredOptions.some(opt=>tokens.includes(opt)))" @click="clearAll">{{keyword.trim()?'清空当前':'清空'}}</button>
    </div>
   </div>
 
-  <div class="sys-grid" role="group" aria-label="维护保养系统多选">
+  <div ref="grid" class="sys-grid" @keydown="navigate" role="group" aria-label="维护保养系统多选">
    <label
     v-for="opt in filteredOptions"
     :key="opt"
@@ -118,13 +149,13 @@ function removeToken(index) {
 
   <div v-if="tokens.length" class="sys-order">
    <span class="sys-order-title">已选顺序（可调整卡面显示顺序）：</span>
-   <div class="sys-tags">
+   <div ref="order" class="sys-tags">
     <span v-for="(item, idx) in tokens" :key="item + '-' + idx" class="sys-tag">
      <b>{{ idx + 1 }}.</b>
      <span>{{ item }}</span>
-     <button type="button" class="sys-tag-op" title="前移" :disabled="disabled || idx === 0" @click="moveToken(idx, -1)">←</button>
-     <button type="button" class="sys-tag-op" title="后移" :disabled="disabled || idx === tokens.length - 1" @click="moveToken(idx, 1)">→</button>
-     <button type="button" class="sys-tag-op remove" title="移除" :disabled="disabled" @click="removeToken(idx)">×</button>
+     <button type="button" class="sys-tag-op" title="前移" :aria-label="'前移'+item" :disabled="disabled || idx === 0" @click="moveToken(idx, -1)">←</button>
+     <button type="button" class="sys-tag-op" title="后移" :aria-label="'后移'+item" :disabled="disabled || idx === tokens.length - 1" @click="moveToken(idx, 1)">→</button>
+     <button type="button" class="sys-tag-op remove" title="移除" :aria-label="'移除'+item" :disabled="disabled" @click="removeToken(idx)">×</button>
     </span>
    </div>
   </div>
@@ -172,6 +203,10 @@ function removeToken(index) {
 .sys-tag-op:disabled{opacity:.35;cursor:not-allowed}
 .sys-textarea-label{display:grid;gap:6px}
 .sys-hint{font-size:11px;color:var(--erp-muted);margin-top:-6px}
+.sys-picker,.sys-search,textarea{font-variant-numeric:tabular-nums}
+.sys-search,textarea{color:var(--erp-text);background:var(--erp-surface);border:1px solid var(--erp-control-border);min-width:0}
+.sys-chip:focus-within{outline:2px solid var(--erp-accent);outline-offset:-2px}
+.sys-tag-op{min-width:32px;min-height:32px}
 @media(prefers-reduced-motion:reduce){.sys-chip{transition:none}}
 @media(max-width:767.98px){
  .sys-picker button,.sys-chip,.sys-search{min-height:44px}

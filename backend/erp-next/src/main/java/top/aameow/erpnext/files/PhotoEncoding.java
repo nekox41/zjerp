@@ -15,21 +15,24 @@ public final class PhotoEncoding {
     private PhotoEncoding(){}
     public static final double WIDTH_MM=81,HEIGHT_MM=108;
     public record Encoded(byte[] bytes,int width,int height,int sourceWidth,int sourceHeight,int orientation,int effectiveDpi){}
-    public static int dpi(String mode){return switch(mode){case "compact"->240;case "print"->300;case "detail"->360;default->throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效照片质量模式");};}
+    public static int dpi(String mode){return switch(mode==null?"":mode){case "compact"->240;case "print"->300;case "detail"->360;default->throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效照片质量模式");};}
     public static Encoded report(byte[] original,String mode){
         int dpi=dpi(mode);
         return encode(original,(int)Math.round(WIDTH_MM/25.4*dpi),(int)Math.round(HEIGHT_MM/25.4*dpi),mode.equals("compact")?.83f:mode.equals("detail")?.92f:.88f,true);
     }
     public static byte[] thumbnail(byte[] original){return encode(original,480,480,.82f,false).bytes();}
     private static Encoded encode(byte[] original,int maxW,int maxH,float quality,boolean report){
+        if(original==null||original.length==0)throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,"照片内容为空");
         try(var input=ImageIO.createImageInputStream(new ByteArrayInputStream(original))){
             Iterator<ImageReader> readers=ImageIO.getImageReaders(input);
             if(!readers.hasNext())throw new IOException("unsupported image");
             ImageReader reader=readers.next();
             try{
+                String format=reader.getFormatName();
+                if(!"JPEG".equalsIgnoreCase(format)&&!"PNG".equalsIgnoreCase(format))throw new IOException("unsupported image");
                 reader.setInput(input,true,true);
                 int sw=reader.getWidth(0),sh=reader.getHeight(0),orientation=jpegOrientation(original);
-                if(sw<=0||sh<=0||(long)sw*sh>60000000L)throw new IOException("image dimensions");
+                if(sw<=0||sh<=0||sw>65535||sh>65535||(long)sw*sh>60000000L)throw new IOException("image dimensions");
                 int ow=orientation>=5?sh:sw,oh=orientation>=5?sw:sh;
                 double ratio=Math.min(1.0,Math.min((double)maxW/ow,(double)maxH/oh));
                 int tw=Math.max(1,(int)Math.round(ow*ratio)),th=Math.max(1,(int)Math.round(oh*ratio));
@@ -75,7 +78,7 @@ public final class PhotoEncoding {
     }
     // EXIF TIFF orientation in JPEG APP1. Read only the bounded segment and first IFD.
     static int jpegOrientation(byte[] b){
-        if(b.length<4||(b[0]&255)!=255||(b[1]&255)!=216)return 1;
+        if(b==null||b.length<4||(b[0]&255)!=255||(b[1]&255)!=216)return 1;
         try{
             int p=2;
             while(p+4<=b.length&&(b[p]&255)==255){

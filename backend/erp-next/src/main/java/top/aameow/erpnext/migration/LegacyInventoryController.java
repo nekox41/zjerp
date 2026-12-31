@@ -40,7 +40,9 @@ public class LegacyInventoryController {
     }
     private ResponseStatusException bad(HttpStatus status,String message){return new ResponseStatusException(status,message);}
     private void admin(Authentication a){
-        long id=((CurrentUser)a.getPrincipal()).id();
+        if(a==null||!a.isAuthenticated()||!(a.getPrincipal() instanceof CurrentUser actor))
+            throw bad(HttpStatus.FORBIDDEN,"仅系统管理员可访问迁移控制台");
+        long id=actor.id();
         Integer count=target.queryForObject("SELECT COUNT(*) FROM erp_identity_role ir JOIN erp_role r ON r.id=ir.role_id JOIN erp_identity i ON i.id=ir.identity_id WHERE ir.identity_id=? AND r.code='admin' AND i.status='active'",Integer.class,id);
         if(count==null||count==0)throw bad(HttpStatus.FORBIDDEN,"仅系统管理员可访问迁移控制台");
     }
@@ -166,7 +168,7 @@ public class LegacyInventoryController {
     @GetMapping("/tables/{table}")
     public Map<String,Object> preview(@PathVariable String table,Authentication a){
         admin(a);
-        if(!SAFE_PREVIEW.contains(table))throw bad(HttpStatus.FORBIDDEN,"该表仅统计和离线保全，不提供网页原始数据预览");
+        if(table==null||!SAFE_PREVIEW.contains(table))throw bad(HttpStatus.FORBIDDEN,"该表仅统计和离线保全，不提供网页原始数据预览");
         try(Connection c=connect()){
             if(tables(c).stream().noneMatch(t->table.equals(t.get("table"))&&"BASE TABLE".equals(t.get("type"))))
                 throw bad(HttpStatus.NOT_FOUND,"源表不存在");

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 
 const emit = defineEmits(['migrated', 'navigate'])
@@ -15,6 +15,10 @@ const notice = ref('')
 const analysis = ref(null)
 const executionResult = ref(null)
 const ledger = ref({ runs: [], mapped: [] })
+const runsError = ref('')
+let runsRequest
+let analysisRequest
+let disposed = false
 const tableQuery = ref('')
 const showTables = ref(false)
 const sampleTab = ref('contracts')
@@ -26,6 +30,16 @@ const options = ref({
   syncLegacyDocuments: true,
   syncNumberPools: true
 })
+
+const hasWork = computed(() => analysis.value?.mappingPlan?.some(row => row.enabled && row.count > 0))
+
+watch(options, () => {
+  if (!selectedFile.value) return
+  analysis.value = null
+  executionResult.value = null
+  notice.value = '迁移选项已更改，请重新预检'
+  error.value = ''
+}, { deep: true, flush: 'sync' })
 
 const filteredTables = computed(() => {
   const q = tableQuery.value.trim().toLowerCase()
@@ -85,18 +99,23 @@ function formatStatsEntries(countsObj) {
   return Object.entries(countsObj).map(([entity, breakdown]) => ({
     entity,
     label: entityLabels[entity] || entity,
-    parts: Object.entries(breakdown || {}).map(([k, v]) => `${actionLabels[k] || k} ${v}`)
+    parts: Object.entries(breakdown || {}).map(([k, v]) => `${actionLabels[k] || '其他处理'} ${v}`)
   }))
 }
 
 async function loadRuns() {
+  runsRequest?.abort()
+  const controller = runsRequest = new AbortController()
+  runsError.value = ''
   loadingRuns.value = true
   try {
-    ledger.value = await api('/migration/runs')
+    const data = await api('/migration/runs', { signal: controller.signal })
+    if (!Array.isArray(data?.runs)) throw new Error('迁移记录格式异常')
+    if (!controller.signal.aborted) ledger.value = data
   } catch (e) {
-    error.value = e.message
+    if (!controller.signal.aborted) runsError.value = '迁移记录加载失败，请刷新记录重试'
   } finally {
-    loadingRuns.value = false
+    if (controller === runsRequest) loadingRuns.value = false
   }
 }
 
@@ -109,7 +128,12 @@ function appendOptions(formData) {
 }
 
 async function handleFile(file) {
-  if (!file) return
+  if (!file || executing.value) return
+  resetSelection()
+  if (!/\.(sql|txt)$/i.test(file.name) || !file.size || file.size > 100 * 1024 * 1024) {
+    error.value = '请选择非空且不超过 100 MB 的 .sql 或 .txt 文件'
+    return
+  }
   selectedFile.value = file
   executionResult.value = null
   error.value = ''
@@ -119,23 +143,31 @@ async function handleFile(file) {
 
 async function analyzeSelectedFile() {
   if (!selectedFile.value || analyzing.value || executing.value) return
+  const controller = analysisRequest = new AbortController()
+  analysis.value = null
+  executionResult.value = null
+  notice.value = ''
   analyzing.value = true
   error.value = ''
   try {
     const fd = new FormData()
     fd.append('file', selectedFile.value)
     appendOptions(fd)
-    analysis.value = await api('/migration/sql/analyze', { method: 'POST', body: fd })
+    const data = await api('/migration/sql/analyze', { method: 'POST', body: fd, signal: controller.signal })
+    if (controller.signal.aborted) return
+    if (!data?.archiveSha256 || !Array.isArray(data.mappingPlan)) throw new Error('预检结果不完整，请重新预检')
+    analysis.value = data
   } catch (e) {
-    analysis.value = null
-    error.value = e.message
+    if (!controller.signal.aborted) error.value = /[一-龥]/.test(e.message) ? e.message : '预检失败，请检查网络并重试'
   } finally {
-    analyzing.value = false
+    if (controller === analysisRequest) analyzing.value = false
   }
 }
 
 async function executeMigration() {
-  if (!analysis.value || executing.value || analyzing.value) return
+  if (!hasWork.value || !selectedFile.value || executing.value || analyzing.value || executionResult.value) return
+  const warning = analysis.value.alreadyMigratedBefore ? '该文件曾迁移过，将更新或复用已有数据。' : ''
+  if (!window.confirm(warning + '确认按预检方案将「' + selectedFile.value.name + '」写入正式数据库？')) return
   executing.value = true
   error.value = ''
   notice.value = ''
@@ -149,12 +181,16 @@ async function executeMigration() {
     }
     appendOptions(fd)
     const res = await api('/migration/sql/execute', { method: 'POST', body: fd })
+    if (disposed) return
+    if (!res?.runId) throw new Error('未收到有效批次号')
     executionResult.value = res
     notice.value = `数据迁移已完成（批次 #${res.runId}，耗时 ${res.durationMs} ms）`
     await loadRuns()
-    emit('migrated')
+    if (!disposed) emit('migrated')
   } catch (e) {
-    error.value = e.message
+    if (disposed) return
+    analysis.value = null
+    error.value = (/[一-龥]/.test(e.message) ? e.message : '未确认迁移结果') + '。请先刷新迁移记录核对批次，再重新预检。'
   } finally {
     executing.value = false
   }
@@ -173,6 +209,12 @@ function onPick(e) {
 }
 
 function resetSelection() {
+  if (executing.value) return
+  analysisRequest?.abort()
+  analyzing.value = false
+  tableQuery.value = ''
+  showTables.value = false
+  sampleTab.value = 'contracts'
   selectedFile.value = null
   analysis.value = null
   executionResult.value = null
@@ -181,6 +223,11 @@ function resetSelection() {
 }
 
 onMounted(loadRuns)
+onBeforeUnmount(() => {
+  disposed = true
+  analysisRequest?.abort()
+  runsRequest?.abort()
+})
 </script>
 
 <template>
@@ -203,7 +250,8 @@ onMounted(loadRuns)
         class="sql-dropzone"
         :class="{ dragging, busy: analyzing || executing }"
         tabindex="0"
-        role="button"
+        role="button" :aria-disabled="executing"
+        @keydown.space.prevent="fileInput?.click()"
         @click="fileInput?.click()"
         @keydown.enter.prevent="fileInput?.click()"
         @dragenter.prevent="dragging = true"
@@ -211,7 +259,7 @@ onMounted(loadRuns)
         @dragleave.prevent="dragging = false"
         @drop.prevent="onDrop"
       >
-        <input ref="fileInput" type="file" accept=".sql,.txt" hidden @change="onPick">
+        <input ref="fileInput" type="file" accept=".sql,.txt" hidden :disabled="executing" @click.stop @change="onPick">
         <div class="drop-icon">SQL</div>
         <div class="drop-copy">
           <strong v-if="analyzing">正在解析并预演映射规则，请稍候…</strong>
@@ -263,7 +311,7 @@ onMounted(loadRuns)
         <button type="button" class="secondary-button" :disabled="analyzing || executing" @click="analyzeSelectedFile">
           {{ analyzing ? '正在解析…' : '按当前选项重新预检' }}
         </button>
-        <button type="button" class="secondary-button" :disabled="analyzing || executing" @click="resetSelection">
+        <button type="button" class="secondary-button" :disabled="executing" @click="resetSelection">
           清除重选
         </button>
       </div>
@@ -272,7 +320,7 @@ onMounted(loadRuns)
     <section v-if="executionResult" class="panel result-card">
       <div class="result-head">
         <div>
-          <span class="eyebrow">MIGRATION COMPLETED</span>
+          <span class="eyebrow">迁移完成</span>
           <h3>重映射迁移成功（批次 #{{ executionResult.runId }}）</h3>
           <p class="muted">文件 SHA-256：<code>{{ executionResult.archiveSha256?.slice(0, 16) }}…</code> · 耗时 {{ executionResult.durationMs }} ms</p>
         </div>
@@ -298,7 +346,7 @@ onMounted(loadRuns)
       <section class="panel">
         <div class="panel-head">
           <div>
-            <span class="eyebrow">DRY-RUN ANALYSIS</span>
+            <span class="eyebrow">迁移预检</span>
             <h3>自动重映射预检报告</h3>
           </div>
           <span class="status-pill" :class="{ warn: analysis.alreadyMigratedBefore }">
@@ -344,7 +392,8 @@ onMounted(loadRuns)
           </table>
         </div>
 
-        <div class="execute-bar">
+        <p v-if="!hasWork" class="empty">当前方案没有可迁移的记录，请检查文件和选项。</p>
+        <div v-else-if="!executionResult" class="execute-bar">
           <p class="muted">确认以上映射方案无误后，点击右侧按钮将全部数据一次性事务写入新版 ERP 数据库。</p>
           <button type="button" class="primary-button" :disabled="executing || analyzing" @click="executeMigration">
             {{ executing ? '正在执行自动重映射迁移…' : '确认并执行自动重映射迁移 →' }}
@@ -377,7 +426,8 @@ onMounted(loadRuns)
           </div>
         </div>
 
-        <div v-if="sampleTab === 'contracts'" class="table-wrap">
+        <p v-if="!analysis.samples[sampleTab]?.length" class="empty">当前分类暂无样本</p>
+        <div v-else-if="sampleTab === 'contracts'" class="table-wrap">
           <table>
             <thead>
               <tr>
@@ -397,8 +447,8 @@ onMounted(loadRuns)
                 <td><b>{{ c.mappedContractNo }}</b></td>
                 <td>{{ c.externalContractNo || '—' }}</td>
                 <td>{{ c.title }}</td>
-                <td>{{ serviceLabels[c.serviceType] || c.serviceType }}</td>
-                <td><span class="mini-badge ok">{{ c.status === 'completed' ? '已完成/到期' : '执行中' }}</span></td>
+                <td>{{ serviceLabels[c.serviceType] || '未知服务' }}</td>
+                <td><span class="mini-badge ok">{{ c.status === 'completed' ? '已完成/到期' : c.status === 'planned' ? '计划中' : c.status === 'in_progress' ? '执行中' : '未知状态' }}</span></td>
               </tr>
             </tbody>
           </table>
@@ -423,7 +473,7 @@ onMounted(loadRuns)
                 <td><b>{{ p.projectNo }}</b></td>
                 <td>{{ p.externalProjectNo || '—' }}</td>
                 <td>{{ p.name }}</td>
-                <td>{{ serviceLabels[p.mappedServiceType] || p.mappedServiceType }}</td>
+                <td>{{ serviceLabels[p.mappedServiceType] || '未知服务' }}</td>
               </tr>
             </tbody>
           </table>
@@ -443,7 +493,8 @@ onMounted(loadRuns)
             </button>
           </div>
         </div>
-        <div v-if="showTables" class="table-wrap scroll-tall">
+        <p v-if="showTables && !filteredTables.length" class="empty">暂无符合条件的源表</p>
+        <div v-else-if="showTables" class="table-wrap scroll-tall">
           <table>
             <thead>
               <tr>
@@ -457,7 +508,7 @@ onMounted(loadRuns)
               <tr v-for="t in filteredTables" :key="t.table">
                 <td><code>{{ t.table }}</code></td>
                 <td>{{ t.rows }}</td>
-                <td><span class="mini-badge" :class="t.disposition">{{ dispositionLabels[t.disposition] || t.disposition }}</span></td>
+                <td><span class="mini-badge" :class="t.disposition">{{ dispositionLabels[t.disposition] || '未知处理方式' }}</span></td>
                 <td class="muted-cell">{{ t.target }}</td>
               </tr>
             </tbody>
@@ -468,8 +519,10 @@ onMounted(loadRuns)
 
     <section class="panel">
       <h3>已提交的迁移批次账本</h3>
-      <p v-if="!ledger.runs?.length" class="empty">当前数据库暂无历史迁移批次，上传上方 SQL 文件即可开始迁移。</p>
-      <template v-else>
+      <p v-if="runsError" class="message error" role="alert">{{ runsError }}</p>
+      <p v-if="loadingRuns && !ledger.runs.length" role="status">正在加载迁移记录…</p>
+      <p v-else-if="!runsError && !ledger.runs.length" class="empty">当前数据库暂无历史迁移批次，上传上方 SQL 文件即可开始迁移。</p>
+      <template v-else-if="ledger.runs.length">
         <div class="run-list">
           <details v-for="r in ledger.runs" :key="r.id" class="run-item">
             <summary>
@@ -506,7 +559,7 @@ onMounted(loadRuns)
 </template>
 
 <style scoped>
-.migration-page { display: grid; gap: 18px; }
+.migration-page { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr); display: grid; gap: 18px; }
 .migration-page h2, .migration-page h3, .migration-page p { margin: 0; }
 .drop-card { display: grid; gap: 18px; }
 .sql-dropzone {
@@ -689,6 +742,7 @@ onMounted(loadRuns)
 .scroll-tall { max-height: 440px; overflow: auto; }
 .run-list { display: grid; gap: 8px; margin-top: 12px; }
 .run-item {
+  min-width: 0;
   border: 1px solid var(--erp-border);
   border-radius: 8px;
   padding: 10px 12px;
@@ -720,7 +774,7 @@ code {
   .sql-dropzone { transition: none; }
 }
 @media (max-width: 767.98px) {
-  .tab-pills button, .table-tools input { min-height: 44px; }
+  .migration-page button, .run-item summary, .table-tools input { min-height: 44px; }
   .migration-page { grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; max-width: 100%; }
   .drop-card, .result-card, .migration-page .panel { grid-template-columns: minmax(0, 1fr); min-width: 0; max-width: 100%; }
   .sql-dropzone { flex-direction: column; align-items: flex-start; padding: 18px 16px; gap: 12px; }

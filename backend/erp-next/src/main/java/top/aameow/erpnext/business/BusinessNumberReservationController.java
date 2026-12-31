@@ -19,6 +19,17 @@ public class BusinessNumberReservationController {
     private final JdbcTemplate jdbc;
     public BusinessNumberReservationController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    @GetMapping("/check")
+    @PreAuthorize("isAuthenticated()")
+    @Transactional
+    public Map<String,Object> check(@RequestParam String number, @RequestParam String purpose,
+                                    @RequestParam(required=false) Long excludeContractId, Authentication authentication) {
+        if (!Set.of("project","contract").contains(purpose))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"编号用途无效");
+        authorize(purpose,"maintenance",authentication);
+        return BusinessNumberPool.checkAvailability(jdbc,number,purpose,excludeContractId);
+    }
+
     @PostMapping
     @PreAuthorize("isAuthenticated()")
     @Transactional

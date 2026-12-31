@@ -35,10 +35,15 @@ public class ReportDocxPhotoInserter {
         insert(document,photos,replaceExisting,supportedSystems());
     }
     public void insert(XWPFDocument document,List<Photo> photos,boolean replaceExisting,Set<String> systems){
+        if(document==null||photos==null||systems==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"缺少报告、照片或系统分类");
+        Map<Photo,ImageInfo> images=new IdentityHashMap<>();
         Map<String,List<Photo>> bySystem = new LinkedHashMap<>();
         for (Photo photo : photos) {
+            if(photo==null||InspectionDocxBinder.invalidXml(photo.caption())||InspectionDocxBinder.invalidXml(photo.takenOn())||InspectionDocxBinder.invalidXml(photo.filename()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"照片或照片文字无效");
             String system = normalize(photo.system(),systems);
             if (system == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"存在无效的消防系统分类");
+            images.computeIfAbsent(photo,p->inspectImage(p.bytes()));
             bySystem.computeIfAbsent(system,k->new ArrayList<>()).add(photo);
         }
 
@@ -87,8 +92,8 @@ public class ReportDocxPhotoInserter {
                 for(int i=0;i<assigned.size();) {
                     XWPFTableRow row=target.createRow();
                     ensureTwoCells(row);
-                    fillCell(row.getCell(0),assigned.get(i++));
-                    if(i<assigned.size())fillCell(row.getCell(1),assigned.get(i++));
+                    fillCell(row.getCell(0),assigned.get(i++),images);
+                    if(i<assigned.size())fillCell(row.getCell(1),assigned.get(i++),images);
                     else clearCell(row.getCell(1));
                 }
             }
@@ -148,7 +153,7 @@ public class ReportDocxPhotoInserter {
                     ensureTwoCells(row);
                     for(int col=0;col<2;col++) {
                         XWPFTableCell cell=row.getCell(col);
-                        if(index<assigned.size()) fillCell(cell,assigned.get(index++));
+                        if(index<assigned.size()) fillCell(cell,assigned.get(index++),images);
                         else clearCell(cell);
                     }
                 }
@@ -181,26 +186,45 @@ public class ReportDocxPhotoInserter {
         while(row.getTableCells().size()<2) row.addNewTableCell();
     }
 
-    private static void fillCell(XWPFTableCell cell,Photo photo) {
+    record ImageInfo(int width,int height,int type) { }
+
+    static ImageInfo inspectImage(byte[] bytes) {
+        if(bytes==null||bytes.length==0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"照片内容为空");
+        try(var stream=new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))){
+            var readers=javax.imageio.ImageIO.getImageReaders(stream);
+            if(!readers.hasNext())throw new java.io.IOException();
+            var reader=readers.next();
+            try{
+                reader.setInput(stream);
+                int type=switch(reader.getFormatName().toUpperCase(Locale.ROOT)){
+                    case "JPEG" -> Document.PICTURE_TYPE_JPEG;
+                    case "PNG" -> Document.PICTURE_TYPE_PNG;
+                    default -> throw new java.io.IOException();
+                };
+                int w=reader.getWidth(0),h=reader.getHeight(0);
+                if(w<=0||h<=0||w>65535||h>65535||(long)w*h>60000000L)
+                    throw new java.io.IOException("invalid image dimensions");
+                reader.addIIOReadWarningListener((source,warning)->{throw new IllegalArgumentException(warning);});
+                reader.read(0).flush();
+                return new ImageInfo(w,h,type);
+            }finally{reader.dispose();}
+        }catch(java.io.IOException|RuntimeException ex){
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请上传完整且尺寸有效的 JPG 或 PNG 照片",ex);
+        }
+    }
+
+    private static void fillCell(XWPFTableCell cell,Photo photo,Map<Photo,ImageInfo> images) {
         clearCell(cell);
         cell.setVerticalAlignment(XWPFTableCell.XWPFVertAlign.CENTER);
         XWPFParagraph image=cell.getParagraphs().get(0);
         image.setAlignment(ParagraphAlignment.CENTER);image.setSpacingBefore(0);image.setSpacingAfter(0);
         try {
-            int imageWidth,imageHeight;
-            try(var stream=javax.imageio.ImageIO.createImageInputStream(new ByteArrayInputStream(photo.bytes()))){
-                var readers=javax.imageio.ImageIO.getImageReaders(stream);
-                if(!readers.hasNext())throw new IllegalArgumentException("invalid image");
-                var reader=readers.next();
-                try{reader.setInput(stream,true,true);imageWidth=reader.getWidth(0);imageHeight=reader.getHeight(0);}
-                finally{reader.dispose();}
-            }
-            if(imageWidth<=0||imageHeight<=0||(long)imageWidth*imageHeight>60000000L)throw new IllegalArgumentException("invalid image dimensions");
-            int type=photo.bytes().length>3 && (photo.bytes()[0]&255)==255 ? Document.PICTURE_TYPE_JPEG : Document.PICTURE_TYPE_PNG;
+            ImageInfo info=images.get(photo);
+            int imageWidth=info.width(),imageHeight=info.height(),type=info.type();
             double scale=Math.min((81.0/25.4*72)/imageWidth,(108.0/25.4*72)/imageHeight);
             int width=Math.max(1,(int)Math.round(imageWidth*scale));
             int height=Math.max(1,(int)Math.round(imageHeight*scale));
-            image.createRun().addPicture(new ByteArrayInputStream(photo.bytes()),type,photo.filename(),Units.toEMU(width),Units.toEMU(height));
+            image.createRun().addPicture(new ByteArrayInputStream(photo.bytes()),type,Objects.toString(photo.filename(),"photo"),Units.toEMU(width),Units.toEMU(height));
         } catch(Exception e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"照片无法写入 DOCX："+photo.filename(),e);
         }

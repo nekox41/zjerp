@@ -58,7 +58,7 @@ async function run(){
     assert.equal(await title.evaluate((el,init)=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...init})),init),true)
     assert.ok(await title.isVisible(),'IME Enter must not advance')
    }
-   await title.press('Enter');const amount=form.getByLabel('合同金额',{exact:true});await amount.fill('371.50')
+   const amount=form.getByLabel('合同金额',{exact:true});await amount.fill('371.50')
    await form.locator('input[type=file]').first().setInputFiles({name:'example.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic file')})
    const keep=async act=>{
     const before=prompts.length;await act();assert.equal(prompts.length,before+1);assert.match(prompts.at(-1),/未保存/)
@@ -80,13 +80,14 @@ async function run(){
    assert.equal(posts[0].title,'中文名称');const promptCount=prompts.length
    await btn('✓ 创建合同',form).click();await page.getByRole('dialog',{name:'新建合同',exact:true}).waitFor({state:'hidden'})
    assert.equal(prompts.length,promptCount+1,'only business confirmation, no discard on success')
-   assert.deepEqual(posts.map(x=>x.numberReservationId),['2','3']);assert.deepEqual(releases,['1'])
+   assert.deepEqual(posts.map(x=>x.numberReservationId),['2','3']);assert.deepEqual(releases,['1','2'])
    // A different, unsaved reservation is released once, even with repeated closing paths.
-   if(await page.locator('dialog[open]').count())await btn('关闭',modal()).click()
+   const detail=page.getByRole('dialog',{name:/FIX-3 · 合同详情/})
+   await btn('关闭',detail).click();await detail.waitFor({state:'hidden'})
    await btn(width<768?'＋ 新建':'＋ 新建合同').click();await modal().getByLabel('合同名称',{exact:true}).fill('放弃此单')
    const release4=page.waitForResponse(r=>r.url().endsWith('/number-reservations/4'))
    allowed=true;await page.keyboard.press('Escape');await verifyCount(0);await release4
-   assert.deepEqual(releases,['1','4'])
+   assert.deepEqual(releases,['1','2','4'])
    for(const [route,button,label] of [['business/employees','＋ 新建员工','姓名'],['partner-maintenance/partners','＋ 新建中间人','姓名'],['business/projects/other','＋ 新建项目','项目名称']]){
     await enter(route,button);const field=modal().getByLabel(label,{exact:true});await field.fill('档案样本');allowed=false
     const n=prompts.length;await btn('取消',modal()).click();assert.equal(prompts.length,n+1)

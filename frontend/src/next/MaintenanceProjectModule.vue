@@ -1,5 +1,5 @@
 <script setup>
-import { inject,provide,nextTick,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
+import { inject,provide,nextTick,onBeforeUnmount,onMounted,ref,watch,computed,shallowReactive } from 'vue'
 import {useDirectoryPage} from './useDirectoryPage'
 import {registerFormGuard} from './form-draft.mjs'
 import SimilarProjectConfirmModal from './SimilarProjectConfirmModal.vue'
@@ -8,6 +8,7 @@ import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
 import DatePicker from './DatePicker.vue'
+import MaintenanceOpsPanel from './MaintenanceOpsPanel.vue'
 import MaintenanceCards from './MaintenanceCards.vue'
 import { currentCard } from './maintenance-card.js'
 import MaintenanceMaterialLibrary from './MaintenanceMaterialLibrary.vue'
@@ -35,7 +36,7 @@ const projectDirty=computed(()=>{
   f.managerEmployeeId!==(p.manager_employee_id==null?'':String(p.manager_employee_id))||
   f.technicalLeadEmployeeId!==(p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id))
 })
-const inlineTransient=new Set()
+const inlineTransient=shallowReactive(new Set())
 provide('wizard-transient-draft',readDirty=>{inlineTransient.add(readDirty);return ()=>inlineTransient.delete(readDirty)})
 const hasInlinePartial=()=>[...inlineTransient].some(readDirty=>readDirty())
 const removeRouteGuard=registerFormGuard(()=>({dirty:projectDirty.value||hasInlinePartial(),busy:!!selectedProject.value&&busy.value}))
@@ -67,68 +68,214 @@ const current=computed(()=>currentCard(cardData.value?.cards,selectedProject.val
 const workspaceCardGenerated=computed(()=>!!current.value)
 const workspaceCardMailed=computed(()=>!!current.value?.sent)
 const workspaceCardLabel=computed(()=>!cardData.value?'本期状态待读取':current.value?.sent?'本期已邮寄':current.value?'本期已生成 · 待邮寄':'本期未生成')
-const currentContract=computed(()=>selectedProject.value?.contracts?.find(c=>String(c.id)===String(current.value?.contract_id??cardData.value?.contractId)))
+const currentContract=computed(()=>selectedProject.value?.contracts?.find(c=>String(c.id)===String(current.value?.contract_id??cardData.value?.contractId??maintenanceState.value?.current_contract_id)))
 const cardBlockedReason=computed(()=>{
  const p=selectedProject.value
  if(!p)return ''
- if(!p.contracts?.length)return '尚未关联维保合同，生成或上传前需要关联。'
+ if(!historyCount.value)return '尚未关联维保合同，生成或上传前需要关联。'
  if(!p.planned_start||!p.planned_end||p.planned_end<p.planned_start)return '尚未填写有效的维保服务起止日期。'
  return ''
 })
-function jumpTo(section){
- nextTick(()=>{let target=document.getElementById('mp-section-'+section);if(!target)return;if(target.tagName==='DETAILS'){target.open=true;target=target.querySelector('summary')||target}target.focus({preventScroll:true});const shell=document.querySelector('.mp-context');target.style.scrollMarginTop=(Math.round(shell?.getBoundingClientRect().height||0)+(innerWidth<768?65:80)+12)+'px';target.scrollIntoView({block:'start',behavior:'auto'})})
+const screenSize=window.matchMedia('(min-width:1024px)')
+const desktop=ref(screenSize.matches)
+function syncDesktop(){desktop.value=screenSize.matches}
+onMounted(()=>screenSize.addEventListener('change',syncDesktop))
+onBeforeUnmount(()=>screenSize.removeEventListener('change',syncDesktop))
+const workspaceTab=ref('cards'),maintenanceState=ref(null),maintenanceError=ref('')
+const canLink=computed(()=>can('contract:read')&&can('contract:write'))
+const customerChanged=computed(()=>!!selectedProject.value&&String(projectForm.value.customerId??'')!==String(selectedProject.value.customer_id??''))
+const customerImpact=ref(null),contractDraft=ref(null)
+function collectContracts(project,state){
+ const rows=new Map()
+ for(const c of [...(project?.contracts||[]),...(state?.contractHistory||[])]){
+  const key=String(c.id??c.contract_no)
+  rows.set(key,{...rows.get(key),...c})
+ }
+ return [...rows.values()]
+}
+const linkedContracts=computed(()=>collectContracts(selectedProject.value,maintenanceState.value))
+const historyCount=computed(()=>linkedContracts.value.length)
+const showOps=computed(()=>can('maintenance:read')||historyCount.value>0)
+const progress=[
+ ['honeybee_contract_uploaded','honeybeeContractUploaded','合同已上传小蜜蜂'],
+ ['honeybee_project_created','honeybeeProjectCreated','小蜜蜂项目已建立'],
+ ['project_materials_completed','projectMaterialsCompleted','项目资料已完成']
+]
+const completed=computed(()=>progress.filter(([key])=>maintenanceState.value?.[key]).length)
+const expiry=computed(()=>{
+ const p=selectedProject.value
+ const today=new Date()
+ const days=(Date.parse(date(p.planned_end))-Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()))/86400000
+ if(!p.planned_start||!Number.isFinite(days)||p.planned_end<p.planned_start)return ['','未填写有效期限']
+ if(days<0)return ['expired','已过期 '+(-days)+' 天']
+ if(days<=30)return ['warning','剩 '+days+' 天']
+ return ['mailed','在期']
+})
+async function showHistory(){
+ await nextTick()
+ const history=document.getElementById('mp-section-history')
+ if(!history)return
+ history.open=true
+ history.querySelector('summary')?.focus({preventScroll:true})
+ history.scrollIntoView({block:'start'})
+}
+let workspaceVersion=0
+async function loadMaintenance(id,version=workspaceVersion){
+ if(!can('maintenance:read'))return
+ maintenanceError.value=''
+ try{
+  const state=await api('/business/projects/'+id+'/maintenance')
+  if(version===workspaceVersion)maintenanceState.value=state
+ }catch{
+  if(version===workspaceVersion)maintenanceError.value='维保进度读取失败'
+ }
+}
+async function toggleProgress(key){
+ const s=maintenanceState.value
+ if(!s||busy.value||!can('maintenance:write'))return
+ busy.value=true;error.value='';notice.value=''
+ try{
+  const body={currentContractId:s.current_contract_id||null,publicCardStatus:s.public_card_status||'not_started',notes:s.notes||''}
+  for(const [field,param] of progress)body[param]=field===key?!s[field]:!!s[field]
+  maintenanceState.value=await api('/business/projects/'+selectedProject.value.id+'/maintenance',{method:'PUT',body:JSON.stringify(body)})
+  notice.value='维保进度已保存'
+ }catch(e){error.value=e.message}finally{busy.value=false}
+}
+const linkOpen=ref(false),linkId=ref(''),relationType=ref('service'),linkError=ref('')
+const relationLabels={service:'主合同',renewal:'续签',supplement:'补充协议',other:'其他'}
+const contractSearch={
+ async search(q){
+  const rows=await api('/business/contracts?serviceType=maintenance&q='+encodeURIComponent(q))
+  const existing=new Set(linkedContracts.value.map(c=>String(c.id)))
+  return {items:rows.filter(c=>!c.cancelled_at&&(!c.blank_batch||c.blank_returned_at)&&!existing.has(String(c.id)))
+   .map(c=>({id:c.id,name:c.contract_no+' · '+c.title})),more:false}
+ }
+}
+async function createLinkedContract(){
+ if(busy.value||!canLink.value||customerChanged.value||historyCount.value)return false
+ const p=selectedProject.value
+ busy.value=true
+ let number
+ try{
+  number=await api('/business/number-reservations',{method:'POST',body:JSON.stringify({purpose:'contract',serviceType:'maintenance'})})
+  if(disposed)return false
+  await api('/business/contracts',{method:'POST',body:JSON.stringify({...contractDraft.value,
+   serviceType:'maintenance',serviceTypes:['maintenance'],customerId:p.customer_id??null,
+   existingProjectIds:[p.id],numberReservationId:number.id})})
+  number=null
+  await refreshAllWorkspace()
+  notice.value='合同已创建并关联'
+ }finally{
+  if(number)await releaseReservation(number)
+  busy.value=false
+ }
+}
+function openLink(){
+ if(customerChanged.value||busy.value||!canLink.value)return
+ linkId.value='';relationType.value='service';linkError.value='';linkOpen.value=true
+}
+async function linkContract(){
+ if(!linkId.value||busy.value||customerChanged.value||!canLink.value)return
+ busy.value=true;linkError.value=''
+ try{
+  await api('/business/contracts/'+linkId.value+'/projects',{method:'POST',body:JSON.stringify({projectId:selectedProject.value.id,relationType:relationType.value})})
+  linkOpen.value=false
+  await refreshAllWorkspace()
+  if(!error.value)notice.value='合同已关联'
+ }catch(e){linkError.value=e.message}finally{busy.value=false}
 }
 const archivedMaterialIds=computed(()=>new Set((cardData.value?.materials||[]).map(m=>m.material_id)))
 const recommendedMaterials=computed(()=>cardData.value?.recommendedMaterials||[])
 const unarchivedRecommendedMaterials=computed(()=>recommendedMaterials.value.filter(m=>!archivedMaterialIds.value.has(m.id)))
 const availableMaterials=computed(()=>materialsLibrary.value.filter(m=>m.active&&!archivedMaterialIds.value.has(m.id)))
 async function releaseReservation(r=reservation.value){if(r?.id)try{await api('/business/number-reservations/'+encodeURIComponent(r.id),{method:'DELETE'})}catch{}}
-onBeforeUnmount(()=>{disposed=true;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);void releaseReservation()})
+onBeforeUnmount(()=>{disposed=true;workspaceVersion++;if(copiedTimer)clearTimeout(copiedTimer);setMobileTopbarAction?.(null);void releaseReservation()})
 function loadList(){if(canRead.value)return load()}
 async function loadMaterialsLibrary(){
  if(!canRead.value&&!canWrite.value)return
  materialsLibrary.value=await api('/maintenance/materials')
 }
-async function loadAux(){
+async function loadAux(version=workspaceVersion){
  const [c,e,ml]=await Promise.all([
   (canRead.value||canWrite.value)?api('/maintenance/projects/customers'):Promise.resolve([]),
   (canRead.value||canWrite.value)?api('/maintenance/projects/engineers'):Promise.resolve([]),
   (canRead.value||canWrite.value)?api('/maintenance/materials'):Promise.resolve([])
  ])
+ if(version!==workspaceVersion)return
  customers.value=c;engineers.value=e;materialsLibrary.value=ml
 }
+let contractRequest=0
 async function loadContracts(){
- if(!newProject.value.customerId){contracts.value=[];return}
- try{contracts.value=await api('/maintenance/projects/contracts?customerId='+encodeURIComponent(newProject.value.customerId))}
- catch(e){error.value=e.message}
+ const request=++contractRequest,customerId=newProject.value.customerId
+ contracts.value=[];newProject.value.contractId=''
+ if(!customerId)return
+ try{
+  const rows=await api('/maintenance/projects/contracts?customerId='+encodeURIComponent(customerId))
+  if(request===contractRequest&&createOpen.value)contracts.value=rows
+ }catch(e){if(request===contractRequest&&createOpen.value)error.value=e.message}
 }
+let cardRequest=0
 async function loadCardData(){
+ const version=workspaceVersion,request=++cardRequest
  const id=selectedProject.value?.id
  if(!id)return
  const data=await api('/maintenance/projects/'+id+'/cards')
- if(id===selectedProject.value?.id)cardData.value=data
+ if(version===workspaceVersion&&request===cardRequest&&id===selectedProject.value?.id)cardData.value=data
 }
 async function openWorkspace(id){
+ if(disposed||selectedProject.value&&busy.value)return
+ if(selectedProject.value&&(projectDirty.value||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？'))return
+ customerImpact.value=null;linkOpen.value=false;contractDraft.value=null
  rememberRow(id)
- tab.value='workspace';selectedProject.value=null;cardData.value=null;busy.value=true;error.value=''
+ tab.value='workspace';workspaceTab.value='cards';selectedProject.value=null;cardData.value=null
+ selectedMaterialId.value='';notice.value=''
+ await readWorkspace(id,true)
+}
+async function refreshAllWorkspace(){
+ await readWorkspace(selectedProject.value.id,false)
+ void loadList()
+}
+async function readWorkspace(id,initial){
+ const version=++workspaceVersion
+ busy.value=true;error.value='';maintenanceState.value=null
+ const state=loadMaintenance(id,version)
  try{
-  const p=await api('/maintenance/projects/'+id);selectedProject.value=p
-  projectForm.value={name:p.name||'',description:p.description||'',customerId:p.customer_id==null?'':String(p.customer_id),plannedStart:date(p.planned_start)==='—'?'':date(p.planned_start),
+  const path='/maintenance/projects/'+id
+  const [p,data]=await Promise.all([api(path),api(path+'/cards'),loadAux()])
+  if(version!==workspaceVersion)return
+  const keepDraft=!initial&&(projectDirty.value||hasInlinePartial())
+  selectedProject.value=p;cardData.value=data
+  if(!keepDraft)projectForm.value={name:p.name||'',description:p.description||'',customerId:p.customer_id==null?'':String(p.customer_id),plannedStart:date(p.planned_start)==='—'?'':date(p.planned_start),
    plannedEnd:date(p.planned_end)==='—'?'':date(p.planned_end),
    managerEmployeeId:p.manager_employee_id==null?'':String(p.manager_employee_id),
    technicalLeadEmployeeId:p.technical_lead_employee_id==null?'':String(p.technical_lead_employee_id)}
-  await Promise.all([loadCardData(),loadAux()])
-  if(['active_pending_mail','active_missing','active_mailed'].includes(cardStatus.value)||props.destination?.focus==='cards')jumpTo('cards')
- }catch(e){error.value=e.message}finally{busy.value=false}
+  await state
+ }catch(e){if(version===workspaceVersion)error.value=e.message}
+ finally{if(version===workspaceVersion)busy.value=false}
 }
-async function saveProject(){
- if(!selectedProject.value||busy.value)return
+async function saveProject(confirmed=false){
+ if(!selectedProject.value||busy.value||!canWrite.value)return
+ const id=selectedProject.value.id,version=workspaceVersion
+ if(hasInlinePartial()){error.value="请先补齐尚未输入完整的维保日期。";return}
  busy.value=true;error.value='';notice.value=''
  try{
   const body={...projectForm.value,customerId:projectForm.value.customerId||null,managerEmployeeId:projectForm.value.managerEmployeeId||null,
    technicalLeadEmployeeId:projectForm.value.technicalLeadEmployeeId||null,
    plannedStart:projectForm.value.plannedStart||null,plannedEnd:projectForm.value.plannedEnd||null}
-  selectedProject.value=await api('/maintenance/projects/'+selectedProject.value.id,{method:'PUT',body:JSON.stringify(body)})
+  if(customerChanged.value&&!(confirmed===true&&customerImpact.value?.customerId===body.customerId)){
+   const path='/business/projects/'+id+'/maintenance'
+   const [project,state]=await Promise.all([api('/maintenance/projects/'+id),can('maintenance:read')?api(path):null])
+   if(version!==workspaceVersion)return
+   const rows=collectContracts(project,state)
+   if(rows.length){
+    customerImpact.value={rows,customerId:body.customerId}
+    return
+   }
+  }
+  customerImpact.value=null
+  const saved=await api('/maintenance/projects/'+id,{method:'PUT',body:JSON.stringify(body)})
+  if(version!==workspaceVersion)return
+  selectedProject.value=saved
   await loadCardData();await loadList();notice.value='项目资料已保存'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -240,7 +387,13 @@ async function downloadProjectMaterial(m){
  error.value=''
  try{await downloadFile(m.file_id,m.original_name||((m.title||'附带资料')+'.pdf'))}catch(e){error.value=e.message}
 }
-function backToList(){if(props.destination?.id&&hasRouteParent()){history.back();return}if(busy.value||((projectDirty.value||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？')))return;tab.value='projects';selectedProject.value=null;cardData.value=null}
+function backToList(){
+ if(busy.value)return
+ if(props.destination?.id&&hasRouteParent()){history.back();return}
+ if((projectDirty.value||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？'))return
+ workspaceVersion++
+ tab.value='projects';selectedProject.value=null;cardData.value=null
+}
 watch([canWrite,tab,reserving,busy],()=>{
  if(!setMobileTopbarAction)return
  if(canWrite.value&&tab.value==='projects'){
@@ -263,7 +416,7 @@ watch(cardStatus,value=>{
  }
  void loadList()
 })
-onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspace(Number(props.destination.id))})
+onMounted(async()=>{await loadList();if(!workspaceVersion&&props.destination?.id)await openWorkspace(Number(props.destination.id))})
 </script>
 <template>
 <section class="maintenance-project-module">
@@ -275,7 +428,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  <section v-if="tab==='projects'" class="panel mp-panel">
   <p v-if="listFailed" class="message error" role="alert">项目列表未加载：{{listFailed}} <button type="button" class="secondary-button" @click="retry">重试</button></p>
   <div class="mp-toolbar"><div><h3>维保项目</h3><p>统一查看维护保养项目、负责人及维保卡生成和邮寄情况</p></div>
-   <div class="mp-tools"><input v-model="q" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
+   <div class="mp-tools"><input v-model="q" type="search" aria-label="搜索项目名称、编号或甲方" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
     <select v-model="cardStatus" class="m-desktop-only" aria-label="维保卡状态筛选"><option v-for="f in filters" :key="f.value" :value="f.value">{{f.label}}</option></select>
     <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
     <button v-if="q||cardStatus!=='all'" type="button" class="secondary-button" @click="clearListFilters">清除筛选</button>
@@ -328,27 +481,58 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  </section>
  <section v-else class="mp-workspace">
   <template v-if="selectedProject">
-   <section class="panel mp-panel mp-context">
-    <div class="mp-workspace-head"><div><button type="button" class="mp-back" @click="backToList">{{props.destination?.id&&hasRouteParent()?'← 返回上页':'← 返回维保项目'}}</button><h3>{{selectedProject.name}}</h3><p>{{selectedProject.project_no}}<template v-if="selectedProject.external_project_no"> · 其他编号 {{selectedProject.external_project_no}}</template> · {{selectedProject.customer_name||'暂未指定甲方'}}</p></div>
-     <span class="mp-status" :class="{generated:workspaceCardGenerated,mailed:workspaceCardMailed}">{{workspaceCardLabel}}</span>
+   <aside class="panel mp-panel mp-context">
+    <div class="mp-row">
+     <button class="mp-back" :disabled="busy" @click="backToList">{{props.destination?.id&&hasRouteParent()?'← 返回上页':'← 返回维保项目'}}</button>
+     <span class="mp-status" :class="{generated:workspaceCardGenerated,mailed:workspaceCardMailed,warning:!workspaceCardGenerated}">{{workspaceCardLabel}}</span>
     </div>
-    <dl class="mp-context-grid"><div><dt>本期归档合同</dt><dd>{{currentContract?.contract_no||(cardData?'未指定本期归档合同':'正在读取合同')}}</dd></div><div><dt>项目负责人</dt><dd>{{selectedProject.manager_name||'未分配'}}</dd></div><div><dt>本期维保期限</dt><dd>{{date(selectedProject.planned_start)}} 至 {{date(selectedProject.planned_end)}}</dd></div></dl>
-    <nav class="mp-section-nav" aria-label="维保工作台分区">
-      <button type="button" class="primary-button" @click="jumpTo('cards')">{{workspaceCardMailed?'查看本期卡':workspaceCardGenerated?'查看本期卡 / 邮寄':'处理本期维保卡'}}</button>
-      <button type="button" class="secondary-button" @click="jumpTo('materials')">附带资料</button>
-      <button type="button" class="secondary-button" @click="jumpTo('details')">项目资料</button>
-      <button type="button" class="secondary-button" @click="jumpTo('history')">年度历史</button>
+    <h3>{{selectedProject.name}}</h3>
+    <div>
+     <button class="mp-copy-no mp-number" @click="copyProjectNo(selectedProject.project_no)">{{selectedProject.project_no}} <small>{{copiedNo===selectedProject.project_no?'已复制':'复制'}}</small></button>
+     <div v-if="selectedProject.external_project_no">其他编号 {{selectedProject.external_project_no}}</div>
+     <div class="muted">甲方 · {{selectedProject.customer_name||'暂未指定'}}</div>
+    </div>
+    <dl class="mp-meta">
+     <div><dt>本期归档合同</dt><dd>{{currentContract?.contract_no||'未关联合同'}} <button v-if="!currentContract&&canLink" class="mp-inline-link" :disabled="busy||customerChanged" @click="openLink">关联</button></dd></div>
+     <div><dt>本期维保期限 <span class="mp-status" :class="expiry[0]">{{expiry[1]}}</span></dt><dd>{{date(selectedProject.planned_start)}} 至 {{date(selectedProject.planned_end)}}</dd></div>
+     <div><dt>项目负责人</dt><dd>{{selectedProject.manager_name||'未分配'}}</dd></div>
+     <div><dt>技术负责人</dt><dd>{{selectedProject.technical_lead_name||'未分配'}}</dd></div>
+    </dl>
+    <div v-if="maintenanceError" role="status">{{maintenanceError}} <button class="mp-inline-link" @click="loadMaintenance(selectedProject.id)">重试</button></div>
+    <details v-if="can('maintenance:read')&&maintenanceState" class="mp-progress" :open="desktop">
+     <summary>小蜜蜂与项目进度 · {{completed}}/3</summary>
+     <button v-for="[key,,label] in progress" :key="key" role="switch" :aria-checked="!!maintenanceState[key]" :disabled="busy||!can('maintenance:write')" @click="toggleProgress(key)">{{label}}<i aria-hidden="true"/></button>
+    </details>
+   </aside>
+   <div class="mp-main">
+    <nav class="mp-nav" role="tablist" aria-label="项目工作台">
+     <button role="tab" :aria-selected="workspaceTab==='cards'" @click="workspaceTab='cards'">本期维保卡<i v-if="cardBlockedReason||!workspaceCardMailed" aria-label="待处理"/></button>
+     <button role="tab" :aria-selected="workspaceTab==='materials'" @click="workspaceTab='materials'">附带资料 {{cardData.materials?.length||0}} <small v-if="unarchivedRecommendedMaterials.length">+{{unarchivedRecommendedMaterials.length}}</small></button>
+     <button role="tab" :aria-selected="workspaceTab==='details'" @click="workspaceTab='details'">项目资料与合同<i v-if="projectDirty||hasInlinePartial()" title="未保存" aria-label="未保存"/></button>
+     <button v-if="showOps" role="tab" :aria-selected="workspaceTab==='ops'" @click="workspaceTab='ops'">年度续签与出勤 <small>{{historyCount}} / {{maintenanceState?.visits?.length||0}}</small></button>
     </nav>
-   </section>
-
-   <section class="panel mp-panel mp-anchor" id="mp-section-cards" tabindex="-1">
-    <div v-if="cardBlockedReason" class="mp-readonly-box" role="status">{{cardBlockedReason}} <button v-if="selectedProject.contracts?.length&&canWrite" class="secondary-button" @click="jumpTo('details')">去补齐日期</button><button v-else-if="!selectedProject.contracts?.length&&can('contract:read')" class="secondary-button" @click="emit('navigate','business','contracts')">去合同管理</button></div>
-    <p v-if="!selectedProject.manager_employee_id" class="muted">尚未分配负责人，联系人和附带资料可能需手动补充。 <button v-if="canWrite" class="secondary-button" @click="jumpTo('details')">去补齐负责人</button></p>
+   <section v-show="workspaceTab==='cards'" role="tabpanel" class="panel mp-panel" id="mp-section-cards">
+    <div v-if="cardData.cards?.some(c=>c.id!==current?.id)" class="mp-actions"><button class="secondary-button" @click="showHistory">年度历史</button></div>
+    <div v-if="cardBlockedReason" class="mp-readonly-box warning mp-row" role="status">
+     {{cardBlockedReason}}
+     <template v-if="!historyCount">
+      <button v-if="canLink" class="primary-button" :disabled="busy||customerChanged" @click="openLink">＋ 关联已有合同</button>
+      <button v-if="canLink" class="secondary-button" :disabled="busy||customerChanged" @click="contractDraft={title:selectedProject.name,amount:'0'}">为此项目新建合同</button>
+      <span v-if="canLink&&customerChanged">请先保存甲方变更，再关联合同。</span>
+      <button v-if="can('contract:read')" class="secondary-button" @click="emit('navigate','business','contracts')">去合同管理</button>
+     </template>
+     <button v-else-if="canWrite" class="secondary-button" @click="workspaceTab='details'">去补齐日期</button>
+    </div>
+    <p v-if="!selectedProject.manager_employee_id" class="muted">尚未分配负责人，联系人和附带资料可能需手动补充。 <button v-if="canWrite" class="secondary-button" @click="workspaceTab='details'">去补齐负责人</button></p>
+    <div v-if="!desktop&&cardData.materials?.length===1&&can('file:read')" class="mp-row">
+     <span>{{cardData.materials[0].title}}</span>
+     <button type="button" class="secondary-button" @click="previewProjectMaterial(cardData.materials[0])">预览 / 打印</button>
+    </div>
     <MaintenanceCards :key="selectedProject.id" :project="selectedProject" :permissions="permissions" :data="cardData"
       :prepare="prepareCard" :refresh="refreshCards" :recommended="unarchivedRecommendedMaterials" :disabled="busy"/>
    </section>
-   <section class="panel mp-panel mp-anchor" id="mp-section-details" tabindex="-1"><h3>项目资料与关联合同</h3>
-    <form class="mp-form" @submit.prevent="saveProject">
+   <section v-show="workspaceTab==='details'" role="tabpanel" class="panel mp-panel" id="mp-section-details" tabindex="-1"><h3>项目资料与关联合同</h3>
+    <form class="mp-form" :inert="busy" @submit.prevent="saveProject()">
      <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label><label>所属甲方<SearchSelect v-model="projectForm.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方" :disabled="!canWrite"/></label>
      <label>维保服务开始日期<DatePicker v-model="projectForm.plannedStart" aria-label="维保服务开始日期" :disabled="!canWrite" /></label>
      <label><span class="mp-date-head"><span>维保服务结束日期</span><button v-if="canWrite" type="button" class="mp-inline-link" :disabled="!projectForm.plannedStart||busy" @click="fillOneYear(projectForm)">填入开始日期一年后</button></span><DatePicker v-model="projectForm.plannedEnd" aria-label="维保服务结束日期" :min="projectForm.plannedStart||''" :disabled="!canWrite" /></label>
@@ -357,9 +541,19 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
      <label class="wide">项目说明<textarea v-model="projectForm.description" rows="3" :disabled="!canWrite"></textarea></label>
      <div v-if="canWrite" class="mp-actions"><button type="submit" class="primary-button" :disabled="busy">保存项目资料</button></div>
     </form>
-    <div class="mp-contracts"><b>关联合同</b><span v-for="c in selectedProject.contracts||[]" :key="c.id">{{c.contract_no}} · {{c.title}}</span><span v-if="!selectedProject.contracts?.length" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span></div>
+    <div v-if="workspaceTab==='details'" class="mp-contracts">
+     <b>关联合同</b>
+     <button v-if="canLink" class="secondary-button" :disabled="busy||customerChanged" @click="openLink">＋ 关联已有合同</button>
+     <button v-if="canLink&&!historyCount" type="button" class="secondary-button" :disabled="busy||customerChanged" @click="contractDraft={title:selectedProject.name,amount:'0'}">为此项目新建合同</button>
+     <span v-if="canLink&&customerChanged">请先保存甲方变更，再关联合同。</span>
+     <button v-for="c in linkedContracts" :key="c.id" class="mp-contract" :disabled="!can('contract:read')" @click="emit('navigate','business','contracts',c.id)">
+      <span class="mp-tag engineer">{{relationLabels[c.relation_type]||'服务合同'}}</span>
+      {{c.contract_no}} · {{c.title}}
+     </button>
+     <span v-if="!historyCount" class="muted">尚未关联维保合同，关联合同后即可生成维保卡。</span>
+    </div>
    </section>
-   <section class="panel mp-panel mp-anchor" id="mp-section-materials" tabindex="-1">
+   <section v-show="workspaceTab==='materials'" role="tabpanel" class="panel mp-panel" id="mp-section-materials" tabindex="-1">
     <div class="mp-workspace-head">
      <div><h3>工程师附带资料</h3><p>与维保卡配套寄送甲方的工程师资质及说明文件（黑白打印，单独预览下载，不与维保卡合并；支持无合同项目关联）</p></div>
      <div class="mp-actions">
@@ -402,7 +596,42 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
     </div>
     <p v-else class="mp-hint">当前项目尚未关联附带资料。</p>
    </section>
+   <section v-if="showOps&&workspaceTab==='ops'" role="tabpanel" class="panel mp-panel">
+    <MaintenanceOpsPanel :project="selectedProject" :maintenance="maintenanceState" :permissions="permissions" :disabled="busy"
+     @updated="refreshAllWorkspace" @open-contract="cid=>emit('navigate','business','contracts',cid)"/>
+   </section>
+   </div>
+   <ModalDialog v-if="customerImpact" title="确认变更项目甲方" @close="customerImpact=null">
+    <div class="mp-link">
+     <p>将甲方从「{{selectedProject.customer_name||'未指定'}}」改为「{{customers.find(c=>String(c.id)===String(customerImpact.customerId))?.name||customerImpact.customerId||'未指定'}}」将同步修改以下合同，并可能影响同合同下的其他项目及间接关联的合同。</p>
+     <ul><li v-for="c in customerImpact.rows" :key="c.id">{{c.contract_no||'合同编号待定'}} · {{c.title||'未命名合同'}}</li></ul>
+     <div class="mp-actions">
+      <button type="button" class="secondary-button" @click="customerImpact=null">取消</button>
+      <button type="button" class="primary-button" @click="saveProject(true)">确认同步并保存</button>
+     </div>
+    </div>
+   </ModalDialog>
+   <FormDialog v-if="contractDraft" title="为此项目新建合同" auto-open :draft="contractDraft" :busy="busy" save-label="创建并关联" @close="contractDraft=null">
+    <template #default="{finish}">
+     <form class="mp-link" @submit.prevent="finish(createLinkedContract)">
+      <label>合同名称<input v-model.trim="contractDraft.title" maxlength="240" required pattern=".*\S.*" :disabled="busy"></label>
+      <label>合同金额（元）<input v-model="contractDraft.amount" type="number" min="0" step="0.01" required :disabled="busy"></label>
+      <p>提交后自动分配合同编号并关联「{{selectedProject.name}}」。</p>
+      <button type="submit" class="primary-button" :disabled="busy">创建并关联</button>
+     </form>
+    </template>
+   </FormDialog>
+   <ModalDialog v-if="linkOpen" title="关联已有合同" :busy="busy" @close="linkOpen=false">
+    <form class="mp-link" @submit.prevent="linkContract">
+     <strong>{{selectedProject.name}}</strong>
+     <label>维保合同<SearchSelect v-model="linkId" :remote="contractSearch" :allow-empty="false" :disabled="busy" placeholder="搜索合同编号或名称…" aria-label="搜索维保合同"/></label>
+     <label>关联类型<select v-model="relationType" :disabled="busy"><option value="service">主合同</option><option value="renewal">续签</option></select></label>
+     <p v-if="linkError" role="alert" class="message error">{{linkError}}</p>
+     <div class="mp-actions"><button type="button" class="secondary-button" :disabled="busy" @click="linkOpen=false">取消</button><button class="primary-button" :disabled="busy||!linkId">确认关联</button></div>
+    </form>
+   </ModalDialog>
   </template>
+  <div v-else-if="busy" class="panel mp-empty-workspace">正在加载工作台…</div>
   <div v-else class="panel mp-empty-workspace">请先在「维保项目」标签页选择一个项目，打开项目工作台。</div>
  </section>
 </section>
@@ -455,7 +684,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-tools input{min-width:220px}.mp-table-wrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}.mp-table{width:100%;min-width:880px;table-layout:fixed;border-collapse:separate;border-spacing:0}.mp-table th,.mp-table td{padding:11px 9px;border-bottom:1px solid var(--erp-border);text-align:left;font-size:12px;vertical-align:middle}
 .mp-table th{background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650;white-space:nowrap}.mp-table tbody tr:hover{background:var(--erp-subtle)}
 .mp-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mp-nowrap{white-space:nowrap}
-.mp-col-action{position:sticky;right:0;width:96px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px rgba(15,23,42,.22)}
+.mp-col-action{position:sticky;right:0;width:96px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px var(--erp-control-border)}
 .mp-table th.mp-col-action{background:var(--erp-subtle);z-index:2}.mp-table tbody tr:hover .mp-col-action{background:var(--erp-subtle)}
 .mp-copy-no{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;min-height:32px;padding:0;overflow-wrap:anywhere}
 .mp-copy-no small{padding:2px 4px;background:var(--erp-accent-soft);border-radius:4px}
@@ -500,10 +729,73 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
  .mp-actions{flex-wrap:wrap;width:100%;min-width:0}
  .mp-actions button,.mp-actions a{flex:1 1 auto;justify-content:center}
  .mp-material-pick select{min-width:0;width:100%}
- .mp-back{min-height:36px;display:inline-flex;align-items:center}
+ .mp-back{min-height:44px;display:inline-flex;align-items:center}
 }
 </style>
 
 <style scoped>
-.mp-context{position:sticky;top:80px;z-index:2;background:var(--erp-surface);border-color:var(--erp-border);box-shadow:0 4px 12px color-mix(in srgb,var(--erp-text) 8%,transparent)}.mp-context-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}.mp-context-grid dt{font-size:12px;color:var(--erp-muted)}.mp-context-grid dd{margin:3px 0;font-size:14px;overflow-wrap:anywhere}.mp-section-nav{display:flex;gap:8px;flex-wrap:wrap}.mp-anchor{scroll-margin-top:270px}.mp-anchor:focus{outline:2px solid var(--erp-accent);outline-offset:2px}@media(max-width:767px){.mp-context{position:sticky;top:calc(58px + env(safe-area-inset-top,0px));padding:10px!important}.mp-context .mp-workspace-head{gap:4px;margin-bottom:4px}.mp-context .mp-workspace-head h3{font-size:15px;margin:0}.mp-context .mp-workspace-head p{font-size:11px;margin:2px 0}.mp-context-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0}.mp-context-grid dt{font-size:11px}.mp-context-grid dd{font-size:12px;margin:2px 0}.mp-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.mp-section-nav button{min-height:44px;font-size:12px;padding:4px}.mp-anchor{scroll-margin-top:340px}}
+.maintenance-project-module,.mp-panel,.mp-main,.mp-workspace,.mp-link,.mp-link label{min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.maintenance-project-module button,.mp-link button,.mp-link select,.mp-main :deep(.card-period-title){min-height:44px;min-width:44px}
+.mp-link,.mp-contract{font-variant-numeric:tabular-nums}
+.mp-link input{min-width:0;min-height:44px}
+.mp-main,.mp-link,.mp-link label,.mp-meta{display:grid;gap:12px;align-content:start}
+.mp-link label{gap:6px}
+.mp-link select,.mp-contract{background:var(--erp-surface);color:var(--erp-text);border:1px solid var(--erp-control-border);border-radius:10px;padding:10px}
+.mp-contract{width:100%;text-align:left;cursor:pointer;white-space:normal}
+.mp-contract:hover:enabled{border-color:var(--erp-accent)}
+.mp-row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.mp-context{gap:8px;padding:16px;font-size:13px}
+.mp-context h3,.mp-context .mp-back,.mp-meta,.mp-meta dd{margin:0}
+.mp-context .mp-status{border-radius:999px}
+.mp-meta,.mp-progress{border-top:1px solid var(--erp-divider);padding-top:8px}
+.mp-meta dt{font-size:12px;color:var(--erp-muted)}
+.mp-meta dd{font-weight:600;font-variant-numeric:tabular-nums}
+.warning,.mp-nav small{background:var(--erp-warning-soft);color:var(--erp-warning)}
+.expired{background:var(--erp-danger-soft);color:var(--erp-danger)}
+.mp-progress summary{cursor:pointer;line-height:44px;font-weight:650}
+.mp-progress button{display:flex;align-items:center;justify-content:space-between;width:100%;background:transparent;border:0;color:var(--erp-text);font:inherit;padding:0}
+.mp-progress i{flex:none;width:34px;border-radius:16px;background:var(--erp-control-border);padding:3px;box-sizing:border-box}
+.mp-progress i:before{content:'';display:block;width:14px;height:14px;border-radius:50%;background:var(--erp-surface);transition:transform 160ms}
+.mp-progress [aria-checked=true] i{background:var(--erp-success)}
+.mp-progress [aria-checked=true] i:before{transform:translateX(14px)}
+.mp-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--erp-border);background:var(--erp-surface);border-radius:14px}
+.mp-nav button{border:none;border-radius:10px;background:transparent;color:var(--erp-muted);font-size:13px;font-weight:600;white-space:normal;padding:4px;transition:background-color 160ms}
+.mp-nav button[aria-selected=true],.mp-nav button:hover{background:var(--erp-accent-soft);color:var(--erp-accent)}
+.mp-nav i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--erp-warning);vertical-align:super;margin-left:3px}
+.mp-nav small{display:inline-block;padding:2px 5px;border-radius:8px;font-variant-numeric:tabular-nums}
+.mp-main :deep(#mp-section-history){scroll-margin-top:88px}
+.mp-main :deep(button){min-height:44px;min-width:44px;max-width:100%;white-space:normal}
+.mp-form label,.mp-actions,.mp-card>div,.mp-main :deep(.erp-date-picker){min-width:0}
+.mp-actions,.mp-date-head{flex-wrap:wrap}
+.mp-main .mp-material-pick select{min-width:0;max-width:100%}
+@media(min-width:1024px){
+ .mp-workspace{grid-template-columns:300px minmax(0,1fr);align-items:start;gap:18px}
+ .mp-context{position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto}
+}
+@media(min-width:1200px),(min-width:768px) and (max-width:1023.98px){
+ .mp-nav{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+}
+@media(min-width:768px) and (max-width:1023.98px){
+ .mp-toolbar{flex-wrap:wrap}
+ .mp-table-wrap.m-desktop-only{display:none!important}
+ .mp-panel>.m-only{display:block!important}
+ .mp-panel .m-card-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ .mp-panel .m-card{min-width:0;padding:12px;border:1px solid var(--erp-border);border-radius:12px}
+ .mp-panel .m-card-kv{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+}
+@media(max-width:1023.98px){
+ .mp-context{gap:3px;padding:10px 12px}
+ .mp-meta{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;font-size:12px}
+ .mp-context h3{font-size:16px}
+ .mp-progress{padding:0}
+}
+@media(max-width:480px){
+ .mp-tabs button{padding:6px 9px}
+ .mp-nav button{font-size:12px}
+ .mp-workspace-head,.mp-toolbar{flex-wrap:wrap}
+ .mp-meta>div:nth-child(2){grid-column:1/-1;grid-row:1}
+ .mp-meta>div:first-child{grid-column:1/-1}
+ .mp-meta>div:nth-child(-n+2){display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){.mp-progress i:before,.mp-nav button{transition:none}}
 </style>

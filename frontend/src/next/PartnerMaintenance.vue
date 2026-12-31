@@ -1,4 +1,5 @@
 <script setup>
+import { registerFormGuard } from './form-draft.mjs'
 import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
 import FileDropzone from './FileDropzone.vue'
@@ -20,6 +21,8 @@ const tab=ref(props.destination?.section||'partners'),busy=ref(false),error=ref(
 const partners=ref([]),contracts=ref([]),projects=ref([]),employees=ref([])
 const maintenance=ref(null),contractDetail=ref(null)
 const linkForm=ref({contractId:'',partnerId:'',sharePercent:'',notes:'',fileType:'contract'})
+const cardLabels={not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'}
+const fileLabels={contract:'合同原件',maintenance_card:'维保卡',other:'其他合同附件'}
 const relationLabels = { service:'服务合同', renewal:'年度续签', supplement:'补充合同', other:'其他' }
 const projectLink=ref({projectId:'',contractId:'',relationType:'service'})
 const leadership=ref({projectId:'',managerEmployeeId:'',technicalLeadEmployeeId:''})
@@ -31,8 +34,14 @@ const renewalReservation=ref(null),renewalOpen=ref(false),renewalReserving=ref(f
 let disposed=false
 const renewalHistoryDetail=ref(null)
 const documentContractId=ref(null)
+let historyRequest=0,maintenanceRequest=0,leadershipRequest=0,listRequest=0
 async function openRenewalHistory(contractId){
-  try{renewalHistoryDetail.value=await api('/business/contracts/'+contractId)}catch(e){error.value=e.message}
+  const request=++historyRequest
+  renewalHistoryDetail.value=null
+  try{
+    const detail=await api('/business/contracts/'+contractId)
+    if(request===historyRequest)renewalHistoryDetail.value=detail
+  }catch(e){if(request===historyRequest)error.value=e.message}
 }
 async function releaseRenewalReservation(reservation=renewalReservation.value){
   if(!reservation?.id)return
@@ -57,9 +66,9 @@ async function closeRenewal(){
   renewalOpen.value=false
   const reservation=renewalReservation.value
   renewalReservation.value=null
-  await releaseRenewalReservation(reservation)
   renewalForm.value={externalContractNo:'',title:'',amount:'0',notes:''}
   renewalFiles.value=[]
+  await releaseRenewalReservation(reservation)
 }
 async function createRenewal(){
   if(!maintenanceForm.value.projectId)return
@@ -74,12 +83,13 @@ async function createRenewal(){
     const contract=await api('/business/projects/'+maintenanceForm.value.projectId+'/maintenance-renewals',{
       method:'POST',body:JSON.stringify({...renewalForm.value,fileIds,numberReservationId:renewalReservation.value.id})
     })
+    renewalOpen.value=false
     renewalReservation.value=null
     renewalForm.value={externalContractNo:'',title:'',amount:'0',notes:''}
     renewalFiles.value=[]
     await load()
     await openMaintenance(Number(maintenanceForm.value.projectId))
-    notice.value='续签合同已创建并关联原项目；维保服务日期由项目工作台维护。'
+    notice.value='续签合同已创建并关联原项目'
     await openRenewalHistory(contract.id)
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -87,6 +97,7 @@ async function createRenewal(){
 const maintenanceProjects=computed(()=>projects.value.filter(p=>p.service_type==='maintenance'))
 const engineers=computed(()=>employees.value.filter(e=>e.employee_type==='engineer'&&e.status==='active'&&e.has_certificate))
 async function load(){
+  const request=++listRequest
   error.value=''
   try{
     const [p,c,pr,e]=await Promise.all([
@@ -95,15 +106,21 @@ async function load(){
       can('project:read')?api('/business/projects'):Promise.resolve([]),
       can('employee:read')?api('/business/employees'):Promise.resolve([])
     ])
+    if(request!==listRequest||disposed)return
     partners.value=p;contracts.value=c;projects.value=pr;employees.value=e
-  }catch(e){error.value=e.message}
+  }catch(e){if(request===listRequest)error.value=e.message}
 }
 const pendingFiles=ref([])
+const removeGuard=registerFormGuard(()=>({dirty:pendingFiles.value.length>0,busy:busy.value}))
 const uploadedIds=new WeakMap()
 let detailRequest=0
 async function openContractDetail(id){
+  if(pendingFiles.value.length&&String(contractDetail.value?.id)!==String(id)&&!confirm('切换合同会清空待上传附件，继续吗？')){
+    linkForm.value.contractId=projectLink.value.contractId=contractDetail.value.id
+    return
+  }
   const request=++detailRequest
-  if(contractDetail.value?.id!==id){
+  if(String(contractDetail.value?.id)!==String(id)){
     pendingFiles.value=[]
     contractDetail.value=null
     notice.value=''
@@ -148,26 +165,46 @@ async function linkProject(){
   try{await api('/business/contracts/'+projectLink.value.contractId+'/projects',{method:'POST',body:JSON.stringify({projectId:projectLink.value.projectId,relationType:projectLink.value.relationType})});notice.value='合同与项目关联已保存';await openContractDetail(Number(projectLink.value.contractId))}
   catch(e){error.value=e.message}
 }
+const loadingLeadership=ref(false)
 async function loadLeadership(id){
+  const request=++leadershipRequest
+  loadingLeadership.value=!!id
   if(!id){leadership.value.managerEmployeeId='';leadership.value.technicalLeadEmployeeId='';return}
   try{
     const p=await api('/business/projects/'+id)
+    if(request!==leadershipRequest)return
     leadership.value.managerEmployeeId=p.manager_employee_id||''
     leadership.value.technicalLeadEmployeeId=p.technical_lead_employee_id||''
-  }catch(e){error.value=e.message}
+  }catch(e){
+    if(request===leadershipRequest){leadership.value.projectId='';error.value=e.message}
+  }finally{if(request===leadershipRequest)loadingLeadership.value=false}
+}
+function cancelLeadershipLoad(){
+  leadershipRequest++
+  loadingLeadership.value=false
 }
 async function saveLeadership(){
+  if(loadingLeadership.value)return false
   try{await api('/business/projects/'+leadership.value.projectId+'/leadership',{method:'PUT',body:JSON.stringify({managerEmployeeId:leadership.value.managerEmployeeId,technicalLeadEmployeeId:leadership.value.technicalLeadEmployeeId})});notice.value='项目负责人和技术负责人已保存'}
   catch(e){error.value=e.message}
 }
 async function openMaintenance(id){
+  const request=++maintenanceRequest
+  historyRequest++
+  if(String(id)!==maintenanceForm.value.projectId){
+    maintenance.value=null
+    error.value=notice.value=''
+  }
   maintenanceForm.value.projectId=String(id)
   documentContractId.value=null
   visitForm.value.contractId=''
   visitForm.value.employeeIds=[]
+  visitForm.value.notes=''
   try{
     renewalHistoryDetail.value=null
-    maintenance.value=await api('/business/projects/'+id+'/maintenance')
+    const detail=await api('/business/projects/'+id+'/maintenance')
+    if(request!==maintenanceRequest||disposed)return
+    maintenance.value=detail
     Object.assign(maintenanceForm.value,{
       currentContractId:maintenance.value.current_contract_id||'',
       honeybeeContractUploaded:!!maintenance.value.honeybee_contract_uploaded,
@@ -176,7 +213,7 @@ async function openMaintenance(id){
       publicCardStatus:maintenance.value.public_card_status||'not_started',
       notes:maintenance.value.notes||''
     })
-  }catch(e){error.value=e.message}
+  }catch(e){if(request===maintenanceRequest)error.value=e.message}
 }
 function selectAnnualState(){
   const id=maintenanceForm.value.currentContractId
@@ -229,12 +266,12 @@ async function deleteAttachment(file){
   }catch(e){error.value=e.message}
   finally{busy.value=false}
 }
-onBeforeUnmount(()=>{disposed=true;if(renewalReservation.value?.id)void releaseRenewalReservation(renewalReservation.value)})
+onBeforeUnmount(()=>{disposed=true;removeGuard();if(renewalReservation.value?.id)void releaseRenewalReservation(renewalReservation.value)})
 onMounted(async ()=>{
   const target=props.destination
   tab.value=visibleTabs.value.some(t=>t.id===target?.section)?target.section:(visibleTabs.value[0]?.id||'')
   await load()
-  if(!target?.id||tab.value!==target.section)return
+  if(disposed||maintenanceRequest||detailRequest||leadershipRequest||!target?.id||tab.value!==target.section)return
   if(tab.value==='maintenance')await openMaintenance(target.id)
   else if(tab.value==='leadership'){leadership.value.projectId=target.id;await loadLeadership(target.id)}
   else if(tab.value==='links'){linkForm.value.contractId=target.id;projectLink.value.contractId=target.id;await openContractDetail(target.id)}
@@ -244,12 +281,20 @@ onMounted(async ()=>{
 <template>
 <section class="pm-module">
   <div v-if="tab!=='partners'" class="pm-head"><div><h2>{{({links:"合同关联与附件",leadership:"项目人员",maintenance:"维保项目详情"})[tab]}}</h2></div><button :disabled="busy" @click="refreshPage">刷新</button></div>
+  <aside v-if="tab==='links'" class="pm-guide">
+    <span>合同编号和附件可在合同管理中统一维护。</span>
+    <button type="button" class="secondary-button" :disabled="busy" @click="emit('navigate','business','contracts',Number(linkForm.contractId)||null)">前往合同管理</button>
+  </aside>
+  <aside v-else-if="tab==='maintenance'" class="pm-guide">
+    <span>小蜜蜂登记、年度续签和维护出勤已迁至维保项目工作台。</span>
+    <button type="button" class="secondary-button" :disabled="busy||renewalReserving" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId)||null,'maintenance')">前往维保项目工作台</button>
+  </aside>
   <p v-if="error" class="pm-msg error">{{error}}</p><p v-if="notice" class="pm-msg success">{{notice}}</p>
 
   <PartnerDirectory v-if="tab==='partners'" :permissions="props.permissions" @navigate="id=>emit('navigate','business','contracts',id)" />
 
   <div v-if="tab==='links'" class="pm-layout">
-    <div class="pm-panel"><h3>合同介绍来源与分成</h3><FormDialog :draft="linkForm" @discard="linkForm=$event" v-if="(can('contract:write')&&can('partner:read'))" title="关联合同中间人" :steps="['合同与分成']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
+    <div class="pm-panel"><h3>合同介绍来源与分成</h3><FormDialog :draft="linkForm" @discard="linkForm=$event;openContractDetail($event.contractId)" v-if="(can('contract:write')&&can('partner:read'))" title="关联合同中间人" :steps="['合同与分成']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkPartner())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同<SearchSelect v-model="linkForm.contractId" @change="openContractDetail(Number(linkForm.contractId))" required empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
@@ -261,7 +306,7 @@ onMounted(async ()=>{
 </form></template></FormDialog><p class="pm-note">一个合作方可以关联多份合同；每份合同可记录多个合作方，分成比例合计不得超过 100%。这里只记录约定比例，不登记实际付款。</p>
         <div v-if="contractDetail?.partners?.length" class="pm-contract"><b>合作方与分成</b><div v-for="p in contractDetail.partners" :key="p.id" class="pm-file"><span>{{p.name}} · {{p.share_percent}}%</span><button v-if="can('contract:write')" type="button" :disabled="busy" @click="unlinkPartner(p.id)">解除关联</button></div></div>
     <div class="pm-divider"></div>
-    <h3>合同与项目关联</h3><FormDialog :draft="projectLink" @discard="projectLink=$event" v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
+    <h3>合同与项目关联</h3><FormDialog :draft="projectLink" @discard="projectLink=$event;openContractDetail($event.contractId)" v-if="(can('contract:write')&&can('project:read'))" title="关联合同项目" :steps="['合同与项目']" :busy="busy" :error="error" @clear-error="error=''" save-label="关联">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>linkProject())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>合同<SearchSelect v-model="projectLink.contractId" @change="openContractDetail(Number(projectLink.contractId))" required empty-label="选择合同" aria-label="选择合同" preserve-type placeholder="选择合同" :options="contracts.map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
@@ -290,7 +335,7 @@ onMounted(async ()=>{
         <div class="pm-detail">
           <b>已上传附件（{{contractDetail.files?.length||0}}）</b>
           <div v-for="f in contractDetail.files" :key="f.id" class="pm-file pm-attachment">
-            <span>{{f.original_name}}<small>{{f.file_type==='contract'?'合同原件':'其他合同附件'}}</small></span>
+            <span>{{f.original_name}}<small>{{fileLabels[f.file_type]||'其他合同附件'}}</small></span>
             <button v-if="can('file:read')" type="button" @click="downloadFile(f.file_id,f.original_name)">下载</button>
             <button v-if="can('contract:write')" type="button" class="pm-delete" :disabled="busy" @click="deleteAttachment(f)">删除</button>
           </div>
@@ -301,25 +346,25 @@ onMounted(async ()=>{
     </div>
   </div>
 
-  <div v-if="tab==='leadership'" class="pm-panel"><h3>项目负责人及技术负责人</h3><FormDialog :draft="leadership" @discard="leadership=$event" title="分配项目人员" :steps="['负责人']" :busy="busy" :error="error" @clear-error="error=''">
+  <div v-if="tab==='leadership'" class="pm-panel"><h3>项目负责人及技术负责人</h3><FormDialog :draft="leadership" @discard="leadership=$event" @close="cancelLeadershipLoad" title="分配项目人员" :steps="['负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveLeadership())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目<SearchSelect v-model="leadership.projectId" @change="loadLeadership(Number(leadership.projectId))" required empty-label="选择项目" aria-label="选择项目" preserve-type placeholder="选择项目" :options="projects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
-<label>项目负责人<SearchSelect v-model="leadership.managerEmployeeId" required empty-label="选择工程师" aria-label="选择工程师" preserve-type placeholder="选择工程师" :options="engineers.map(e=>({id:e.id,name:e.full_name}))"/></label>
-<label>技术负责人<SearchSelect v-model="leadership.technicalLeadEmployeeId" required empty-label="选择另一位工程师" aria-label="选择工程师" preserve-type placeholder="选择另一位工程师" :options="(engineers.filter(x=>String(x.id)!==String(leadership.managerEmployeeId))).map(e=>({id:e.id,name:e.full_name}))"/></label>
-<button class="primary">保存项目人员</button>
+<label>项目负责人<SearchSelect v-model="leadership.managerEmployeeId" :disabled="loadingLeadership" required empty-label="选择工程师" aria-label="选择工程师" preserve-type placeholder="选择工程师" :options="engineers.map(e=>({id:e.id,name:e.full_name}))"/></label>
+<label>技术负责人<SearchSelect v-model="leadership.technicalLeadEmployeeId" :disabled="loadingLeadership" required empty-label="选择另一位工程师" aria-label="选择工程师" preserve-type placeholder="选择另一位工程师" :options="(engineers.filter(x=>String(x.id)!==String(leadership.managerEmployeeId))).map(e=>({id:e.id,name:e.full_name}))"/></label>
+<button class="primary" :disabled="loadingLeadership">保存项目人员</button>
 </div>
 </form></template></FormDialog><p class="pm-note">前端只列出在职且具有有效资格记录的工程师；服务端还会校验两人不同并再次核验资格有效期。</p></div>
 
   <div v-if="tab==='maintenance'" class="pm-layout">
-    <div class="pm-panel"><h3>选择维护保养项目</h3><div class="pm-list"><button v-for="p in maintenanceProjects" :key="p.id" @click="openMaintenance(p.id)" :class="{selected:String(maintenanceForm.projectId)===String(p.id)}"><b>{{p.name}}</b><small>{{p.project_no}} · {{p.customer_name}}</small></button></div></div>
+    <div class="pm-panel"><h3>选择维护保养项目</h3><div class="pm-list"><button v-for="p in maintenanceProjects" :key="p.id" :disabled="busy||renewalReserving||renewalOpen" @click="openMaintenance(p.id)" :class="{selected:String(maintenanceForm.projectId)===String(p.id)}"><b>{{p.name}}</b><small>{{p.project_no}} · {{p.customer_name}}</small></button></div></div>
     <div class="pm-panel" v-if="maintenance">
-      <h3>维保项目状态</h3><div class="pm-contract"><b>当前合同：{{maintenance.current_contract_no||'未指定'}}</b><small>合同上传：{{maintenance.honeybee_contract_uploaded?'已完成':'未完成'}} · 小蜜蜂项目：{{maintenance.honeybee_project_created?'已建立':'未建立'}}</small><small>项目资料：{{maintenance.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[maintenance.public_card_status]||'未开始'}}</small><small v-if="maintenance.notes">{{maintenance.notes}}</small></div><button class="secondary-button" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId))">返回项目档案</button><FormDialog :draft="maintenanceForm" @discard="maintenanceForm=$event" v-if="(can('maintenance:write'))" title="编辑维保状态" :steps="['维保状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
+      <h3>维保项目状态</h3><div class="pm-contract"><b>当前合同：{{maintenance.current_contract_no||'未指定'}}</b><small>合同上传：{{maintenance.honeybee_contract_uploaded?'已完成':'未完成'}} · 小蜜蜂项目：{{maintenance.honeybee_project_created?'已建立':'未建立'}}</small><small>项目资料：{{maintenance.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{cardLabels[maintenance.public_card_status]||'未开始'}}</small><small v-if="maintenance.notes">{{maintenance.notes}}</small></div><button class="secondary-button" @click="emit('navigate','business','projects',Number(maintenanceForm.projectId))">返回项目档案</button><FormDialog :draft="maintenanceForm" @discard="maintenanceForm=$event" v-if="(can('maintenance:write'))" title="编辑维保状态" :steps="['维保状态']" :busy="busy" :error="error" @clear-error="error=''" save-label="保存">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>saveMaintenance())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <fieldset :disabled="!can('maintenance:write')" class="wide" style="display:contents">
         <label>当前有效维护合同<SearchSelect v-model="maintenanceForm.currentContractId" @change="selectAnnualState" empty-label="未指定" aria-label="选择合同" preserve-type placeholder="未指定" :options="(maintenance.contractHistory||[]).map(c=>({id:c.id,name:`${c.contract_no} · ${c.title}`}))"/></label>
-        <label>公示卡状态（手工登记）<select v-model="maintenanceForm.publicCardStatus"><option value="not_started">未开始</option><option value="preparing">制作中</option><option value="sent">已寄出</option><option value="delivered">已送达</option></select></label>
+        <label>公示卡状态（手工登记）<select v-model="maintenanceForm.publicCardStatus"><option v-for="(label,key) in cardLabels" :key="key" :value="key">{{label}}</option></select></label>
         <label class="check"><input v-model="maintenanceForm.honeybeeContractUploaded" type="checkbox"> 合同已上传小蜜蜂</label>
         <label class="check"><input v-model="maintenanceForm.honeybeeProjectCreated" type="checkbox"> 小蜜蜂项目已建立</label>
         <label class="check"><input v-model="maintenanceForm.projectMaterialsCompleted" type="checkbox"> 项目资料已完成</label>
@@ -327,7 +372,7 @@ onMounted(async ()=>{
 </div>
 </form></template></FormDialog>
       <div class="pm-divider"></div><h3>年度维保合同续签</h3>
-      <p class="pm-note">续签合同沿用原项目，合同不再单独维护状态和服务日期；维保服务期限统一在项目工作台维护。</p>
+      <p class="pm-note">续签沿用原项目，服务期限在项目工作台维护。</p>
       <button v-if="maintenance.contractHistory?.length&&can('maintenance:write')&&can('contract:write')" type="button" class="primary" :disabled="busy||renewalReserving" @click="beginRenewal">{{renewalReserving?'正在预留编号…':'＋ 新建续签合同'}}</button>
       <FormDialog :draft="[renewalForm,renewalFiles]" v-if="renewalOpen" title="新建续签合同" :steps="['合同信息','附件与备注']" :busy="busy" :error="error" @clear-error="error=''" save-label="创建续签" auto-open @close="closeRenewal">
 <template #default="{step,finish}"><form class="pm-form" @submit.prevent="finish(()=>createRenewal())">
@@ -347,7 +392,7 @@ onMounted(async ()=>{
       <div class="pm-detail"><h4>历年维保合同与对应资料</h4>
         <div v-for="c in maintenance.contractHistory||[]" :key="c.id" class="pm-contract">
           <b>{{c.contract_no}} · {{c.title}}</b>
-          <small>关联维保项目 · {{ relationLabels[c.relation_type] || '服务' }}</small><small v-if="c.state_updated_at">小蜜蜂合同：{{c.honeybee_contract_uploaded?'已上传':'未上传'}} · 项目：{{c.honeybee_project_created?'已建立':'未建立'}} · 资料：{{c.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{({not_started:'未开始',preparing:'制作中',sent:'已寄出',delivered:'已送达'})[c.public_card_status]}}</small><small v-else>暂无该年度状态记录</small>
+          <small>关联维保项目 · {{ relationLabels[c.relation_type] || '未知关联类型' }}</small><small v-if="c.state_updated_at">小蜜蜂合同：{{c.honeybee_contract_uploaded?'已上传':'未上传'}} · 项目：{{c.honeybee_project_created?'已建立':'未建立'}} · 资料：{{c.project_materials_completed?'已完成':'未完成'}} · 公示卡（手工登记）：{{cardLabels[c.public_card_status]||'未登记'}}</small><small v-else>暂无该年度状态记录</small>
           <button type="button" class="secondary-button" @click="documentContractId=documentContractId===c.id?null:c.id">{{documentContractId===c.id?'收起年度资料':'维保卡 / 附带资料'}}</button>
           <button v-if="can('contract:read')" type="button" class="secondary-button" @click="openRenewalHistory(c.id)">查看该合同附件</button>
         </div>
@@ -355,10 +400,10 @@ onMounted(async ()=>{
         <div v-if="renewalHistoryDetail" class="pm-contract">
           <b>{{renewalHistoryDetail.contract_no}} · 独立附件记录</b>
           <div v-for="file in renewalHistoryDetail.files||[]" :key="file.id" class="pm-file">
-            <span>{{file.title||file.original_name}} · {{file.file_type}}</span>
+            <span>{{file.title||file.original_name}} · {{fileLabels[file.file_type]||'其他合同附件'}}</span>
             <button v-if="can('file:read')" type="button" @click="downloadFile(file.file_id,file.original_name)">下载</button>
           </div>
-          <p v-if="!renewalHistoryDetail.files?.length" class="pm-note">此合同暂无附件；请在「合同与项目关联」中上传本年度维保卡。</p>
+          <p v-if="!renewalHistoryDetail.files?.length" class="pm-note">此合同暂无附件。</p>
         </div>
       </div>
       <div class="pm-divider"></div><h3>维护日期与现场人员（按需登记）</h3><FormDialog :draft="visitForm" @discard="visitForm=$event" v-if="can('maintenance:write')" title="登记维护记录" :steps="['维护记录']" :busy="busy" :error="error" @clear-error="error=''">
@@ -387,5 +432,48 @@ onMounted(async ()=>{
 .pm-attachments .pm-attachment button{font-size:13px;padding:8px 12px}
 .pm-attachments .pm-attachment .pm-delete{color:var(--erp-danger);border-color:color-mix(in srgb,var(--erp-danger) 45%,var(--erp-border))}
 
-.pm-module{display:grid;gap:16px;color:var(--erp-fg-293b55)}.pm-head{display:flex;justify-content:space-between;align-items:flex-start}.pm-head h2{margin:4px 0;font-size:23px}.pm-head p{font-size:12px;color:var(--erp-fg-8390a2);margin:0}.pm-kicker{font-size:10px;letter-spacing:.14em;color:var(--erp-fg-587bb8);font-weight:700}.pm-head button,.pm-tabs button{border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:8px 12px;background:var(--erp-bg-fff);color:var(--erp-fg-60718a);font-size:12px}.pm-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--erp-border-e6ebf2);padding-bottom:10px}.pm-tabs button.active{background:var(--erp-bg-edf3ff);border-color:var(--erp-border-c8d7fa);color:var(--erp-fg-315bb3)}.pm-layout{display:grid;grid-template-columns:1fr 1fr;gap:14px}.pm-panel{background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:12px;padding:17px;display:grid;gap:14px;align-content:start}.pm-panel h3{font-size:15px;margin:0;color:var(--erp-fg-405675)}.pm-form{display:grid;grid-template-columns:1fr 1fr;gap:11px}.pm-form label{display:grid;gap:5px;font-size:11px;color:var(--erp-fg-75849a)}.pm-form .wide{grid-column:1/-1}.pm-form input,.pm-form select,.pm-form textarea{border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:9px;font:inherit;font-size:12px;color:var(--erp-fg-34465e);background:var(--erp-bg-fff);min-width:0}.pm-form select[multiple]{min-height:80px}.pm-form .check{display:flex;align-items:center;gap:8px}.pm-form .check input{width:auto}.primary{background:var(--erp-bg-315fca);color:white;border:0;border-radius:8px;padding:10px 14px;font-size:12px}.pm-list{display:grid;gap:7px;max-height:360px;overflow:auto}.pm-list button{display:grid;text-align:left;gap:4px;border:1px solid var(--erp-border-e8edf4);background:var(--erp-bg-fff);border-radius:9px;padding:11px}.pm-list button.selected{border-color:var(--erp-border-8da9e3);background:var(--erp-bg-f5f8ff)}.pm-list b,.pm-contract b{font-size:12px}.pm-list small,.pm-contract small{font-size:10px;color:var(--erp-fg-8491a3)}.pm-file{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--erp-fg-667891)}.pm-file button{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);border-radius:6px;padding:5px 8px;color:var(--erp-fg-4166aa);font-size:10px}.pm-detail{border-top:1px solid var(--erp-border-edf0f5);padding-top:12px;display:grid;gap:9px}.pm-detail h4{margin:0;font-size:12px}.pm-contract{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--erp-border-edf0f5);border-radius:8px}.pm-note{font-size:11px;color:var(--erp-fg-8290a3);line-height:1.7}.pm-upload{justify-self:start;background:var(--erp-bg-eef3fc);color:var(--erp-fg-4166aa);padding:9px 12px;border-radius:8px;font-size:11px;cursor:pointer}.pm-msg{padding:10px 13px;border-radius:8px;font-size:12px}.pm-msg.error{background:var(--erp-bg-fff0ed);color:var(--erp-fg-a33)}.pm-msg.success{background:var(--erp-bg-eaf7ef);color:var(--erp-fg-287449)}.pm-empty{font-size:11px;color:var(--erp-fg-9aa5b4);text-align:center;padding:18px}.pm-divider{height:1px;background:var(--erp-bg-edf0f5)}@media(max-width:767.98px){.pm-module,.pm-panel{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.pm-layout{grid-template-columns:minmax(0,1fr)}.pm-form{grid-template-columns:minmax(0,1fr)}.pm-form .wide{grid-column:auto}.pm-head{flex-direction:column;gap:10px}.pm-head button,.pm-panel>button{min-height:44px;width:100%;justify-content:center}.pm-file{flex-wrap:wrap}}
+.pm-module{display:grid;gap:16px;color:var(--erp-text)}
+.pm-module,.pm-form{font-variant-numeric:tabular-nums}
+.pm-guide{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:var(--erp-accent-soft);color:var(--erp-text);border:1px solid var(--erp-border);border-radius:12px;font-size:13px}
+.pm-guide button{flex:none}
+.pm-head{display:flex;justify-content:space-between;align-items:flex-start}
+.pm-head h2{margin:4px 0;font-size:23px}
+.pm-head button{border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:8px 12px;background:var(--erp-bg-fff);color:var(--erp-fg-60718a);font-size:12px}
+.pm-layout{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.pm-panel{background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:12px;padding:17px;display:grid;gap:14px;align-content:start}
+.pm-panel h3{font-size:15px;margin:0;color:var(--erp-fg-405675)}
+.pm-form{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.pm-form label{display:grid;gap:5px;font-size:11px;color:var(--erp-fg-75849a)}
+.pm-form .wide{grid-column:1/-1}
+.pm-form input,.pm-form select,.pm-form textarea{border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:9px;font:inherit;font-size:12px;color:var(--erp-fg-34465e);background:var(--erp-bg-fff);min-width:0}
+.pm-form select[multiple]{min-height:80px}
+.pm-form .check{display:flex;align-items:center;gap:8px}
+.pm-form .check input{width:auto}.primary{background:var(--erp-accent);color:var(--erp-on-accent);border:0;border-radius:8px;padding:10px 14px;font-size:12px}
+.pm-list{display:grid;gap:7px;max-height:360px;overflow:auto}
+.pm-list button{color:var(--erp-text);display:grid;text-align:left;gap:4px;border:1px solid var(--erp-border-e8edf4);background:var(--erp-bg-fff);border-radius:9px;padding:11px}
+.pm-list button.selected{border-color:var(--erp-border-8da9e3);background:var(--erp-bg-f5f8ff)}
+.pm-list b,.pm-contract b{font-size:12px}
+.pm-list small,.pm-contract small{font-size:10px;color:var(--erp-fg-8491a3)}
+.pm-file{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--erp-fg-667891)}
+.pm-file button{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);border-radius:6px;padding:5px 8px;color:var(--erp-fg-4166aa);font-size:10px}
+.pm-detail{border-top:1px solid var(--erp-border-edf0f5);padding-top:12px;display:grid;gap:9px}
+.pm-detail h4{margin:0;font-size:12px}
+.pm-contract{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--erp-border-edf0f5);border-radius:8px}
+.pm-note{font-size:11px;color:var(--erp-fg-8290a3);line-height:1.7}
+.pm-msg{padding:10px 13px;border-radius:8px;font-size:12px}
+.pm-msg.error{background:var(--erp-bg-fff0ed);color:var(--erp-fg-a33)}
+.pm-msg.success{background:var(--erp-bg-eaf7ef);color:var(--erp-fg-287449)}
+.pm-empty{font-size:11px;color:var(--erp-fg-9aa5b4);text-align:center;padding:18px}
+.pm-divider{height:1px;background:var(--erp-bg-edf0f5)}
+@media(max-width:767.98px){
+.pm-guide{flex-direction:column;align-items:stretch}
+.pm-guide button,.pm-file button,.pm-list button,.pm-panel button,.pm-attachments select,.pm-form :is(input:not([type=checkbox]),select,textarea,button,.check){min-height:44px;min-width:44px}
+.pm-file span,.pm-contract b{overflow-wrap:anywhere}
+.pm-module,.pm-panel{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+.pm-layout{grid-template-columns:minmax(0,1fr)}
+.pm-form{grid-template-columns:minmax(0,1fr)}
+.pm-form .wide{grid-column:auto}
+.pm-head{flex-direction:column;gap:10px}
+.pm-head button,.pm-panel>button{min-height:44px;width:100%;justify-content:center}
+.pm-file{flex-wrap:wrap}}
 </style>

@@ -76,8 +76,9 @@ public class ContractRemovalController {
         if(Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS(SELECT FROM erp_contract_project WHERE project_id=? AND contract_id<>?
               UNION ALL SELECT FROM erp_project WHERE id=? AND contract_id<>?
-              UNION ALL SELECT FROM erp_maintenance_project WHERE project_id=? AND current_contract_id<>?)
-            """,Boolean.class,projectId,id,projectId,id,projectId,id)))
+              UNION ALL SELECT FROM erp_maintenance_project WHERE project_id=? AND current_contract_id<>?
+              UNION ALL SELECT FROM erp_maintenance_visit WHERE project_id=? AND contract_id<>?)
+            """,Boolean.class,projectId,id,projectId,id,projectId,id,projectId,id)))
             throw conflict("该项目同时关联其他合同，请先核对合同关联，避免误删共享项目");
         if(Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT FROM erp_service_work_package WHERE project_id=?)",Boolean.class,projectId)))
             throw conflict("项目已有服务工作包，请先处理相关业务记录");

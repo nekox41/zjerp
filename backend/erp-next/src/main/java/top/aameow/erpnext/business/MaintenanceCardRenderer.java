@@ -26,6 +26,7 @@ public class MaintenanceCardRenderer {
         return new org.springframework.core.io.ClassPathResource("wbcard/"+name).getInputStream();
     }
     public byte[] render(Card card) throws IOException {
+        if(card==null)throw invalid("缺少维保卡资料");
         required(card.name(),"项目名称",255);required(card.company(),"维保机构",255);
         String leader=optional(card.leader(),"负责人",100);
         required(card.phone(),"联系电话",255);
@@ -57,7 +58,8 @@ public class MaintenanceCardRenderer {
     static String dates(String value) {
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("(\\d{4})[-年](\\d{1,2})[-月](\\d{1,2})日?").matcher(value);
         java.util.List<String> parts=new java.util.ArrayList<>();
-        while(m.find()) {java.time.LocalDate day=java.time.LocalDate.of(Integer.parseInt(m.group(1)),Integer.parseInt(m.group(2)),Integer.parseInt(m.group(3)));parts.add(day.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年MM月dd日")));}
+        try { while(m.find()) {java.time.LocalDate day=java.time.LocalDate.of(Integer.parseInt(m.group(1)),Integer.parseInt(m.group(2)),Integer.parseInt(m.group(3)));parts.add(day.format(java.time.format.DateTimeFormatter.ofPattern("yyyy年MM月dd日")));}
+        } catch(java.time.DateTimeException ex){throw invalid("维保日期无效");}
         return parts.size()==2?String.join("至",parts):value.replace(" 至 ","至");
     }
     private static void required(String s,String label,int max) {
@@ -66,7 +68,7 @@ public class MaintenanceCardRenderer {
     }
     private static String optional(String s,String label,int max) {
         if(s==null)return "";
-        String trimmed=s.trim();
+        String trimmed=s.strip();
         if(trimmed.length()>max)throw invalid(label+"不能超过"+max+"字");
         if(trimmed.codePoints().anyMatch(c->Character.isISOControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))throw invalid(label+"包含无效控制字符");
         return trimmed;

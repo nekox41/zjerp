@@ -258,28 +258,153 @@ public final class BusinessNumberPool {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "编号预留已失效，请重新打开新建窗口");
     }
 
-    // Both reservations may reference the same contract and project. Release only the deleted number.
-    static void releaseDeleted(JdbcTemplate jdbc,String type,String number,boolean project,long actor){
+    record ParsedNumber(String serviceType, String numberFormat, int year, int sequence) {}
+
+    static String normalizeManualNumber(String raw) {
+        String no = Objects.toString(raw,"").strip();
+        if (!no.matches("[A-Za-z0-9._/-]{1,80}"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"编号须为1至80位英文字母、数字或 . _ / -");
+        return no.toUpperCase(Locale.ROOT);
+    }
+
+    static ParsedNumber parseStandardNumber(String number) {
+        if (number == null) return null;
+        var modern = java.util.regex.Pattern.compile("^(ZJWB|ZJJC|ZJPD|ZJPG|ZJFW|ZJZH)-(20[0-9]{2})-([0-9]{1,8})$").matcher(number);
+        if (modern.matches())
+            return parsed(PREFIXES,modern.group(1),"new",modern.group(2),modern.group(3));
+        var legacy = java.util.regex.Pattern.compile("^ZJXF(20[0-9]{2})(0[1-9]|1[0-2])(WB|JC|PD|PG|QT)([0-9]{1,8})$").matcher(number);
+        return legacy.matches() ? parsed(LEGACY_CODES,legacy.group(3),"legacy",legacy.group(1),legacy.group(4)) : null;
+    }
+
+    private static ParsedNumber parsed(Map<String,String> codes,String code,String format,String year,String seq) {
+        String type = codes.entrySet().stream().filter(e -> e.getValue().equals(code)).findFirst().orElseThrow().getKey();
+        return new ParsedNumber(type,format,Integer.parseInt(year),Integer.parseInt(seq));
+    }
+
+    static Map<String,Object> checkAvailability(JdbcTemplate jdbc,String rawNumber,String purpose,Long excludeContractId) {
+        return availability(jdbc,normalizeManualNumber(rawNumber),purpose,excludeContractId,null);
+    }
+
+    private static Map<String,Object> availability(JdbcTemplate jdbc,String no,String purpose,Long contract,Long project) {
+        ParsedNumber p = parseStandardNumber(no);
+        String key = "(upper(reservation_no)=? OR (service_type=? AND number_format=? AND number_year=? AND sequence_no=?))";
+        Object[] args = {no,p==null?null:p.serviceType(),p==null?null:p.numberFormat(),p==null?null:p.year(),p==null?null:p.sequence()};
+        jdbc.update("""
+            UPDATE erp_number_reservation SET status='released',released_at=now()
+            WHERE status='reserved' AND expires_at<=now() AND
+            """ + key,args);
+        var rows = switch (purpose) {
+            case "contract" -> jdbc.queryForList("""
+                SELECT id,title FROM erp_contract WHERE upper(contract_no)=? AND id IS DISTINCT FROM ? LIMIT 1
+                """,no,contract);
+            case "project" -> jdbc.queryForList("""
+                SELECT id,name AS title FROM erp_project WHERE id IS DISTINCT FROM ? AND
+                (upper(project_no)=? OR id IN (SELECT project_id FROM erp_project_service_number WHERE upper(project_no)=?)) LIMIT 1
+                """,project,no,no);
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"编号用途无效");
+        };
+        String type = purpose;
+        if (rows.isEmpty()) {
+            Object[] binds = java.util.Arrays.copyOf(args,args.length+1);
+            binds[args.length] = "contract".equals(purpose) ? contract : null;
+            rows = jdbc.queryForList("""
+                SELECT reservation_id AS id,reservation_no AS title FROM erp_number_reservation
+                WHERE (status='consumed' OR (status='reserved' AND expires_at>now())) AND
+                """ + key + """
+                  AND (status='reserved' OR purpose='project' OR contract_id IS NULL OR contract_id IS DISTINCT FROM ?)
+                LIMIT 1
+                """,binds);
+            type = "reservation";
+        }
+        var hit = rows.isEmpty() ? Map.of() : rows.get(0);
+        String message = rows.isEmpty() ? "该编号可用" : switch(type) {
+            case "contract" -> "编号已被合同《"+hit.get("title")+"》占用，可互换编号";
+            case "project" -> "编号已被项目《"+hit.get("title")+"》占用";
+            default -> "编号已被预留或使用："+hit.get("title");
+        };
+        Map<String,Object> result = new HashMap<>();
+        result.put("available",rows.isEmpty());
+        result.put("normalized",no);
+        result.put("conflictType",rows.isEmpty()?null:type);
+        result.put("conflictId",hit.get("id"));
+        result.put("conflictTitle",hit.get("title"));
+        result.put("message",message);
+        return result;
+    }
+
+    // Serialize custom numbers before INSERT, and use the allocator's lock for standard numbers.
+    static String prepareManual(JdbcTemplate jdbc,String raw,String purpose,Long contract,Long project) {
+        String no = normalizeManualNumber(raw);
+        var p = parseStandardNumber(no);
+        if (p == null || p.sequence()==0) {
+            jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",purpose+":"+no);
+        } else {
+            jdbc.update("""
+                INSERT INTO erp_number_pool(service_type,number_format,number_year,last_number)
+                VALUES(?,?,?,0) ON CONFLICT DO NOTHING
+                """,p.serviceType(),p.numberFormat(),p.year());
+            jdbc.queryForObject("""
+                SELECT last_number FROM erp_number_pool WHERE service_type=? AND number_format=? AND number_year=? FOR UPDATE
+                """,Integer.class,p.serviceType(),p.numberFormat(),p.year());
+        }
+        var result = availability(jdbc,no,purpose,contract,project);
+        if (!Boolean.TRUE.equals(result.get("available")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,result.get("message").toString());
+        return no;
+    }
+
+    static void claimManualContractNumber(JdbcTemplate jdbc,String no,long contractId,long actor) {
+        claim(jdbc,no,"contract",contractId,null,actor);
+    }
+
+    static void claimManualProjectNumber(JdbcTemplate jdbc,String no,String serviceType,Long contractId,long projectId,long actor) {
+        prefix(serviceType);
+        claim(jdbc,no,"project",contractId,projectId,actor);
+    }
+
+    private static void claim(JdbcTemplate jdbc,String no,String purpose,Long contract,Long project,long actor) {
+        no = prepareManual(jdbc,no,purpose,contract,project);
+        var p = parseStandardNumber(no);
+        if (p == null || p.sequence()==0) return; // Pool sequences start at one.
+        jdbc.update("""
+            UPDATE erp_number_pool SET last_number=GREATEST(last_number,?),updated_at=now()
+            WHERE service_type=? AND number_format=? AND number_year=?
+            """,p.sequence(),p.serviceType(),p.numberFormat(),p.year());
+        jdbc.update("""
+            DELETE FROM erp_number_reservation WHERE service_type=? AND number_format=? AND number_year=?
+              AND sequence_no=? AND status='released'
+            """,p.serviceType(),p.numberFormat(),p.year(),p.sequence());
+        jdbc.update("""
+            INSERT INTO erp_number_reservation(reservation_id,service_type,number_format,number_year,sequence_no,
+              reservation_no,purpose,reserved_by,status,expires_at,consumed_at,contract_id,project_id)
+            VALUES(?,?,?,?,?,?,?,?,'consumed',now(),now(),?,?)
+            """,UUID.randomUUID(),p.serviceType(),p.numberFormat(),p.year(),p.sequence(),no,purpose,actor,contract,project);
+    }
+
+    static void releaseDeleted(JdbcTemplate jdbc,String type,String number,boolean project,long actor) {
         int count=jdbc.update("""
             UPDATE erp_number_reservation SET status='released',released_at=now()
-            WHERE reservation_no=? AND service_type=? AND (purpose='project')=? AND status='consumed'
-            """,number,type,project);
-        if(count>0)return;
+            WHERE reservation_no=? AND (purpose='project')=? AND status='consumed'
+            """,number,project);
+        var p=parseStandardNumber(number);
+        if(count>0 || p==null || p.sequence()==0) return;
+        jdbc.update("""
+            INSERT INTO erp_number_reservation(reservation_id,service_type,number_format,number_year,
+              sequence_no,reservation_no,purpose,reserved_by,status,expires_at,released_at)
+            VALUES(?,?,?,?,?,?,?,?,'released',now(),now())
+            """,UUID.randomUUID(),p.serviceType(),p.numberFormat(),p.year(),p.sequence(),number,project?"project":"contract",actor);
+    }
 
-        // Imported records can predate reservation tracking.
-        int year=LocalDate.now(BUSINESS_ZONE).getYear();
-        for(String format:List.of("new","legacy")){
-            if(format.equals("legacy")&&!LEGACY_CODES.containsKey(type))continue;
-            var match=java.util.regex.Pattern.compile(matchPattern(type,format,year)).matcher(number);
-            if(!match.matches())continue;
-            int sequence=Integer.parseInt(match.group(1));
-            if(sequence>0)jdbc.update("""
-                INSERT INTO erp_number_reservation(reservation_id,service_type,number_format,number_year,
-                  sequence_no,reservation_no,purpose,reserved_by,status,expires_at,released_at)
-                VALUES(?,?,?,?,?,?,?,?,'released',now(),now())
-                """,UUID.randomUUID(),type,format,year,sequence,number,project?"project":"contract",actor);
-            return;
-        }
+    static void swapContractReservationPointers(JdbcTemplate jdbc,long idA,String noA,long idB,String noB) {
+        String sql = """
+            SELECT reservation_id FROM erp_number_reservation WHERE contract_id=? AND reservation_no=?
+              AND status='consumed' AND purpose<>'project' FOR UPDATE
+            """;
+        var first = jdbc.queryForList(sql,UUID.class,idA,noA);
+        var second = jdbc.queryForList(sql,UUID.class,idB,noB);
+        String update = "UPDATE erp_number_reservation SET contract_id=? WHERE reservation_id=?";
+        for (UUID id:first) jdbc.update(update,idB,id);
+        for (UUID id:second) jdbc.update(update,idA,id);
     }
 
     static boolean release(JdbcTemplate jdbc, String rawId, long actor) {

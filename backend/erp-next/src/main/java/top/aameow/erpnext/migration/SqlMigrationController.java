@@ -38,7 +38,10 @@ public class SqlMigrationController {
     private record StagedSql(String id, long ownerId, String fileName, Path filePath, String sha256, Instant expiresAt) {}
 
     private long requireAdmin(Authentication a) {
-        long id = ((CurrentUser) a.getPrincipal()).id();
+        if (a == null || !a.isAuthenticated() || !(a.getPrincipal() instanceof CurrentUser actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅系统管理员可访问迁移控制台");
+        }
+        long id = actor.id();
         Integer count = jdbc.queryForObject(
             "SELECT COUNT(*) FROM erp_identity_role ir JOIN erp_role r ON r.id=ir.role_id JOIN erp_identity i ON i.id=ir.identity_id WHERE ir.identity_id=? AND r.code='admin' AND i.status='active'",
             Integer.class, id);
@@ -91,20 +94,23 @@ public class SqlMigrationController {
         long actorId = requireAdmin(a);
         byte[] bytes;
         String fileName;
-        if (file != null && !file.isEmpty()) {
+        boolean direct = file != null && !file.isEmpty();
+        String stagedHash = null;
+        if (direct) {
             bytes = readSqlFile(file);
             fileName = cleanFilename(file.getOriginalFilename());
         } else if (stagingId != null && !stagingId.isBlank()) {
             StagedSql entry = staged.get(stagingId.trim());
             if (entry == null || entry.ownerId() != actorId || entry.expiresAt().isBefore(Instant.now())) {
-                staged.remove(stagingId.trim());
+                if (entry != null && entry.ownerId() == actorId) removeStaged(entry.id());
                 throw new ResponseStatusException(HttpStatus.GONE, "预检暂存文件已过期或不存在，请重新上传 SQL 文件");
             }
             if (expectedSha256 != null && !expectedSha256.isBlank() && !expectedSha256.equalsIgnoreCase(entry.sha256())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "文件校验摘要不一致，请重新上传预检");
             }
-            try {
-                bytes = Files.readAllBytes(entry.filePath());
+            stagedHash = entry.sha256();
+            try (var input = Files.newInputStream(entry.filePath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                bytes = readBounded(input);
                 fileName = entry.fileName();
             } catch (IOException e) {
                 throw new ResponseStatusException(HttpStatus.GONE, "读取暂存 SQL 文件失败，请重新上传");
@@ -120,10 +126,15 @@ public class SqlMigrationController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
 
+        if ((stagedHash != null && !stagedHash.equalsIgnoreCase(dump.sha256()))
+                || (expectedSha256 != null && !expectedSha256.isBlank() && !expectedSha256.equalsIgnoreCase(dump.sha256()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "文件校验摘要不一致，请重新上传预检");
+        }
+
         var opts2 = new LegacySqlRemapper.MigrationOptions(
             migrateUsers, autoCreateMaintenanceProjects, syncMaintenanceCards, syncLegacyDocuments, syncNumberPools);
         Map<String, Object> result = remapper.execute(dump, opts2, actorId, fileName);
-        if (stagingId != null && !stagingId.isBlank()) {
+        if (!direct) {
             removeStaged(stagingId.trim());
         }
         return result;
@@ -140,11 +151,19 @@ public class SqlMigrationController {
         if (!name.endsWith(".sql") && !name.endsWith(".txt")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持上传 .sql 导出的数据库脚本文件");
         }
-        try {
-            return file.getBytes();
+        try (var input = file.getInputStream()) {
+            return readBounded(input);
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无法读取上传的 SQL 文件");
         }
+    }
+
+    private byte[] readBounded(java.io.InputStream input) throws IOException {
+        byte[] bytes = input.readNBytes((int) MAX_SQL_BYTES + 1);
+        if (bytes.length > MAX_SQL_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "SQL 文件不能超过 100MB");
+        }
+        return bytes;
     }
 
     private String cleanFilename(String raw) {
@@ -155,14 +174,19 @@ public class SqlMigrationController {
         return cleaned.isBlank() ? "legacy.sql" : cleaned;
     }
 
-    private String stageBytes(long ownerId, String fileName, byte[] bytes, String sha256) {
+    private synchronized String stageBytes(long ownerId, String fileName, byte[] bytes, String sha256) {
         evictExpiredAndExcess();
         String id = UUID.randomUUID().toString();
         try {
             Path dir = Paths.get(System.getProperty("java.io.tmpdir"), "zjerp-sql-staging");
             Files.createDirectories(dir);
-            Path path = dir.resolve(id + ".sql");
-            Files.write(path, bytes);
+            Path path = Files.createTempFile(dir, id, ".sql");
+            try {
+                Files.write(path, bytes);
+            } catch (IOException e) {
+                Files.deleteIfExists(path);
+                throw e;
+            }
             staged.put(id, new StagedSql(id, ownerId, fileName, path, sha256, Instant.now().plusSeconds(STAGING_TTL_SECONDS)));
             return id;
         } catch (IOException e) {

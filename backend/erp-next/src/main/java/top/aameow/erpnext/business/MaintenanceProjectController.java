@@ -18,23 +18,43 @@ public class MaintenanceProjectController {
     public MaintenanceProjectController(JdbcTemplate jdbc){this.jdbc=jdbc;}
     private long actor(Authentication a){return ((CurrentUser)a.getPrincipal()).id();}
     private Map<String,Object> one(String sql,Object...args){
-        return jdbc.queryForList(sql,args).stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"项目不存在"));
+        return findOne("项目不存在",sql,args);
+    }
+    private Map<String,Object> findOne(String message,String sql,Object...args){
+        return jdbc.queryForList(sql,args).stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,message));
     }
     private String required(Map<String,Object>b,String key){
-        Object v=b.get(key);if(v==null||v.toString().isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,key+" 不能为空");return v.toString().trim();
+        String value=Objects.toString(b.get(key),"").trim();
+        if(value.isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"name".equals(key)?"项目名称不能为空":"编号预留标识不能为空");
+        if("name".equals(key)&&value.codePointCount(0,value.length())>240)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目名称不能超过240个字符");
+        return value;
     }
     private Long optionalLong(Map<String,Object>b,String key){
-        Object v=b.get(key);return v==null||v.toString().isBlank()?null:Long.valueOf(v.toString());
+        Object v=b.get(key);
+        if(v==null||v.toString().isBlank())return null;
+        try{
+            long id=Long.parseLong(v.toString().trim());
+            if(id>0)return id;
+        }catch(NumberFormatException ignored){}
+        String label=switch(key){
+            case "customerId" -> "客户";
+            case "contractId" -> "合同";
+            case "managerEmployeeId" -> "项目负责人";
+            default -> "技术负责人";
+        };
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,label+"编号无效");
     }
     private String optionalText(Map<String,Object>b,String key){
         Object v=b.get(key);if(v==null)return null;String s=v.toString().trim();return s.isEmpty()?null:s;
     }
     private LocalDate date(Map<String,Object>b,String key,LocalDate fallback){
         if(!b.containsKey(key))return fallback;Object v=b.get(key);if(v==null||v.toString().isBlank())return null;
-        try{return LocalDate.parse(v.toString());}catch(java.time.format.DateTimeParseException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,key+" 日期格式无效");}
+        try{return LocalDate.parse(v.toString());}catch(java.time.format.DateTimeParseException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"plannedStart".equals(key)?"开始日期格式无效":"结束日期格式无效");}
     }
     private void requireEngineer(long id){
-        Map<String,Object> e=one("SELECT id,employee_type FROM erp_employee WHERE id=?",id);
+        Map<String,Object> e=jdbc.queryForList("SELECT id,employee_type FROM erp_employee WHERE id=? FOR SHARE",id)
+            .stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"员工不存在"));
         if(!"engineer".equals(e.get("employee_type")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是工程师员工");
     }
     private Map<String,Object> project(long id){
@@ -91,7 +111,8 @@ public class MaintenanceProjectController {
     @GetMapping("/contracts") @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")
     public List<Map<String,Object>> contracts(@RequestParam long customerId){
         return jdbc.queryForList("""
-            SELECT DISTINCT c.id,c.contract_no,c.title FROM erp_contract c WHERE c.customer_id=? AND (
+            SELECT DISTINCT c.id,c.contract_no,c.title FROM erp_contract c WHERE c.customer_id=? AND c.cancelled_at IS NULL
+              AND (c.blank_batch IS NULL OR c.blank_returned_at IS NOT NULL) AND (
               c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance')
             ) ORDER BY c.id DESC
             """,customerId);
@@ -100,10 +121,10 @@ public class MaintenanceProjectController {
     public Map<String,Object> create(@RequestBody Map<String,Object>b,Authentication a){
         String name=required(b,"name");
         Long customer=optionalLong(b,"customerId");
-        if(customer!=null)one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
+        if(customer!=null)findOne("客户不存在或已停用","SELECT id FROM erp_customer WHERE id=? AND status='active' FOR SHARE",customer);
         Long contract=optionalLong(b,"contractId");
         if(contract!=null){
-            Map<String,Object> c=one("SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
+            Map<String,Object> c=findOne("合同不存在或不可关联","SELECT id,customer_id,service_type FROM erp_contract WHERE id=? AND cancelled_at IS NULL AND (blank_batch IS NULL OR blank_returned_at IS NOT NULL) FOR UPDATE",contract);
             Long contractCustomer=optionalLong(c,"customer_id");
             if(customer==null)customer=contractCustomer;
             else if(contractCustomer==null){
@@ -142,7 +163,7 @@ public class MaintenanceProjectController {
         if(manager!=null&&manager.equals(technical))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目负责人和技术负责人必须是不同人员");
         Long customer=b.containsKey("customerId")?optionalLong(b,"customerId"):optionalLong(current,"customer_id");
         if(b.containsKey("customerId")&&customer!=null&&!Objects.equals(customer,optionalLong(current,"customer_id")))
-            one("SELECT id FROM erp_customer WHERE id=? AND status='active'",customer);
+            findOne("客户不存在或已停用","SELECT id FROM erp_customer WHERE id=? AND status='active' FOR SHARE",customer);
         LocalDate start=date(b,"plannedStart",current.get("planned_start")==null?null:LocalDate.parse(current.get("planned_start").toString().substring(0,10)));
         LocalDate end=date(b,"plannedEnd",current.get("planned_end")==null?null:LocalDate.parse(current.get("planned_end").toString().substring(0,10)));
         if(start!=null&&end!=null&&end.isBefore(start))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"维保服务结束日期不能早于开始日期");

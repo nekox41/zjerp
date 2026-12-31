@@ -129,7 +129,7 @@ const pageTitle = computed(() => {
     ? (destination.value?.serviceType === 'maintenance' ? '维保项目' : '其他技术服务')
     : ({ employees: '员工档案', customers: '甲方管理', contracts: '合同管理' })[destination.value?.section] || '业务档案'
   if (tab.value === 'partner-maintenance') return ({ partners: '中间人管理', links: '合同关联与附件', leadership: '项目人员', maintenance: '维保项目详情' })[destination.value?.section] || '中间人管理'
-  return ({ overview: '概览', equipment: '设备管理', identities: '账户管理', migration: '数据迁移', 'system-status': '系统状态', 'pdf-color-split': '分色打印', 'service-workflow': '技术服务交付', 'inspection-templates': '检测报告模板' })[tab.value] || '概览'
+  return ({ overview: '概览', equipment: '设备管理', identities: '账户管理', migration: '数据迁移', 'system-status': '系统状态', 'pdf-color-split': '分色打印', 'service-workflow': '检测资料与报告编制', 'inspection-templates': '检测报告模板' })[tab.value] || '概览'
 })
 
 const desktopPageTitle = computed(() => {
@@ -137,7 +137,7 @@ const desktopPageTitle = computed(() => {
     ? (destination.value?.serviceType === 'maintenance' ? '维保项目' : '其他技术服务')
     : ({ employees: '员工档案', customers: '甲方管理', contracts: '合同管理' })[destination.value?.section] || '业务档案'
   if (tab.value === 'partner-maintenance') return ({ partners: '中间人管理', links: '合同关联与附件', leadership: '项目人员', maintenance: '维保项目详情' })[destination.value?.section] || '中间人管理'
-  return ({ overview: '首页', equipment: '设备管理', identities: '账户管理', migration: '数据迁移', 'system-status': '系统状态', 'pdf-color-split': '分色打印', 'service-workflow': '技术服务交付', 'inspection-templates': '检测报告模板' })[tab.value] || '首页'
+  return ({ overview: '首页', equipment: '设备管理', identities: '账户管理', migration: '数据迁移', 'system-status': '系统状态', 'pdf-color-split': '分色打印', 'service-workflow': '检测资料与报告编制', 'inspection-templates': '检测报告模板' })[tab.value] || '首页'
 })
 
 const mobileBackLabel = computed(() => {
@@ -173,8 +173,8 @@ const businessHubGroups = computed(() => {
     can('service:read') && {
       key: 'service-workflow',
       icon: 'workflow',
-      title: '技术服务交付',
-      desc: '现场服务、问题整改、照片与报告交付',
+      title: '检测资料与报告编制',
+      desc: '整理现场记录、整改资料与照片，编制并审核检测报告',
       badge: '',
       action: () => navigate('service-workflow')
     }
@@ -714,7 +714,7 @@ onBeforeUnmount(() => {
           <template v-for="p in projectTypes" :key="p.type">
             <button v-if="p.type==='maintenance'?(can('project:read')||can('maintenance:read')):can('project:read')" :class="{active:activeBusiness('projects',p.type)||(p.type==='maintenance'&&tab==='partner-maintenance'&&destination?.section==='maintenance')}" @click="navigate('business','projects',null,p.type)"><ErpIcon :name="p.type==='maintenance' ? 'maintenance' : 'project'" />{{p.title}}</button>
           </template>
-          <button v-if="can('service:read')" :class="{active:tab==='service-workflow'}" @click="navigate('service-workflow')"><ErpIcon name="workflow" />技术服务交付</button>
+          <button v-if="can('service:read')" :class="{active:tab==='service-workflow'}" @click="navigate('service-workflow')"><ErpIcon name="workflow" />检测资料与报告编制</button>
         </template>
       </template>
       <template v-if="['employee:read','partner:read','customer:read','report:template:write'].some(can)">

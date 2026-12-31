@@ -1,5 +1,5 @@
 <script setup>
-import {computed,ref} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {collectUploadFiles,formatUploadSize} from './upload-files.js'
 import CameraCaptureModal from './CameraCaptureModal.vue'
 const props=defineProps({
@@ -9,11 +9,12 @@ const props=defineProps({
  maxBytes:{type:Number,default:25*1024*1024},fileLimit:Function,disabled:Boolean
 })
 const emit=defineEmits(['update:modelValue'])
-const input=ref(null),cameraInput=ref(null),cameraOpen=ref(false),depth=ref(0),errors=ref([])
-const dragging=computed(()=>depth.value>0)
+const input=ref(null),cameraInput=ref(null),cameraOpen=ref(false),dragCounter=ref(0),errors=ref([])
+const dragging=computed(()=>dragCounter.value>0)
 const capacity=computed(()=>props.multiple?Math.max(0,props.maxFiles-props.existingCount-props.modelValue.length):1)
 const cameraMaxCount=computed(()=>props.multiple?Math.max(1,capacity.value):1)
 const unavailable=computed(()=>props.disabled||capacity.value===0)
+watch(unavailable,value=>{if(value)dragCounter.value=0})
 function pick(){if(!unavailable.value)input.value?.click()}
 function openCamera(){if(!unavailable.value)cameraOpen.value=true}
 function onCameraCapture(files){receive(files);cameraOpen.value=false}
@@ -25,11 +26,11 @@ function receive(files){
  if(result.changed)emit('update:modelValue',result.files)
 }
 function change(event){const files=Array.from(event.target.files||[]);event.target.value='';receive(files)}
-function cancel(event){event.stopPropagation();depth.value=0}
-function enter(event){if(Array.from(event.dataTransfer?.types||[]).includes('Files'))depth.value++}
-function leave(){depth.value=Math.max(0,depth.value-1)}
+function cancel(event){event.stopPropagation();dragCounter.value=0}
+function enter(event){if(!unavailable.value&&Array.from(event.dataTransfer?.types||[]).includes('Files'))dragCounter.value++}
+function leave(){dragCounter.value=Math.max(0,dragCounter.value-1)}
 function over(event){if(event.dataTransfer)event.dataTransfer.dropEffect=unavailable.value?'none':'copy'}
-function drop(event){depth.value=0;receive(Array.from(event.dataTransfer?.files||[]))}
+function drop(event){dragCounter.value=0;if(!unavailable.value)receive(Array.from(event.dataTransfer?.files||[]))}
 function remove(i){if(props.disabled)return;errors.value=[];emit('update:modelValue',props.modelValue.filter((_,index)=>i!==index))}
 const size=formatUploadSize
 </script>
@@ -65,19 +66,21 @@ const size=formatUploadSize
 .file-dropzone{min-width:0;display:grid;gap:9px;color:var(--erp-text);width:100%}
 .file-zone-title{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px}.file-zone-title small{font-size:11px;color:var(--erp-muted);font-variant-numeric:tabular-nums}
 .file-zone-native{display:none!important}
-.file-zone-target{width:100%;min-width:0;display:flex;align-items:center;text-align:left;gap:12px;padding:14px;border:1.5px dashed var(--erp-border);border-radius:14px;color:var(--erp-text);background:var(--erp-subtle);cursor:pointer;transition:border-color .2s,background .2s,transform .2s cubic-bezier(.2,1.5,.4,1);min-height:86px}
+.file-zone-target{width:100%;min-width:0;display:flex;align-items:center;text-align:left;gap:12px;padding:14px;border:1.5px dashed color-mix(in srgb,var(--erp-muted) 65%,var(--erp-border));border-radius:14px;color:var(--erp-text);background:var(--erp-subtle);cursor:pointer;transition:border-color var(--erp-motion-fast),background-color var(--erp-motion-fast),transform var(--erp-motion-menu) var(--erp-motion-ease);min-height:86px}
 .file-zone-target:not(:disabled):hover,.file-zone-target.dragging:not(:disabled){border-color:var(--erp-accent);background:var(--erp-accent-soft)}
 .file-zone-target.dragging:not(:disabled){transform:scale(1.015);box-shadow:0 5px 20px #426cdb20}.file-zone-target:disabled{cursor:not-allowed;opacity:.65}
 .file-zone-icon,.file-zone-type{display:grid;place-items:center;flex-shrink:0;width:42px;height:42px;border-radius:12px;background:var(--erp-accent-soft);color:var(--erp-accent)}
-.file-zone-icon svg,.file-zone-type svg{width:23px;height:23px;transition:transform .22s cubic-bezier(.2,1.6,.4,1)}
+.file-zone-icon svg,.file-zone-type svg{width:23px;height:23px;transition:transform var(--erp-motion-menu) var(--erp-motion-ease)}
 .file-zone-target:hover:not(:disabled) .file-zone-icon svg,.file-zone-target.dragging .file-zone-icon svg{transform:translateY(-3px)}
 .file-zone-copy{display:grid;gap:5px;flex:1;min-width:0}.file-zone-copy strong{font-size:13px;font-weight:650;line-height:1.45}.file-zone-copy small{font-size:11px;color:var(--erp-muted);line-height:1.5}
 .file-zone-action{flex-shrink:0;color:var(--erp-accent);background:var(--erp-surface);border:1px solid var(--erp-border);font-size:11px;font-weight:600;border-radius:9px;padding:7px 10px;white-space:nowrap}
-.file-zone-list{display:grid;gap:6px}.file-zone-row{display:flex;align-items:center;gap:10px;border:1px solid var(--erp-border);padding:8px 10px;border-radius:11px;background:var(--erp-surface);min-width:0;animation:file-zone-in .22s ease both}
+.file-zone-list{display:grid;gap:6px}.file-zone-row{display:flex;align-items:center;gap:10px;border:1px solid var(--erp-border);padding:8px 10px;border-radius:11px;background:var(--erp-surface);min-width:0;animation:file-zone-in var(--erp-motion-menu) var(--erp-motion-ease) both}
 .file-zone-type{width:34px;height:34px;border-radius:9px}.file-zone-type svg{width:18px;height:18px}.file-zone-name{flex:1;display:grid;gap:3px;min-width:0}.file-zone-name b{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file-zone-name small{font-size:11px;color:var(--erp-muted)}
-.file-zone-remove{flex-shrink:0;width:29px;height:29px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--erp-muted);font-size:21px;line-height:1;cursor:pointer}.file-zone-remove:not(:disabled):hover{background:var(--erp-subtle);color:var(--erp-danger)}
+.file-zone-remove{flex-shrink:0;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--erp-muted);font-size:21px;line-height:1;cursor:pointer}.file-zone-remove:not(:disabled):hover{background:var(--erp-subtle);color:var(--erp-danger)}
 .file-zone-errors{margin:0;padding:0 0 0 17px;color:var(--erp-danger);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
 @keyframes file-zone-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+.file-zone-target:focus-visible,.file-zone-remove:focus-visible{outline:2px solid var(--erp-accent);outline-offset:2px}
+@media(max-width:767.98px){.file-zone-remove{width:44px;height:44px}}
 @media(max-width:500px){.file-zone-target{padding:11px;gap:9px}.file-zone-action{display:none}.file-zone-icon{width:35px;height:35px}}
 @media(prefers-reduced-motion:reduce){.file-zone-target,.file-zone-icon svg,.file-zone-row{transition:none;animation:none}}
 </style>

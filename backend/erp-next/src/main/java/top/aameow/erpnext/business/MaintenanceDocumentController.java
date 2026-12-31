@@ -34,11 +34,30 @@ public class MaintenanceDocumentController {
     }
     private String field(Map<String,Object>b,String key,int max,boolean required){
         String s=Objects.toString(b.get(key),"").trim();
-        if((required&&s.isBlank())||s.length()>max)throw bad(key+" 不能为空或超出长度限制");
+        if((required&&s.isBlank())||s.length()>max){
+            String label=switch(key){
+                case "name" -> "名称";
+                case "phone" -> "联系电话";
+                case "systems" -> "维保系统";
+                case "leader" -> "负责人";
+                case "company" -> "维保单位";
+                case "code" -> "维保卡编号";
+                case "startsOn" -> "开始日期";
+                case "endsOn" -> "结束日期";
+                case "notes" -> "备注";
+                default -> key;
+            };
+            throw bad(label+(s.isBlank()?"不能为空":"不能超过"+max+"个字符"));
+        }
         return s;
     }
     private long number(Map<String,Object>b,String key){
-        try{long n=Long.parseLong(Objects.toString(b.get(key),""));if(n<=0)throw new IllegalArgumentException();return n;}catch(IllegalArgumentException e){throw bad(key+" 无效");}
+        try{long n=Long.parseLong(Objects.toString(b.get(key),""));if(n<=0)throw new IllegalArgumentException();return n;}catch(IllegalArgumentException e){throw bad(switch(key){
+            case "materialId" -> "资料编号无效";
+            case "contractId" -> "合同编号无效";
+            case "cardId" -> "维保卡编号无效";
+            default -> "文件编号无效";
+        });}
     }
     private Map<String,Object> scope(long project,long contract,boolean lock){
         return one("""
@@ -47,7 +66,7 @@ public class MaintenanceDocumentController {
             FROM erp_contract_project cp JOIN erp_project p ON p.id=cp.project_id
             JOIN erp_contract c ON c.id=cp.contract_id LEFT JOIN erp_employee e ON e.id=p.manager_employee_id
             LEFT JOIN erp_employee t ON t.id=p.technical_lead_employee_id
-            WHERE cp.project_id=? AND cp.contract_id=? AND (
+            WHERE cp.project_id=? AND cp.contract_id=? AND p.service_type='maintenance' AND (
               c.service_type='maintenance' OR EXISTS(SELECT 1 FROM erp_contract_service cs WHERE cs.contract_id=c.id AND cs.service_type='maintenance')
             )
             """+(lock?" FOR UPDATE OF cp,p,c":""),project,contract);
@@ -433,7 +452,7 @@ public class MaintenanceDocumentController {
         if(raw==null||raw.toString().isBlank())return null;
         long id;
         try{id=Long.parseLong(raw.toString());if(id<=0)throw new IllegalArgumentException();}
-        catch(IllegalArgumentException ex){throw bad("employeeId 无效");}
+        catch(IllegalArgumentException ex){throw bad("员工编号无效");}
         Map<String,Object> emp=one("SELECT id,employee_type FROM erp_employee WHERE id=?",id);
         if(!"engineer".equals(emp.get("employee_type")))throw bad("附带资料只能绑定工程师员工");
         return id;
@@ -530,6 +549,8 @@ public class MaintenanceDocumentController {
         Long existingContract=existing.get("contract_id") instanceof Number n?n.longValue():null;
         if(contract!=null&&!Objects.equals(contract,existingContract))throw new ResponseStatusException(HttpStatus.NOT_FOUND,"归档记录不存在");
         long fileId=((Number)existing.get("file_id")).longValue();
+        // Serialize removal of a shared contract attachment across projects.
+        if(existingContract!=null)one("SELECT id FROM erp_contract WHERE id=? FOR UPDATE",existingContract);
         jdbc.update("DELETE FROM erp_maintenance_material_archive WHERE id=?",archiveId);
         if(existingContract!=null){
             Integer remaining=jdbc.queryForObject("SELECT COUNT(*) FROM erp_maintenance_material_archive WHERE contract_id=? AND file_id=?",Integer.class,existingContract,fileId);
@@ -545,7 +566,9 @@ public class MaintenanceDocumentController {
     @Transactional
     public Map<String,Object> archiveForProject(@PathVariable long project,@RequestBody Map<String,Object>b,Authentication a){
         projectScope(project,true);
-        return archiveMaterialRecord(project,b.get("contractId")==null?linkedContract(project):Long.valueOf(archiveContract(project,number(b,"contractId"))),number(b,"materialId"),a,true);
+        Long contract=b.get("contractId")==null?linkedContract(project):number(b,"contractId");
+        if(contract!=null)scope(project,contract,true);
+        return archiveMaterialRecord(project,contract,number(b,"materialId"),a,true);
     }
     @DeleteMapping("/projects/{project}/materials/{archiveId}")
     @PreAuthorize("hasAuthority('maintenance:write') or hasAuthority('project:write')")

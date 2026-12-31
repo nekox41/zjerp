@@ -1,6 +1,6 @@
 <script setup>
 import {copyDraft,equalDraft,registerFormGuard} from './form-draft.mjs'
-import {contractMatchesServices,contractCandidates,activeCustomerCandidates,activeEngineerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
+import {pageSource,contractMatchesServices,contractCandidates,activeCustomerCandidates,activeEngineerCandidates,customerCandidates,partnerCandidates} from './remoteCandidates'
 import { projectServices, serviceNamesOf } from './project-services.mjs'
 import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
@@ -115,7 +115,10 @@ const newProject = ref({
 })
 
 let workspaceBaseline=null
-function workspaceDirty(){return !!selectedProject.value&&!!workspaceBaseline&&!equalDraft(projectForm.value,workspaceBaseline)}
+function workspaceDirty() {
+  return !!linkId.value || relationType.value !== 'service' ||
+    (!!selectedProject.value && !!workspaceBaseline && !equalDraft(projectForm.value,workspaceBaseline))
+}
 const inlineTransient=new Set()
 provide('wizard-transient-draft',readDirty=>{inlineTransient.add(readDirty);return ()=>inlineTransient.delete(readDirty)})
 const hasInlinePartial=()=>[...inlineTransient].some(readDirty=>readDirty())
@@ -279,6 +282,7 @@ async function openWorkspace(id) {
       return
     }
     appendType.value=''
+    if (selectedProject.value?.id !== p.id) resetLink()
     selectedProject.value = p
     workPackages.value = wp
     issues.value = is
@@ -302,8 +306,119 @@ async function openWorkspace(id) {
   }
 }
 
-async function saveProject() {
+const linkOpen = ref(false)
+const linkId = ref('')
+const relationType = ref('service')
+const linkTrigger = ref(null)
+const contractDraft = ref(null)
+const customerImpact = ref(null)
+const canLink = computed(() => can('contract:read') && can('contract:write'))
+const customerChanged = computed(() => can('customer:read') &&
+  String(projectForm.value.customerId || '') !== String(selectedProject.value?.customer_id ?? ''))
+const linkedContracts = computed(() => {
+  const p = selectedProject.value
+  const rows = [...(p?.contracts || [])]
+  if (p?.contract_id && !rows.some(c => String(c.id) === String(p.contract_id))) {
+    rows.unshift({id:p.contract_id, contract_no:p.contract_no, title:p.contract_title, relation_type:'service'})
+  }
+  return rows
+})
+const projectTypes = computed(() => projectServices(selectedProject.value).map(s => s.service_type))
+const linkCandidates = computed(() => {
+  const customer = String(selectedProject.value?.customer_id ?? '')
+  const existing = new Set(linkedContracts.value.map(c => String(c.id)))
+  const types = projectTypes.value
+  return pageSource('contracts', c => c.contract_no + ' · ' + c.title, {}, c =>
+    !existing.has(String(c.id)) && String(c.customer_id ?? '') === customer &&
+    contractMatchesServices(c, types, customer))
+})
+function resetLink() {
+  linkOpen.value = false
+  linkId.value = ''
+  relationType.value = 'service'
+}
+function cancelLink() {
+  if (busy.value) return
+  resetLink()
+  linkTrigger.value?.focus()
+}
+async function refreshContracts(id, message) {
+  notice.value = message
+  try {
+    const detail = await api('/business/projects/' + id)
+    // Preserve unsaved edits in the separate project form.
+    if (!disposed && selectedProject.value?.id === id) selectedProject.value = detail
+  } catch {
+    error.value = '合同关系已保存，项目详情刷新失败，请重新打开工作台。'
+  }
+}
+async function linkContract() {
+  if (!linkId.value || busy.value || !canLink.value || customerChanged.value) return
+  const id = selectedProject.value.id
+  busy.value = true
+  error.value = notice.value = ''
+  try {
+    await api('/business/contracts/' + linkId.value + '/projects', {
+      method:'POST', body:JSON.stringify({projectId:id, relationType:relationType.value})
+    })
+    resetLink()
+    await refreshContracts(id, '合同已关联')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function createLinkedContract() {
+  if (busy.value || !canLink.value || customerChanged.value || linkedContracts.value.length) return false
+  const p = selectedProject.value
+  const serviceTypes = projectTypes.value
+  const serviceType = serviceTypes.length > 1 ? 'comprehensive' : serviceTypes[0]
+  busy.value = true
+  error.value = notice.value = ''
+  let reservation
+  try {
+    reservation = await api('/business/number-reservations', {
+      method:'POST', body:JSON.stringify({purpose:'contract', serviceType})
+    })
+    await api('/business/contracts', {
+      method:'POST', body:JSON.stringify({...contractDraft.value, customerId:p.customer_id ?? null,
+        existingProjectIds:[p.id], serviceTypes, serviceType, numberReservationId:reservation.id})
+    })
+    reservation = null
+    await refreshContracts(p.id, '合同已创建并关联')
+  } finally {
+    if (reservation) await releaseReservation(reservation)
+    busy.value = false
+  }
+}
+async function reviewCustomerChange() {
+  const id = selectedProject.value.id
+  busy.value = true
+  try {
+    const current = await api('/business/projects/' + id)
+    if (disposed || selectedProject.value?.id !== id) return false
+    selectedProject.value = current
+    if (!linkedContracts.value.length || !customerChanged.value) return true
+    const rows = await Promise.all(linkedContracts.value.map(async c => {
+      if (!can('contract:read')) return c
+      try {
+        const detail = await api('/business/contracts/' + c.id)
+        return {...c, others:detail.projects.filter(p => String(p.id) !== String(id))}
+      } catch { return c }
+    }))
+    if (!disposed && selectedProject.value?.id === id) customerImpact.value = rows
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+async function saveProject(confirmed = false) {
   if (!selectedProject.value || busy.value || !canWrite.value) return
+  if (customerChanged.value && !confirmed && !(await reviewCustomerChange())) return
+  customerImpact.value = null
   if (projectForm.value.managerEmployeeId && projectForm.value.managerEmployeeId === projectForm.value.technicalLeadEmployeeId) {
     error.value = '项目负责人和技术负责人必须是不同人员'
     return
@@ -320,9 +435,9 @@ async function saveProject() {
       description: projectForm.value.description,
       status: projectForm.value.status,
       plannedStart: projectForm.value.plannedStart || null,
-      plannedEnd: null
+      plannedEnd: selectedProject.value.planned_end || null
     }
-    if (can('customer:read')) {
+    if (customerChanged.value) {
       body.customerId = projectForm.value.customerId || null
     }
     if (can('employee:read')) {
@@ -469,10 +584,12 @@ async function createProject(confirmed=false) {
 }
 
 function backToList() {
+  if (busy.value) return
   if(props.destination?.id&&hasRouteParent()){history.back();return}
-  if(busy.value||((workspaceDirty()||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？')))return
+  if ((workspaceDirty() || hasInlinePartial()) && !window.confirm('放弃未保存的项目资料？')) return
   workspaceRequest++
   tab.value = 'projects'
+  resetLink()
   selectedProject.value = null
   workPackages.value = []
   issues.value = []
@@ -522,6 +639,34 @@ onMounted(async () => {
   <section class="other-project-module">
     <ProjectDelivery v-if="deliveryProject" :project="deliveryProject" :permissions="permissions"
       @close="deliveryProject=null" @saved="deliverySaved"/>
+    <ModalDialog v-if="customerImpact" title="确认变更项目甲方" @close="customerImpact=null">
+      <div class="mp-impact">
+        <p>当前甲方为「{{ selectedProject.customer_name || '未指定' }}」。{{ projectForm.customerId ? '更换' : '清空' }}甲方将同步修改以下合同、合同下的其他项目，以及通过这些项目间接关联的合同和项目。</p>
+        <ul>
+          <li v-for="c in customerImpact" :key="c.id">
+            <b>{{ c.contract_no || '合同编号待定' }} · {{ c.title }}</b>
+            <p v-if="!c.others">无法读取同合同下的其他项目，请核实后再保存。</p>
+            <p v-else-if="c.others.length">其他项目：{{ c.others.map(p=>p.project_no+' · '+p.name).join('、') }}</p>
+          </li>
+        </ul>
+        <div class="mp-actions">
+          <button type="button" class="secondary-button" @click="customerImpact=null">取消</button>
+          <button type="button" class="primary-button" @click="saveProject(true)">确认同步并保存</button>
+        </div>
+      </div>
+    </ModalDialog>
+    <FormDialog v-if="contractDraft" title="为此项目新建合同" auto-open :draft="contractDraft" :busy="busy"
+      save-label="创建并关联" @close="contractDraft=null">
+      <template #default="{finish}">
+        <form class="wizard-fields" @submit.prevent="finish(createLinkedContract)">
+          <p>{{ selectedProject.name }} · {{ selectedProject.customer_name || '未指定甲方' }} · {{ serviceNamesOf(selectedProject) }}</p>
+          <label>合同名称<input v-model.trim="contractDraft.title" maxlength="240" required pattern=".*\S.*" :disabled="busy"></label>
+          <label>合同金额（元）<input v-model="contractDraft.amount" type="number" min="0" step="0.01" required :disabled="busy"></label>
+          <p>提交后自动分配合同编号并关联当前项目。</p>
+          <button type="submit" class="primary-button" :disabled="busy">创建并关联</button>
+        </form>
+      </template>
+    </FormDialog>
     <ModalDialog v-if="numbersProject" :title="numbersProject.name+' · 项目编号'" @close="numbersProject=null">
       <div class="mp-numbers-modal">
         <button
@@ -715,7 +860,7 @@ onMounted(async () => {
             </div>
           </div>
 
-          <form class="mp-form" @submit.prevent="saveProject">
+          <form class="mp-form" @submit.prevent="saveProject()" :inert="busy">
             <label>项目名称<input v-model.trim="projectForm.name" required maxlength="240" :disabled="!canWrite"></label>
             <div class="wide tech-services"><b>服务项目编号</b>
               <div v-for="n in projectServices(selectedProject)" :key="n.service_type">{{serviceTypeLabel(n.service_type)}} · <button type="button" class="mp-copy-no" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button></div>
@@ -758,15 +903,31 @@ onMounted(async () => {
 
           <div class="mp-contracts">
             <b>关联合同</b>
-            <template v-if="selectedProject.contracts?.length">
-              <template v-for="c in selectedProject.contracts" :key="c.id">
+            <template v-if="linkedContracts.length">
+              <template v-for="c in linkedContracts" :key="c.id">
                 <button v-if="can('contract:read')" type="button" class="secondary-button mp-contract-link" @click="emit('navigate','business','contracts',c.id)">
-                  {{ c.contract_no }} · {{ c.title }}（{{ relationLabels[c.relation_type] || c.relation_type }}）
+                  {{ c.contract_no }} · {{ c.title }}（{{ relationLabels[c.relation_type] || '其他' }}）
                 </button>
                 <span v-else>{{ c.contract_no }} · {{ c.title }}</span>
               </template>
             </template>
-            <span v-else class="muted">当前尚未关联合同，可在合同管理中建立合同关系。</span>
+            <span v-else class="muted">当前尚未关联合同。</span>
+            <template v-if="canLink">
+              <button ref="linkTrigger" type="button" class="secondary-button" :disabled="busy || customerChanged"
+                :aria-expanded="linkOpen" @click="linkOpen ? cancelLink() : linkOpen=true">关联已有合同</button>
+              <button v-if="!linkedContracts.length && !linkOpen" type="button" class="secondary-button"
+                :disabled="busy || customerChanged" @click="contractDraft={title:selectedProject.name,amount:'0'}">为此项目新建合同</button>
+              <span v-if="customerChanged">请先保存甲方变更，再关联合同。</span>
+              <form v-if="linkOpen" class="mp-link-form" @submit.prevent="linkContract" @keydown.esc="!$event.defaultPrevented && cancelLink()">
+                <label>已有合同<SearchSelect v-model="linkId" :remote="linkCandidates" preserve-type :disabled="busy || customerChanged"
+                  aria-label="选择已有合同" placeholder="搜索合同编号或名称" empty-label="请选择合同" /></label>
+                <label>关联类型<select v-model="relationType" :disabled="busy">
+                  <option v-for="(label,key) in relationLabels" :key="key" :value="key">{{ label }}</option>
+                </select></label>
+                <button type="submit" class="primary-button" :disabled="busy || !linkId || customerChanged">确认关联</button>
+                <button type="button" class="secondary-button" :disabled="busy" @click="cancelLink">取消</button>
+              </form>
+            </template>
           </div>
         </section>
 
@@ -927,16 +1088,16 @@ onMounted(async () => {
 .mp-table th{background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650}
 .mp-table tbody tr:hover{background:var(--erp-subtle)}
 .mp-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums}
-.mp-copy-no{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--erp-accent);padding:3px 6px;margin:-3px -6px;font:inherit;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;transition:background .15s,border-color .15s}
+.mp-copy-no{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--erp-accent);padding:3px 6px;margin:-3px -6px;font:inherit;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer;transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast)}
 .mp-copy-no:hover,.mp-copy-no:focus-visible{background:var(--erp-accent-soft);border-color:color-mix(in srgb,var(--erp-accent) 26%,transparent)}
 .mp-copy-no.inline{font-size:12px}
-.mp-copy-hint{font-size:10px;font-weight:600;padding:1px 5px;border-radius:5px;background:var(--erp-accent-soft);color:var(--erp-accent);opacity:0;transition:opacity .15s}
+.mp-copy-hint{font-size:10px;font-weight:600;padding:1px 5px;border-radius:5px;background:var(--erp-accent-soft);color:var(--erp-accent);opacity:0;transition:opacity var(--erp-motion-fast)}
 .mp-copy-no:hover .mp-copy-hint,.mp-copy-no:focus-visible .mp-copy-hint,.mp-copy-no.copied .mp-copy-hint{opacity:1}
 .mp-copy-no.copied .mp-copy-hint{background:var(--erp-success-soft);color:var(--erp-success)}
-.mp-multi-no{border:1px solid color-mix(in srgb,var(--erp-accent) 30%,transparent);border-radius:7px;background:var(--erp-accent-soft);color:var(--erp-accent);padding:4px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.mp-multi-no{border:1px solid color-mix(in srgb,var(--erp-accent) 30%,transparent);border-radius:7px;background:var(--erp-accent-soft);color:var(--erp-accent);padding:4px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast)}
 .mp-multi-no:hover,.mp-multi-no:focus-visible{border-color:var(--erp-accent)}
 .mp-numbers-modal{display:grid;gap:8px;padding:18px 20px}
-.mp-numbers-item{display:flex;align-items:center;gap:10px;width:100%;padding:11px 13px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.mp-numbers-item{display:flex;align-items:center;gap:10px;width:100%;padding:11px 13px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--erp-motion-fast),background var(--erp-motion-fast)}
 .mp-numbers-item:hover,.mp-numbers-item:focus-visible{border-color:var(--erp-accent);background:var(--erp-accent-soft)}
 .mp-numbers-item.copied{border-color:var(--erp-success);background:var(--erp-success-soft)}
 .mp-numbers-code{flex:1;font-variant-numeric:tabular-nums;font-size:13px;color:var(--erp-accent)}
@@ -965,7 +1126,10 @@ onMounted(async () => {
 .mp-actions{display:flex;justify-content:flex-end;gap:8px}
 .mp-contracts{display:flex;gap:9px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--erp-border);padding-top:12px;font-size:12px}
 .mp-contracts span,.mp-hint{color:var(--erp-muted);font-size:12px;margin:0}
-.mp-contract-link{font-size:12px;padding:6px 10px}
+.mp-link-form{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:end;gap:10px}
+.mp-link-form label{display:grid;gap:6px;min-width:0}
+.mp-contracts,.mp-impact,.wizard-fields{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mp-contract-link{white-space:normal;max-width:100%;font-size:12px;padding:6px 10px}
 .mp-cards{display:grid;gap:9px}
 .mp-card{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid var(--erp-border);border-radius:10px;padding:12px}
 .mp-card b{display:block;font-size:12px}
@@ -974,6 +1138,9 @@ onMounted(async () => {
 .mp-logs h4{margin:4px 0 6px;font-size:14px}
 .mp-log-line{font-size:12px;color:var(--erp-muted);padding:6px 0;border-bottom:1px solid var(--erp-border);margin:0}
 @media(max-width:767.98px){
+  .mp-link-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mp-link-form label{grid-column:1/-1}
+  .other-project-module :is(button,select,input:not([type=checkbox])),.tech-services label,.wizard-fields input,.mp-impact button,.mp-numbers-item{min-height:44px}
   .other-project-module,.mp-workspace,.mp-cards{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
   .mp-panel{grid-template-columns:minmax(0,1fr);padding:12px;min-width:0;max-width:100%}
   .mp-toolbar,.mp-workspace-head{min-width:0;max-width:100%}
@@ -989,6 +1156,6 @@ onMounted(async () => {
   .mp-head-actions button{flex:1 1 auto;justify-content:center}
   .mp-actions{flex-wrap:wrap;width:100%;min-width:0}
   .mp-actions button{flex:1 1 auto;justify-content:center}
-  .mp-back{min-height:36px;display:inline-flex;align-items:center}
+  .mp-back{min-height:44px;display:inline-flex;align-items:center}
 }
 </style>

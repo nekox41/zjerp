@@ -95,7 +95,7 @@ public class ServiceReportController {
         r.put("events",jdbc.queryForList("SELECT e.*,i.display_name actor_name FROM erp_service_report_event e JOIN erp_identity i ON i.id=e.actor_identity_id WHERE e.report_id=? ORDER BY e.id",id));
         return r;
     }
-    private Object parse(String s){try{return mapper.readValue(s,Object.class);}catch(Exception e){throw new IllegalStateException("Stored report JSON is invalid",e);}}
+    private Object parse(String s){try{return mapper.readValue(s,Object.class);}catch(Exception e){throw new IllegalStateException("已保存的报告内容格式无效",e);}}
 
     private void checkContent(Map<String,Object> data){
         if(data==null||data.get("summary")==null||data.get("summary").toString().isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"提交前必须填写报告摘要");
@@ -118,6 +118,8 @@ public class ServiceReportController {
         String no=req(b,"reportNo"),title=req(b,"title"),type=b.get("reportType")==null?"service":b.get("reportType").toString();
         if(no.length()>100||title.length()>240)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"报告编号或标题过长");
         if(!Set.of("service","inspection","maintenance").contains(type))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效报告类型");
+        if(b.get("content")!=null&&!(b.get("content") instanceof Map<?,?>))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"报告内容必须是对象");
         Map<String,Object> data=b.get("content") instanceof Map<?,?> m?(Map<String,Object>)m:Map.of();
         data=bindInspectionProfile(b,data,Map.of(),workPackageId,type,a);
         jdbc.update("INSERT INTO erp_service_report(report_no,work_package_id,title,report_type,created_by) VALUES(?,?,?,?,?)",no,workPackageId,title,type,actor(a));
@@ -156,7 +158,7 @@ public class ServiceReportController {
     }
     @PostMapping("/reports/{id}/attachments") @PreAuthorize("hasAuthority('report:write') and hasAuthority('report:read')") @Transactional
     public Map<String,Object> attach(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
-        Map<String,Object> r=report(id);if(!"draft".equals(r.get("status")))throw new ResponseStatusException(HttpStatus.CONFLICT,"仅草稿可添加附件");long fileId=Long.parseLong(req(b,"fileId"));
+        Map<String,Object> r=report(id);if(!"draft".equals(r.get("status")))throw new ResponseStatusException(HttpStatus.CONFLICT,"仅草稿可添加附件");long fileId=ServiceInput.id(b.get("fileId"));
         Map<String,Object> f=one("SELECT id,uploaded_by FROM erp_file_object WHERE id=?",fileId);
         if(!(f.get("uploaded_by") instanceof Number owner)||owner.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能关联自己上传的文件");
         int v=((Number)r.get("current_version_no")).intValue();
@@ -197,7 +199,7 @@ public class ServiceReportController {
     @PostMapping("/reports/{id}/return") @PreAuthorize("hasAuthority('report:review') and hasAuthority('report:read')") @Transactional
     public Map<String,Object> returnReport(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         Map<String,Object> r=report(id);checkActionVersion(b,r);if(!"reviewing".equals(r.get("status")))throw new ResponseStatusException(HttpStatus.CONFLICT,"只有审核中的报告可以退回");
-        if(((Number)r.get("reviewer_id")).longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只有当前审核人可以退回");
+        if(!(r.get("reviewer_id") instanceof Number reviewer)||reviewer.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只有当前审核人可以退回");
         String reason=req(b,"reason");jdbc.update("UPDATE erp_service_report SET status='returned',return_reason=? WHERE id=?",reason,id);event(id,"reviewing","returned",actor(a),reason);return detail(id);
     }
     private boolean requiresLayoutReview(Object artifact){
@@ -209,7 +211,7 @@ public class ServiceReportController {
     @PostMapping("/reports/{id}/approve") @PreAuthorize("hasAuthority('report:review') and hasAuthority('report:read')") @Transactional
     public Map<String,Object> approve(@PathVariable long id,@RequestBody(required=false) Map<String,Object>b,Authentication a){
         Map<String,Object> r=report(id);checkActionVersion(b,r);if(!"reviewing".equals(r.get("status")))throw new ResponseStatusException(HttpStatus.CONFLICT,"只有审核中的报告可以通过");
-        if(((Number)r.get("reviewer_id")).longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只有当前审核人可以审核");
+        if(!(r.get("reviewer_id") instanceof Number reviewer)||reviewer.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只有当前审核人可以审核");
         requireNotContributor(id,r,actor(a));
         boolean layout=requiresLayoutReview(content(id,r).get("submitted_artifact_id"));
         if(layout&&(b==null||!Boolean.TRUE.equals(b.get("layoutReviewed"))))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"审核人须人工核对固定送审文件目录、分页及照片");

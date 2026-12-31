@@ -47,7 +47,9 @@ public class EmployeeArchiveController {
     private DirectoryQuery listQuery(String q,String type) {
 
         if(!type.isBlank()&&!Set.of("operator","engineer").contains(type))throw bad("员工类型无效");
-        String term="%"+q.trim()+"%";
+        if(q.indexOf('\0')>=0)throw bad("查询条件包含无效字符");
+        if(type.isBlank())type="";
+        String term="%"+q.strip()+"%";
         return new DirectoryQuery("SELECT "+BASIC+",phone,certificate_no FROM erp_employee WHERE (?='' OR employee_type=?) AND (full_name ILIKE ? OR phone ILIKE ? OR certificate_no ILIKE ?)","id DESC",type,type,term,term,term);
     }
     @DeleteMapping("/{id}") @PreAuthorize("hasAuthority('employee:write')") @Transactional
@@ -91,7 +93,7 @@ public class EmployeeArchiveController {
     }
     private Object field(Map<String,Object>b,Map<String,Object>old,String key,String column){return b.containsKey(key)?b.get(key):old.get(column);}
     private String str(Object raw,int max,boolean required,String label){
-        String v=Objects.toString(raw,"").trim();
+        String v=Objects.toString(raw,"").strip();
         if((required&&v.isEmpty())||v.length()>max||v.chars().anyMatch(Character::isISOControl))throw bad(label+"不能为空或格式、长度不正确");
         return v.isEmpty()?null:v;
     }
@@ -125,6 +127,7 @@ public class EmployeeArchiveController {
     @PutMapping(value="/{id}",consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @PreAuthorize("hasAuthority('employee:write')") @Transactional
     public Map<String,Object> updateWithFiles(@PathVariable long id,@RequestPart("profile") String profile,@RequestPart(value="certificateFiles",required=false) List<MultipartFile> certificates,@RequestPart(value="identityFiles",required=false) List<MultipartFile> identity){return save(id,parse(profile),certificates,identity);}
     private Map<String,Object> save(Long id,Map<String,Object>b,List<MultipartFile> certificates,List<MultipartFile> identity){
+        if(b==null)throw bad("员工档案格式无效");
         Map<String,Object> old=id==null?Map.of():one("SELECT * FROM erp_employee WHERE id=? FOR UPDATE",id);
         String name=str(field(b,old,"fullName","full_name"),200,true,"姓名");
         String type=str(field(b,old,"employeeType","employee_type"),24,true,"类型");

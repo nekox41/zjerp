@@ -24,7 +24,8 @@ public class AdminController {
     public AdminController(JdbcTemplate jdbc,PasswordEncoder passwords){this.jdbc=jdbc;this.passwords=passwords;}
     private ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
     private void requireAdmin(Authentication a){
-        CurrentUser user=(CurrentUser)a.getPrincipal();
+        if(a==null||!a.isAuthenticated()||!(a.getPrincipal() instanceof CurrentUser user))
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"请先登录");
         if(!"admin".equals(user.username())||!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM erp_identity i JOIN erp_identity_role ir ON ir.identity_id=i.id JOIN erp_role r ON r.id=ir.role_id WHERE i.id=? AND i.username='admin' AND i.status='active' AND r.code='admin')",Boolean.class,user.id())))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"仅超级账户 admin 可管理账号");
     }
@@ -55,22 +56,26 @@ public class AdminController {
     @PutMapping("/identities/{id}") @Transactional
     public Map<String,Object> update(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         lock();requireAdmin(a);
+        if(id<=0)throw bad("账号 ID 必须为正整数");
+        if(b==null||b.isEmpty())throw bad("请提供要修改的账号信息");
         if(!Set.of("displayName","role","status","password").containsAll(b.keySet()))throw bad("仅支持姓名、固定权限、状态和密码");
+        if(b.values().stream().anyMatch(value -> !(value instanceof String)))throw bad("账号字段必须为字符串，不能为 null");
         var rows=jdbc.queryForList(LIST+"WHERE i.id=?",id);
         if(rows.size()!=1)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"账号不存在");
         var old=rows.get(0);boolean superAccount="admin".equals(old.get("username"));
         String display=b.containsKey("displayName")?name(b.get("displayName"),200):old.get("display_name").toString();
         String status=Objects.toString(b.get("status"),old.get("status").toString());
-        if(!Set.of("active","disabled").contains(status)||superAccount&&!"active".equals(status))throw bad("不能停用超级账户");
+        if(!Set.of("active","disabled").contains(status))throw bad("账号状态只能为 active 或 disabled");
+        if(superAccount&&!"active".equals(status))throw bad("不能停用超级账户");
         String nextRole=Objects.toString(b.get("role"),Objects.toString(old.get("role"),"employee"));
         if(superAccount&&!"admin".equals(nextRole))throw bad("不能修改超级账户权限");
+        String password=(String)b.getOrDefault("password","");
+        if(!password.isEmpty())AuthService.validateNewPassword(password);
         long roleId=superAccount?jdbc.queryForObject("SELECT id FROM erp_role WHERE code='admin'",Long.class):role(nextRole);
         jdbc.update("UPDATE erp_identity SET display_name=?,status=? WHERE id=?",display,status,id);
         boolean changed=!Objects.equals(old.get("role"),nextRole);
         if(changed){jdbc.update("DELETE FROM erp_identity_role WHERE identity_id=?",id);jdbc.update("INSERT INTO erp_identity_role(identity_id,role_id) VALUES(?,?)",id,roleId);}
-        String password=Objects.toString(b.get("password"),"");
         if(!password.isEmpty()){
-            AuthService.validateNewPassword(password);
             jdbc.update("UPDATE erp_identity SET password_hash=?,failed_login_count=0,locked_until=NULL WHERE id=?",passwords.encode(password),id);
         }
         if(!Objects.equals(old.get("status"),status))jdbc.update("UPDATE erp_identity SET failed_login_count=0,locked_until=NULL WHERE id=?",id);

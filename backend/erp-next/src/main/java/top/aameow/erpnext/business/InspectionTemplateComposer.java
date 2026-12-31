@@ -39,13 +39,18 @@ final class InspectionTemplateComposer {
         f.setFeature("http://xml.org/sax/features/external-general-entities",false);
         f.setFeature("http://xml.org/sax/features/external-parameter-entities",false);
         f.setXIncludeAware(false);f.setExpandEntityReferences(false);
-        return f.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
+        try{return f.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));}
+        catch(org.xml.sax.SAXException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Word 模板 XML 已损坏");}
     }
     private static Map<String,byte[]> parts(byte[] zip)throws IOException{
+        if(zip==null)throw bad("缺少 Word 模板");
         Map<String,byte[]> selected=new HashMap<>();Set<String> names=new HashSet<>();long total=0;int count=0;
         try(var in=new ZipInputStream(new ByteArrayInputStream(zip))){
             for(ZipEntry e;(e=in.getNextEntry())!=null;){
                 if(++count>4096||!names.add(e.getName()))throw bad("Word 文件包含过多或重复部件");
+                String name=e.getName();
+                if(name.startsWith("/")||name.contains("\\")||name.contains(":")||Arrays.asList(name.split("/")).contains(".."))
+                    throw bad("Word 文件包含非法部件路径");
                 boolean keep=Set.of("word/document.xml","word/styles.xml","word/settings.xml").contains(e.getName());
                 var out=keep?new ByteArrayOutputStream():null;byte[] buf=new byte[8192];long part=0;
                 for(int n;(n=in.read(buf))!=-1;){total+=n;part+=n;
@@ -55,6 +60,7 @@ final class InspectionTemplateComposer {
                 if(keep)selected.put(e.getName(),out.toByteArray());
             }
         }
+        catch(IOException|IllegalArgumentException ex){throw bad("Word 压缩包已损坏");}
         if(!selected.containsKey("word/document.xml"))throw bad("缺少 Word 正文");
         return selected;
     }
@@ -170,7 +176,9 @@ final class InspectionTemplateComposer {
     static byte[] paginatePhotos(byte[] original,List<ReportDocxPhotoInserter.Photo> photos,Set<String> systems)throws Exception{
         Document d=parse(parts(original).get("word/document.xml"));Element b=body(d);
         Map<String,List<ReportDocxPhotoInserter.Photo>> bySystem=new LinkedHashMap<>();
+        if(photos==null||systems==null)throw bad("缺少照片或系统分类");
         for(var photo:photos){
+            if(photo==null||photo.system()==null)throw bad("照片分类无效");
             if(!systems.contains(photo.system()))throw bad("照片分类未选入报告："+photo.system());
             bySystem.computeIfAbsent(photo.system(),k->new ArrayList<>()).add(photo);
         }
@@ -224,7 +232,7 @@ final class InspectionTemplateComposer {
         return height>=14000?2:1;
     }
     static byte[] compose(byte[] base,List<Section> sections)throws Exception{
-        if(sections.isEmpty()||sections.size()>40)throw bad("请选择1至40个消防系统");
+        if(sections==null||sections.isEmpty()||sections.size()>40)throw bad("请选择1至40个消防系统");
         var baseParts=parts(base);Document d=parse(baseParts.get("word/document.xml"));Element b=body(d),at=marker(b);
         Set<String> styles=new HashSet<>();styles.add("Normal");styles.add("TableNormal");
         if(baseParts.containsKey("word/styles.xml")){
@@ -232,7 +240,11 @@ final class InspectionTemplateComposer {
             for(int i=0;i<nodes.getLength();i++)styles.add(((Element)nodes.item(i)).getAttributeNS(W,"styleId"));
         }
         Set<String> systems=new HashSet<>();int totalRows=0;
-        Set<String> selectedNames=new HashSet<>();for(Section section:sections)selectedNames.add(section.system());
+        Set<String> selectedNames=new HashSet<>();for(Section section:sections){
+            if(section==null||section.system()==null||section.system().isBlank()||InspectionDocxBinder.invalidXml(section.system()))
+                throw bad("消防系统名称无效");
+            selectedNames.add(section.system());
+        }
         if(selectedNames.size()!=sections.size())throw bad("同一消防系统只能选择一个章节模板");
         int ordinal=0;
         for(Section section:sections){

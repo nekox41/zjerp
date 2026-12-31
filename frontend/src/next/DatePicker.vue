@@ -158,20 +158,27 @@ function onOutsidePointer(event){
  opened.value=false
 }
 function onDocumentKeydown(event){
- if(event.key==='Escape'&&opened.value){opened.value=false;restoreInputFocus()}
+ if(event.key!=='Escape'||!opened.value||event.isComposing||event.keyCode===229)return
+ // A partial wizard date participates in the parent dialog's discard prompt.
+ if(!(partial.value&&removeTransient)){
+  event.preventDefault()
+  event.stopPropagation()
+ }
+ opened.value=false
+ restoreInputFocus()
 }
 function onPositionChange(){if(opened.value)positionPopup()}
 onMounted(()=>{
  teleportTarget.value=root.value?.closest('dialog')||document.body
  document.addEventListener('pointerdown',onOutsidePointer,true)
- document.addEventListener('keydown',onDocumentKeydown)
+ document.addEventListener('keydown',onDocumentKeydown,true)
  window.addEventListener('resize',onPositionChange)
  window.addEventListener('scroll',onPositionChange,true)
 })
 onBeforeUnmount(()=>{
  removeTransient?.()
  document.removeEventListener('pointerdown',onOutsidePointer,true)
- document.removeEventListener('keydown',onDocumentKeydown)
+ document.removeEventListener('keydown',onDocumentKeydown,true)
  window.removeEventListener('resize',onPositionChange)
  window.removeEventListener('scroll',onPositionChange,true)
 })
@@ -232,7 +239,7 @@ onBeforeUnmount(()=>{
 .erp-date-trigger:hover{background:var(--erp-accent-soft);color:var(--erp-accent)}
 .erp-date-trigger svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
 .erp-date-picker.disabled{opacity:.58}.erp-date-picker.disabled .erp-date-trigger{cursor:not-allowed}
-.erp-calendar-popover{position:fixed;z-index:10000;max-height:min(430px,calc(100dvh - 24px));overflow:auto;padding:13px;border:1px solid var(--erp-border);border-radius:16px;background:var(--erp-surface);color:var(--erp-text);box-shadow:0 18px 55px #14274726,0 3px 10px #1427470d;overscroll-behavior:contain;animation:erp-calendar-in var(--erp-motion-menu) var(--erp-motion-ease) both}
+.erp-calendar-popover{box-sizing:border-box;position:fixed;z-index:10000;max-height:min(430px,calc(100dvh - 24px));overflow:auto;padding:13px;border:1px solid color-mix(in srgb,var(--erp-muted) 45%,var(--erp-border));border-radius:16px;background:var(--erp-surface);color:var(--erp-text);box-shadow:0 18px 55px #14274726,0 3px 10px #1427470d;overscroll-behavior:contain;animation:erp-calendar-in var(--erp-motion-menu) var(--erp-motion-ease) both}
 .erp-calendar-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .erp-calendar-heading{display:flex;align-items:center;gap:4px}
 .erp-calendar-heading button{display:inline-flex;align-items:center;gap:5px;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:var(--erp-text);font-size:14px;font-weight:700}
@@ -246,10 +253,10 @@ onBeforeUnmount(()=>{
 .erp-calendar-weekdays span{height:29px;display:grid;place-items:center;color:var(--erp-muted);font-size:11px;font-weight:650}
 .erp-calendar-grid button{height:34px;min-width:0;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--erp-text);font-size:12px;font-variant-numeric:tabular-nums;transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast),color var(--erp-motion-fast)}
 .erp-calendar-grid button:hover:not(:disabled):not(.selected){background:var(--erp-accent-soft);color:var(--erp-accent)}
-.erp-calendar-grid button.outside:not(.selected){color:var(--erp-muted);opacity:.48}
+.erp-calendar-grid button.outside:not(.selected){color:var(--erp-muted)}
 .erp-calendar-grid button.today:not(.selected){border-color:color-mix(in srgb,var(--erp-accent) 45%,var(--erp-border));color:var(--erp-accent);font-weight:700}
 .erp-calendar-grid button.selected{background:var(--erp-accent);border-color:var(--erp-accent);color:var(--erp-on-accent);font-weight:750;box-shadow:0 3px 9px color-mix(in srgb,var(--erp-accent) 28%,transparent)}
-.erp-calendar-grid button:disabled{opacity:.24;cursor:not-allowed}
+.erp-calendar-grid button:disabled{opacity:.48;cursor:not-allowed}
 .erp-calendar-choice-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:5px 0 9px}
 .erp-calendar-choice-grid button{height:43px;border:1px solid transparent;border-radius:10px;background:var(--erp-subtle);color:var(--erp-text);font-size:12px;font-weight:600}
 .erp-calendar-choice-grid button:hover{border-color:var(--erp-accent);background:var(--erp-accent-soft);color:var(--erp-accent)}
@@ -260,6 +267,6 @@ onBeforeUnmount(()=>{
 .erp-calendar-footer button:hover:not(:disabled){background:var(--erp-accent-soft)}
 .erp-calendar-footer button:disabled{opacity:.35;cursor:not-allowed}
 @keyframes erp-calendar-in{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
-@media(max-width:767.98px){.erp-date-picker{min-width:0}.erp-date-picker>input{height:44px;font-size:16px!important}.erp-date-trigger{width:36px;height:36px;right:4px}.erp-calendar-popover{padding:12px}.erp-calendar-grid button{height:38px;font-size:13px}.erp-calendar-nav button{width:36px;height:36px}.erp-calendar-footer button{min-height:40px;padding:8px 14px;font-size:13px}}
-@media(prefers-reduced-motion:reduce){.erp-calendar-popover{animation:none}}
+@media(max-width:767.98px){.erp-date-picker{min-width:0}.erp-date-picker>input{height:44px;font-size:16px!important}.erp-date-trigger{width:44px;height:44px;right:0}.erp-calendar-heading button,.erp-calendar-choice-grid button{min-height:44px}.erp-calendar-popover{padding:12px;max-height:calc(100dvh - 24px)}.erp-calendar-grid button{height:38px;font-size:13px}.erp-calendar-nav button{width:44px;height:44px}.erp-calendar-footer button{min-height:44px;min-width:44px;padding:8px 14px;font-size:13px}}
+@media(prefers-reduced-motion:reduce){.erp-calendar-popover{animation:none}.erp-date-trigger,.erp-calendar-grid button{transition:none}}
 </style>

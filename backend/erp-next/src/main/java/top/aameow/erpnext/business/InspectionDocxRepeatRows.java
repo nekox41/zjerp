@@ -60,6 +60,7 @@ final class InspectionDocxRepeatRows {
         return false;
     }
     private static List<Integer> indices(JsonNode data,Selector selector){
+        if(data==null||!data.isObject())throw bad("缺少重复行资料");
         var list=data.path(selector.section());
         List<Integer> result=new ArrayList<>();
         if(list.isArray())for(int i=0;i<list.size();i++){
@@ -106,7 +107,11 @@ final class InspectionDocxRepeatRows {
     }
     /** Returns original bytes when there are no repeat prototypes. All expanded rows are preflighted again by the binder. */
     static byte[] prepare(byte[] original,JsonNode data)throws IOException{
-        try(var doc=new XWPFDocument(new ByteArrayInputStream(original))){
+        if(original==null)throw bad("缺少 Word 模板");
+        XWPFDocument document;
+        try{document=new XWPFDocument(new ByteArrayInputStream(original));}
+        catch(IOException|RuntimeException ex){throw bad("Word 模板无效或已损坏");}
+        try(var doc=document){
             var tables=doc.getTables();List<RowPlan> plans=new ArrayList<>();int total=0;
             for(int ti=0;ti<tables.size();ti++){
                 var rows=tables.get(ti).getRows();

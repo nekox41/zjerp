@@ -28,6 +28,7 @@ function syncDisabled(){const btn=submitter();submitDisabled.value=!btn||btn.mat
 async function open(event){
  if(opened.value)return
  const trigger=event?.currentTarget||document.activeElement
+ if(event?.currentTarget&&trigger!==document.activeElement)trigger.focus?.({preventScroll:true})
  origin.value=(event&&typeof event.width==='number'&&typeof event.x==='number'?event:trigger?.getBoundingClientRect?.())||null
  step.value=0;direction.value='forward';localError.value='';emit('clear-error');opened.value=true
  await nextTick()
@@ -70,7 +71,7 @@ async function finish(action){
  finally{saving.value=false}
 }
 watch([localError,()=>props.error],async([a,b])=>{
- if(a||b){await nextTick();errorEl.value?.scrollIntoView?.({block:'nearest',behavior:'smooth'})}
+ if(a||b){await nextTick();errorEl.value?.scrollIntoView?.({block:'nearest',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}
 })
 function onEnter(e){
  if(last.value||e.defaultPrevented||e.isComposing||e.keyCode===229)return
@@ -115,6 +116,7 @@ onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
  </ModalDialog>
 </template>
 <style>
+.wizard-trigger,.wizard-nav-btn{transition:background-color var(--erp-motion-menu),border-color var(--erp-motion-menu)}
 .wizard-trigger{display:inline-flex;justify-content:center;align-items:center;gap:9px;width:fit-content;margin:8px 0 12px}.wizard-trigger>span{font-size:18px;line-height:1}
 .wizard-stepper{display:flex;align-items:center;justify-content:center;gap:9px;flex:1 1 max-content;min-width:0;padding:6px 0}
 .wizard-stage{display:flex;align-items:center;gap:8px;min-width:0;padding:4px;border:0;border-radius:8px;background:transparent;color:#e2e8f0;font:inherit;cursor:pointer;text-shadow:0 1px 4px #0f172a99}
@@ -122,7 +124,7 @@ onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
 .wizard-stage:focus-visible{outline:2px solid white;outline-offset:3px}
 .wizard-dot{flex:none;width:25px;height:25px;display:grid;place-items:center;border-radius:50%;border:2px solid #cbd5e1;background:#334155;color:white;font-size:12px;font-weight:700;text-shadow:none;box-shadow:0 3px 9px #0f172a40}
 .wizard-stage-name{font-size:13px;font-weight:600;line-height:1.45;overflow-wrap:anywhere;text-wrap:balance}
-.wizard-stage.current .wizard-dot{background:var(--erp-accent);border-color:white;box-shadow:0 0 0 4px #ffffff36,0 4px 12px #0f172a40}
+.wizard-stage.current .wizard-dot{color:var(--erp-on-accent);background:var(--erp-accent);border-color:white;box-shadow:0 0 0 4px #ffffff36,0 4px 12px #0f172a40}
 .wizard-stage.current .wizard-stage-name{color:white;font-weight:750}
 .wizard-stage.done .wizard-dot{background:white;color:#2455cb;border-color:white}
 .wizard-stage.done:hover .wizard-stage-name{text-decoration:underline;text-underline-offset:4px}
@@ -146,13 +148,14 @@ onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
 
 @keyframes erp-step-in{from{opacity:.8;transform:translateX(6px)}to{opacity:1;transform:translateX(0)}}@keyframes erp-step-back{from{opacity:.8;transform:translateX(-6px)}to{opacity:1;transform:translateX(0)}}
 @media(max-width:767.98px){
+ .wizard-trigger{min-height:44px}
  .wizard-body{padding:16px}
  .wizard-fields,.wizard-body form{grid-template-columns:1fr!important}
  .wizard-error{margin:0 16px 14px}
  .wizard-footer{position:static;width:100%;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));flex-shrink:0}
  .wizard-footer.wizard-dock{padding:0 14px calc(12px + env(safe-area-inset-bottom,0px))}
  .wizard-stepper{flex-basis:100%;align-items:flex-start;gap:6px}
- .wizard-stage{flex:1 1 0;flex-direction:column;gap:6px;padding:0}
+ .wizard-stage{min-height:44px;flex:1 1 0;flex-direction:column;gap:6px;padding:0}
  .wizard-stage-name{font-size:12px}
  .wizard-line{flex:0 0 6%;align-self:flex-start;margin-top:12px}
  .wizard-footer-right{width:100%;gap:8px}
@@ -164,5 +167,5 @@ onBeforeUnmount(()=>{observer?.disconnect();removeGuard?.()})
  .wizard-stepper{align-items:center}
  .wizard-footer.wizard-dock{gap:4px}
 }
-@media(prefers-reduced-motion:reduce){.wizard-fields,.wizard-dot,.wizard-line{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){.wizard-trigger,.wizard-nav-btn,.wizard-fields,.wizard-dot,.wizard-line{animation:none!important;transition:none!important}}
 </style>

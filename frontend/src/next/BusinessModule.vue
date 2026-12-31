@@ -46,27 +46,41 @@ const customerOrigin = ref(null)
 const contacts = ref([])
 const editingContactId=ref(null)
 const contactEdit=ref({name:'',positionName:'',phone:'',email:'',notes:'',isPrimary:false})
+function validateCustomerFields(data,contact=false){
+  if(!data.name?.trim())throw new Error(contact?'请填写联系人姓名':'请填写甲方名称')
+  if(data.phone&&(!/^\+?[\d\s()（）转#-]+$/.test(data.phone)||data.phone.replace(/\D/g,'').length<6))throw new Error('请填写有效的联系电话，可包含区号和分机号')
+  if(data.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email))throw new Error('请填写有效的联系人邮箱')
+}
+function validateAmount(value){
+  if(value!=null&&value!==''&&!/^\d{1,16}(?:\.\d{1,2})?$/.test(String(value)))throw new Error('金额须为非负数，整数最多 16 位，小数最多 2 位')
+}
+function validatePeriod(data){
+  if(data.plannedStart&&data.plannedEnd&&data.plannedStart>data.plannedEnd)throw new Error('计划结束日期不能早于开始日期')
+}
 function editContact(contact){
+  if(busy.value||!can('customer:write'))return
+  error.value='';notice.value=''
   editingContactId.value=contact.id
   contactEdit.value={name:contact.name||'',positionName:contact.position_name||'',phone:contact.phone||'',email:contact.email||'',notes:contact.notes||'',isPrimary:!!contact.is_primary}
 }
 async function saveContact(){
-  if(!editingContactId.value||!selectedCustomer.value)return
+  if(busy.value||!can('customer:write')||!editingContactId.value||!selectedCustomer.value)return
   busy.value=true;error.value=''
   try{
+    validateCustomerFields(contactEdit.value,true)
     await api('/business/contacts/'+editingContactId.value,{method:'PUT',body:JSON.stringify(contactEdit.value)})
     editingContactId.value=null
-    await openCustomer(selectedCustomer.value.id)
+    if(selectedCustomer.value)await openCustomer(selectedCustomer.value.id)
     notice.value='联系人已更新'
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function deleteContact(contact){
-  if(!selectedCustomer.value||!confirm('确定删除联系人「'+contact.name+'」？'))return
+  if(busy.value||!can('customer:write')||!selectedCustomer.value||!confirm('确定删除联系人「'+contact.name+'」？'))return
   busy.value=true;error.value=''
   try{
     await api('/business/contacts/'+contact.id,{method:'DELETE'})
     editingContactId.value=null
-    await openCustomer(selectedCustomer.value.id)
+    if(selectedCustomer.value)await openCustomer(selectedCustomer.value.id)
     notice.value='联系人已删除'
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -135,9 +149,13 @@ async function closeProjectCreate(){
   forms.project.value={...initialForms.project}
 }
 async function submit(kind) {
+  if(busy.value)return false
   busy.value=true; error.value=''; notice.value=''
   try {
     const data={...forms[kind].value}
+    if(kind==='customer'||kind==='contact')validateCustomerFields(data,kind==='contact')
+    if(kind==='contract'||kind==='amendment')validateAmount(kind==='contract'?data.amount:data.revisedAmount)
+    if(kind==='project')validatePeriod(data)
     Object.keys(data).forEach(k=>{if(data[k]==='') data[k]=null})
     let endpoint=null
     if(kind==='customer') endpoint='/customers'
@@ -169,19 +187,29 @@ async function submit(kind) {
     await load()
     if(kind==='contract'){await openContract(created.id);notice.value=data.existingProjectId?'合同已创建并关联已有项目':'合同已创建并自动建立项目'}
     else notice.value='保存成功'
-    if(kind==='contact') await openCustomer(selectedCustomer.value.id)
+    if(kind==='contact'&&selectedCustomer.value)await openCustomer(selectedCustomer.value.id)
     if(kind==='amendment') await openContract(selectedContract.value.id)
     if(kind==='project') await openProject(created.id)
   } catch(e) { error.value=e.message } finally { busy.value=false }
 }
 let detailSeq=0
+watch(loading,active=>{if(active)++detailSeq},{flush:'sync'})
+function closeCustomer(){
+  ++detailSeq;selectedCustomer.value=null;contacts.value=[];editingContactId.value=null
+  customerEditOpen.value=false;forms.contact.value={...initialForms.contact};error.value=''
+}
 async function openCustomer(id,event) {
+  if(!can('customer:read')||section.value!=='customers'||disposed||(event&&busy.value))return
+  if(event){error.value='';notice.value=''}
   rememberRow(id)
   const seq=++detailSeq
   if(event?.currentTarget?.getBoundingClientRect)customerOrigin.value=event.currentTarget.getBoundingClientRect()
   try {
     const record=await api('/business/customers/'+id)
     if(seq!==detailSeq||disposed||String(record.id)!==String(id))return
+    if(selectedCustomer.value?.id!==record.id){
+      editingContactId.value=null;forms.contact.value={...initialForms.contact}
+    }
     selectedCustomer.value=record
     contacts.value=selectedCustomer.value.contacts||[]
     customerEditForm.value={
@@ -195,11 +223,12 @@ async function openCustomer(id,event) {
   } catch(e){if(seq===detailSeq&&!disposed)error.value=e.message}
 }
 async function saveCustomer(){
-  if(!selectedCustomer.value)return
-  busy.value=true
+  if(busy.value||!can('customer:write')||!selectedCustomer.value)return false
+  busy.value=true;error.value=''
   try{
+    validateCustomerFields(customerEditForm.value)
     await api('/business/customers/'+selectedCustomer.value.id,{method:'PUT',body:JSON.stringify(customerEditForm.value)})
-    await load();await openCustomer(selectedCustomer.value.id)
+    await load();if(selectedCustomer.value)await openCustomer(selectedCustomer.value.id)
     customerEditOpen.value=false;notice.value='甲方客户资料已更新'
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
@@ -225,10 +254,11 @@ async function openContract(id) {
   } catch(e){error.value=e.message}
 }
 async function saveContract(){
-  if(!selectedContract.value)return
+  if(busy.value||!can('contract:write')||!selectedContract.value)return false
   busy.value=true
   try{
     const body={...contractEditForm.value}
+    validateAmount(body.amount)
     if(body.ownerEmployeeId==='')body.ownerEmployeeId=null
     await api('/business/contracts/'+selectedContract.value.id,{method:'PUT',body:JSON.stringify(body)})
     await load();await openContract(selectedContract.value.id)
@@ -249,10 +279,11 @@ async function openProject(id) {
   } catch(e){error.value=e.message}
 }
 async function saveProject(){
-  if(!selectedProject.value)return
+  if(busy.value||!can('project:write')||!selectedProject.value)return false
   busy.value=true
   try{
     const body={...projectEditForm.value}
+    if(!selectedProject.value.auto_from_contract)validatePeriod(body)
     if(!body.managerEmployeeId)body.managerEmployeeId=null
     if(!body.technicalLeadEmployeeId)body.technicalLeadEmployeeId=null
     if(!body.customerId)body.customerId=null
@@ -266,7 +297,11 @@ async function saveProject(){
 }
 watch(section,()=>{q.value='';if(section.value==='customers')void loadCustomerAux();load(true)})
 watch(()=>props.permissions,()=>{ensureSection();load()})
-watch([section,()=>props.permissions],()=>{
+watch(()=>can('customer:read'),allowed=>{if(!allowed)closeCustomer()})
+watch(()=>can('customer:write'),allowed=>{
+ if(!allowed){editingContactId.value=null;customerEditOpen.value=false;forms.contact.value={...initialForms.contact};forms.customer.value={...initialForms.customer}}
+})
+watch([section,busy,()=>props.permissions],()=>{
  if(!setMobileTopbarAction)return
  if(section.value==='customers'&&can('customer:write')){
   setMobileTopbarAction({label:'＋ 新建',disabled:busy.value,onClick:()=>customerCreateWizard.value?.open()})
@@ -279,8 +314,9 @@ onMounted(async ()=>{
   const target=props.destination
   if(target?.section&&config.value[target.section])section.value=target.section
   if(section.value==='customers')void loadCustomerAux()
-  await load()
-  if(!target?.id||section.value!==target.section)return
+  const pending=load(),seq=detailSeq
+  await pending
+  if(seq!==detailSeq||!target?.id||section.value!==target.section)return
   if(section.value==='customers')await openCustomer(target.id)
 })
 </script>
@@ -302,16 +338,16 @@ onMounted(async ()=>{
       <FormDialog :draft="forms.customer.value" @discard="forms.customer.value=$event" v-if="can('customer:write')" ref="customerCreateWizard" class="m-desktop-only" title="新建甲方" trigger="新建甲方" :steps="['主体资料','联系与负责人']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid" @submit.prevent="finish(()=>submit('customer'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>甲方名称<input v-model="forms.customer.value.name" required></label>
-<label>统一社会信用代码<input v-model="forms.customer.value.creditCode"></label>
+<label>甲方名称<input v-model.trim="forms.customer.value.name" maxlength="240" required></label>
+<label>统一社会信用代码<input v-model.trim="forms.customer.value.creditCode" maxlength="32"></label>
 <label>客户类型<select v-model="forms.customer.value.customerType"><option value="enterprise">企业</option><option value="government">政府/事业单位</option><option value="individual">个人</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>负责人<SearchSelect v-model="forms.customer.value.ownerEmployeeId" :remote="can('employee:read')?employeeCandidates:undefined" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
-<label>联系电话<input v-model="forms.customer.value.phone"></label>
-<label>地址<input v-model="forms.customer.value.address"></label>
+<label>联系电话<input v-model.trim="forms.customer.value.phone" maxlength="40" type="tel"></label>
+<label>地址<input v-model.trim="forms.customer.value.address" maxlength="500"></label>
 <label>备注<input v-model="forms.customer.value.notes"></label>
-<button class="primary-button">创建甲方</button>
+<button class="primary-button" :disabled="busy">创建甲方</button>
 </div>
 </form></template></FormDialog>
   </template>
@@ -327,9 +363,9 @@ onMounted(async ()=>{
           <td>{{customerTypeNames[r.customer_type]||'其他'}}</td>
           <td>{{r.phone||'—'}}</td>
           <td class="customer-ellipsis" :title="r.owner_name||'未分配'">{{r.owner_name||'未分配'}}</td>
-          <td>{{r.contact_count||0}} 人</td>
-          <td>{{r.contract_count||0}} 份</td>
-          <td><span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span></td>
+          <td>{{r.contact_count??'—'}} 人</td>
+          <td>{{r.contract_count??'—'}} 份</td>
+          <td><span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||'未知'}}</span></td>
           <td class="customer-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="openCustomer(r.id,$event)">查看档案</button></td>
         </tr>
       </tbody>
@@ -344,13 +380,13 @@ onMounted(async ()=>{
             <span class="customer-avatar">{{(r.name||'甲').slice(0,1)}}</span>
             <h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.name" @click="openCustomer(r.id,$event)">{{r.name}}</button></h4>
           </div>
-          <span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||r.status||'未知'}}</span>
+          <span class="customer-status" :class="{disabled:r.status!=='active'}">{{customerStatusNames[r.status]||'未知'}}</span>
         </div>
         <div class="m-card-grid">
           <div class="m-card-kv"><span>客户编号</span><b>{{r.customer_code||'未分配编号'}}</b></div>
           <div class="m-card-kv"><span>客户类型</span><b>{{customerTypeNames[r.customer_type]||'其他'}}</b></div>
           <div class="m-card-kv"><span>联系电话</span><b>{{r.phone||'—'}}</b></div>
-          <div class="m-card-kv"><span>负责人 / 合同</span><b>{{r.owner_name||'未分配'}} · {{r.contract_count||0}} 份</b></div>
+          <div class="m-card-kv"><span>负责人 / 合同</span><b>{{r.owner_name||'未分配'}} · {{r.contract_count??'—'}} 份</b></div>
         </div>
         <div class="m-card-actions">
           <button type="button" class="m-btn-primary" :data-route-row="r.id" @click="openCustomer(r.id,$event)">查看档案</button>
@@ -360,37 +396,39 @@ onMounted(async ()=>{
     <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="甲方" @retry="retry" @clear="q='';load(true)"/>
   </div>
   <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="甲方列表分页"/>
-  <DirectoryDetail v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" :busy="busy" @close="selectedCustomer=null">
+  <DirectoryDetail v-if="selectedCustomer" :title="selectedCustomer.name+' · 甲方客户档案'" :origin="customerOrigin" :busy="busy" @close="closeCustomer">
     <div class="customer-detail">
+      <p v-if="error&&!editingContactId&&!customerEditOpen" role="alert" class="message error">{{error}}</p>
       <div v-if="selectedCustomer" class="related-card">
-          <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
+          <div class="section-heading"><h4>基本资料</h4><button v-if="can('customer:write')" class="secondary-button" :disabled="busy" @click="customerEditOpen=!customerEditOpen">{{customerEditOpen?'收起编辑':'编辑客户'}}</button></div>
           <dl class="archive-customer-fields">
             <div><dt>甲方名称</dt><dd>{{selectedCustomer.name||'—'}}</dd></div>
             <div><dt>统一社会信用代码</dt><dd>{{selectedCustomer.credit_code||'—'}}</dd></div>
-            <div><dt>类型</dt><dd>{{customerTypeNames[selectedCustomer.customer_type]||selectedCustomer.customer_type||'—'}}</dd></div>
+            <div><dt>类型</dt><dd>{{customerTypeNames[selectedCustomer.customer_type]||'—'}}</dd></div>
             <div><dt>联系电话</dt><dd>{{selectedCustomer.phone||'—'}}</dd></div>
             <div><dt>负责人</dt><dd>{{selectedCustomer.owner_name||employees.find(e=>String(e.id)===String(selectedCustomer.owner_employee_id))?.full_name||(selectedCustomer.owner_employee_id?'已分配（姓名未加载）':'未分配')}}</dd></div>
-            <div><dt>状态</dt><dd>{{customerStatusNames[selectedCustomer.status]||selectedCustomer.status||'未知'}}</dd></div>
+            <div><dt>状态</dt><dd>{{customerStatusNames[selectedCustomer.status]||'未知'}}</dd></div>
             <div><dt>地址</dt><dd>{{selectedCustomer.address||'—'}}</dd></div>
             <div><dt>备注</dt><dd>{{selectedCustomer.notes||'—'}}</dd></div>
           </dl>
-          <FormDialog :draft="customerEditForm" v-if="customerEditOpen" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false">
+          <FormDialog :draft="customerEditForm" v-if="customerEditOpen" @discard="customerEditForm=$event" title="编辑甲方" :steps="['主体资料','联系与状态']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="customerEditOpen=false;error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveCustomer())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>甲方名称<input v-model="customerEditForm.name" required></label>
-<label>统一社会信用代码<input v-model="customerEditForm.creditCode"></label>
+<label>甲方名称<input v-model.trim="customerEditForm.name" maxlength="240" required></label>
+<label>统一社会信用代码<input v-model.trim="customerEditForm.creditCode" maxlength="32"></label>
 <label>客户类型<select v-model="customerEditForm.customerType"><option value="enterprise">企业</option><option value="government">政府/事业单位</option><option value="individual">个人</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label>负责人<SearchSelect v-model="customerEditForm.ownerEmployeeId" :remote="can('employee:read')?employeeCandidates:undefined" empty-label="未分配" aria-label="选择员工" preserve-type placeholder="未分配" :options="employees.map(x=>({id:x.id,name:x.full_name}))"/></label>
-<label>联系电话<input v-model="customerEditForm.phone"></label>
-<label>地址<input v-model="customerEditForm.address"></label>
+<label>联系电话<input v-model.trim="customerEditForm.phone" maxlength="40" type="tel"></label>
+<label>地址<input v-model.trim="customerEditForm.address" maxlength="500"></label>
 <label>状态<select v-model="customerEditForm.status"><option value="active">正常</option><option value="disabled">停用</option></select></label>
 <label>备注<input v-model="customerEditForm.notes"></label>
 <button class="primary-button" :disabled="busy">保存客户资料</button>
 </div>
 </form></template></FormDialog>
           <h4>联系人</h4>
+          <p v-if="!contacts.length" class="muted">{{can('customer:write')?'暂无联系人，可在下方添加。':'暂无联系人。'}}</p>
           <div v-for="x in contacts" :key="x.id" class="contact-row">
             <div class="contact-info">
               <div class="contact-name">
@@ -404,18 +442,18 @@ onMounted(async ()=>{
               </div>
             </div>
             <div v-if="can('customer:write')" class="contact-actions">
-              <button type="button" class="secondary-button" @click="editContact(x)">编辑</button>
-              <button type="button" class="secondary-button danger-button" @click="deleteContact(x)">删除</button>
+              <button type="button" class="secondary-button" :disabled="busy" @click="editContact(x)">编辑</button>
+              <button type="button" class="secondary-button danger-button" :disabled="busy" @click="deleteContact(x)">删除</button>
             </div>
           </div>
-          <FormDialog :draft="contactEdit" v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null">
+          <FormDialog :draft="contactEdit" v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null;error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveContact())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>姓名<input v-model="contactEdit.name" required></label>
-<label>岗位<input v-model="contactEdit.positionName"></label>
-<label>电话<input v-model="contactEdit.phone"></label>
-<label>邮箱<input v-model="contactEdit.email"></label>
-<label>备注<input v-model="contactEdit.notes"></label>
+<label>姓名<input v-model.trim="contactEdit.name" maxlength="160" required></label>
+<label>岗位<input v-model.trim="contactEdit.positionName" maxlength="120"></label>
+<label>电话<input v-model.trim="contactEdit.phone" maxlength="40" type="tel"></label>
+<label>邮箱<input v-model.trim="contactEdit.email" maxlength="190"></label>
+<label>备注<input v-model.trim="contactEdit.notes" maxlength="1000"></label>
 <label class="inline-check"><input type="checkbox" v-model="contactEdit.isPrimary">主要联系人</label>
 <button class="primary-button" :disabled="busy">保存联系人</button>
 </div>
@@ -423,12 +461,12 @@ onMounted(async ()=>{
           <FormDialog :draft="forms.contact.value" @discard="forms.contact.value=$event" v-if="can('customer:write')" title="添加联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>submit('contact'))">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<label>联系人姓名<input v-model="forms.contact.value.name" required></label>
-<label>岗位<input v-model="forms.contact.value.positionName"></label>
-<label>电话<input v-model="forms.contact.value.phone"></label>
-<label>邮箱<input v-model="forms.contact.value.email"></label>
+<label>联系人姓名<input v-model.trim="forms.contact.value.name" maxlength="160" required></label>
+<label>岗位<input v-model.trim="forms.contact.value.positionName" maxlength="120"></label>
+<label>电话<input v-model.trim="forms.contact.value.phone" maxlength="40" type="tel"></label>
+<label>邮箱<input v-model.trim="forms.contact.value.email" maxlength="190"></label>
 <label class="inline-check"><input type="checkbox" v-model="forms.contact.value.isPrimary">主要联系人</label>
-<button class="primary-button">添加联系人</button>
+<button class="primary-button" :disabled="busy">添加联系人</button>
 </div>
 </form></template></FormDialog>
           <CustomerHistory :key="selectedCustomer.id" :customer-id="Number(selectedCustomer.id)" :permissions="props.permissions" :employees="employees" @open-contract="id=>{emit('navigate','business','contracts',id)}" @open-project="id=>{emit('navigate','business','projects',id)}" />
@@ -441,7 +479,7 @@ onMounted(async ()=>{
       <div class="business-list-head"><div><h3>{{section==='projects'?typeTitles[serviceType]:config[section]?.title||'业务管理'}}</h3><p>统一维护业务主数据与关联记录</p></div><input v-model="q" placeholder="搜索名称或编号" @keyup.enter="load"><button class="secondary-button" @click="load">搜索</button></div>
       <div class="business-records">
         <button v-for="r in rows" :key="r.id" class="business-record" @click="section==='customers'?openCustomer(r.id):section==='projects'?openProject(r.id):section==='contracts'?openContract(r.id):section==='employees'?openEmployee(r.id):null">
-          <b>{{r.name||r.full_name||r.title}}</b><small>{{r.customer_code||r.contract_no||r.project_no||r.status||''}}</small>
+          <b>{{r.name||r.full_name||r.title}}</b><small>{{r.customer_code||r.contract_no||r.project_no||''}}</small>
           <span>{{r.customer_name||r.organization_name||r.owner_name||''}}</span>
           <small v-if="section==='contracts'&&r.days_until_expiry!=null&&r.days_until_expiry<=30" :style="{color:r.days_until_expiry<0?'var(--erp-danger)':'var(--erp-warning)'}">{{r.days_until_expiry<0?'已到期 '+Math.abs(r.days_until_expiry)+' 天':r.days_until_expiry===0?'今日到期':'距到期 '+r.days_until_expiry+' 天'}}</small>
         </button>
@@ -460,7 +498,7 @@ onMounted(async ()=>{
 <label>服务类型<select v-model="forms.contract.value.serviceType"><option value="maintenance">维护保养</option><option value="fire_inspection">消防检测</option><option value="fire_assessment">消防评定</option><option value="fire_evaluation">消防评估</option><option value="other">其他技术服务</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>金额<input v-model="forms.contract.value.amount" type="number" min="0" step=".01"></label>
+<label>金额<input v-model="forms.contract.value.amount" type="text" inputmode="decimal" maxlength="19"></label>
 <label>币种<input v-model="forms.contract.value.currency" maxlength="3"></label>
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
@@ -480,7 +518,7 @@ onMounted(async ()=>{
 <label>服务类型<select v-model="contractEditForm.serviceType"><option value="maintenance">维护保养</option><option value="fire_inspection">消防检测</option><option value="fire_assessment">消防评定</option><option value="fire_evaluation">消防评估</option><option value="other">其他技术服务</option></select></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>合同金额<input v-model="contractEditForm.amount" type="number" min="0" step=".01"></label>
+<label>合同金额<input v-model="contractEditForm.amount" type="text" inputmode="decimal" maxlength="19"></label>
 <label>币种<input v-model="contractEditForm.currency" maxlength="3"></label>
 </div>
 <div v-show="step===2" data-wizard-step="2" class="wizard-fields">
@@ -495,10 +533,10 @@ onMounted(async ()=>{
 <label>变更名称<input v-model="forms.amendment.value.title" required></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
-<label>变更后金额<input v-model="forms.amendment.value.revisedAmount" type="number" min="0" step=".01" required></label>
+<label>变更后金额<input v-model="forms.amendment.value.revisedAmount" type="text" inputmode="decimal" maxlength="19" required></label>
 <label>生效日期<input v-model="forms.amendment.value.effectiveOn" type="date"></label>
 <label>变更说明<input v-model="forms.amendment.value.changeSummary" required></label>
-<button class="primary-button">登记合同变更</button>
+<button class="primary-button" :disabled="busy">登记合同变更</button>
 </div>
 </form></template></FormDialog></div>
       </template>
@@ -564,6 +602,10 @@ onMounted(async ()=>{
 </section>
 </template>
 <style scoped>
+.customer-page,.customer-detail,.business-layout,input{font-variant-numeric:tabular-nums}
+input[inputmode="decimal"]{text-align:right}
+@media(prefers-reduced-motion:reduce){.customer-table tbody tr{transition:none}}
+@media(max-width:767.98px){button,input:not([type="checkbox"]),select,.inline-check{min-height:44px}}
 .customer-page{min-height:calc(100dvh - 142px);padding:24px;display:flex;flex-direction:column;gap:22px}
 .customer-toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
 .customer-toolbar h3{font-size:19px;margin:0 0 6px}
@@ -574,10 +616,10 @@ onMounted(async ()=>{
 .customer-table{width:100%;min-width:920px;table-layout:fixed;border-collapse:separate;border-spacing:0}
 .customer-table th,.customer-table td{padding:11px 9px;text-align:left;vertical-align:middle;font-size:12px}
 .customer-table th{white-space:nowrap}
-.customer-table tbody tr{transition:background .18s}
+.customer-table tbody tr{transition:background-color var(--erp-motion-fast)}
 .customer-table tbody tr:hover{background:var(--erp-subtle)}
 .customer-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.customer-col-action{position:sticky;right:0;width:104px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px rgba(15,23,42,.22)}
+.customer-col-action{position:sticky;right:0;width:104px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px var(--erp-border)}
 .customer-table th.customer-col-action{background:var(--erp-subtle);z-index:2}
 .customer-table tbody tr:hover .customer-col-action{background:var(--erp-subtle)}
 .customer-name{display:flex;align-items:center;gap:10px;min-width:0}
