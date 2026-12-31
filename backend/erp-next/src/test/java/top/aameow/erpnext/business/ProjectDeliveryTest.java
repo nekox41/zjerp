@@ -38,6 +38,10 @@ class ProjectDeliveryTest {
                 var photo=new MockMultipartFile("report","photo.jpg","image/jpeg",new byte[]{-1,-40,-1,0,1,2,3,4});
                 var bad=new MockMultipartFile("signature","test.txt","text/plain",new byte[]{1});
                 assertThrows(ResponseStatusException.class,()->api.list(2,user));
+                assertEquals(400,assertThrows(ResponseStatusException.class,()->tx.execute(s->
+                    api.save(1,draft,Collections.nCopies(19,photo),List.of(photo),List.of(photo),user))).getStatusCode().value());
+                assertEquals(400,assertThrows(ResponseStatusException.class,()->tx.execute(s->
+                    api.save(1,draft,List.of(bad),null,null,user))).getStatusCode().value());
                 assertThrows(ResponseStatusException.class,()->tx.execute(s->api.save(1,draft,List.of(photo),List.of(bad),user)));
                 assertTrue(api.list(1,user).isEmpty());
                 assertEquals("planned",db.queryForObject("SELECT status FROM erp_project WHERE id=1",String.class));
@@ -62,7 +66,24 @@ class ProjectDeliveryTest {
                 var row=api.list(1,user).get(0);
                 assertEquals("2025-01-01",row.get("registered_on").toString());
                 assertEquals(2,((List<?>)row.get("photos")).size());
+                db.execute("""
+                    ALTER TABLE erp_project_delivery_photo DROP CONSTRAINT erp_project_delivery_photo_pkey,
+                      DROP CONSTRAINT ck_project_delivery_photo_kind;
+                    DROP INDEX idx_project_delivery_photo_file;
+                    ALTER TABLE erp_project_delivery_photo ADD CONSTRAINT legacy_file_pk PRIMARY KEY(file_id),
+                      ADD CHECK(kind IN ('report','signature'));
+                    """);
+                String v2=Files.readString(Path.of("../../erp-next/db/upgrade-project-delivery-v2.sql"));
+                db.execute(v2);
+                db.execute(v2);
+                assertEquals("PRIMARY KEY (delivery_id, file_id)",db.queryForObject("""
+                    SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                    WHERE conrelid='erp_project_delivery_photo'::regclass AND contype='p'
+                    """,String.class));
+                assertTrue(db.queryForObject("SELECT to_regclass('idx_project_delivery_photo_file') IS NOT NULL",Boolean.class));
                 assertEquals(List.of("report","signature"),db.queryForList("select kind from erp_project_delivery_photo order by file_id",String.class));
+                tx.executeWithoutResult(s->api.save(1,new Entry(id,2,"报告","P",""),Collections.nCopies(20,photo),null,null,user));
+                assertEquals(20,db.queryForObject("SELECT count(*) FROM erp_project_delivery_photo WHERE kind='delivery'",Integer.class));
                 assertEquals(1L,business.projects("","completed","","maintenance","registered","1",user).get(0).get("delivery_count"));
                 assertTrue(business.projects("","","","maintenance","unregistered","1",user).isEmpty());
                 assertTrue(business.projects("","","","maintenance","registered","none",user).isEmpty());

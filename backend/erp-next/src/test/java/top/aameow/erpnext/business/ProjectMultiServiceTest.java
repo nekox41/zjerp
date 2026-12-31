@@ -4,6 +4,10 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockMultipartFile;
+import top.aameow.erpnext.files.PrivateFileStorage;
+import top.aameow.erpnext.business.ProjectDeliveryController.Entry;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
@@ -42,6 +46,36 @@ class ProjectMultiServiceTest {
         public void close(){db.execute("DROP SCHEMA "+name+" CASCADE");ds.destroy();}
     }
 
+    @Test void sharedDeliveryPhotos(@TempDir Path files)throws Exception{
+        try(var f=new Fixture(false)){
+            var numbers=Map.of(JC,f.reserve(JC,"project"),PD,f.reserve(PD,"project"));
+            long id=(Long)f.create(Map.of("name","合并登记","serviceTypes",List.of(JC,PD),"numberReservationIds",numbers)).get("id");
+            var api=new ProjectDeliveryController(f.db,new PrivateFileStorage(files.toString()));
+            var user=new TestingAuthenticationToken(f.user.getPrincipal(),null,"file:upload","report:photo:write");
+            var photo=new MockMultipartFile("photos","photo.jpg","image/jpeg",new byte[]{-1,-40,-1,0,1,2,3,4});
+            var draft=new Entry(null,null,"报告","忽略","",null,List.of(PD,JC,PD),Map.of(PD,"自填"));
+            assertEquals(403,assertThrows(ResponseStatusException.class,()->f.tx.execute(s->
+                api.save(id,draft,List.of(photo),null,null,f.user))).getStatusCode().value());
+            var invalid=new Entry(null,null,"报告","","",null,List.of(JC,PG),null);
+            assertThrows(ResponseStatusException.class,()->f.tx.execute(s->api.save(id,invalid,null,null,null,user)));
+            assertEquals(0,f.count("erp_project_delivery"));
+            var result=f.tx.execute(s->api.save(id,draft,List.of(photo),null,null,user));
+            var ids=f.db.queryForList("SELECT id FROM erp_project_delivery ORDER BY id",Long.class);
+            assertEquals(ids,result.get("ids"));
+            assertEquals(ids.get(0),result.get("id"));
+            assertEquals(List.of(PD,JC),f.db.queryForList("SELECT service_type FROM erp_project_delivery ORDER BY id",String.class));
+            assertEquals(List.of("自填",ProjectServiceNumbers.rows(f.db,id).get(0).get("project_no")),
+                f.db.queryForList("SELECT report_no FROM erp_project_delivery ORDER BY id",String.class));
+            assertEquals(1,f.count("erp_file_object"));
+            try(var paths=Files.walk(files)){assertEquals(1,paths.filter(Files::isRegularFile).count());}
+            assertEquals(ids,f.db.queryForList("SELECT delivery_id FROM erp_project_delivery_photo WHERE kind='delivery' ORDER BY delivery_id",Long.class));
+            assertEquals("completed",f.business.project(id).get("status"));
+            var edit=new Entry(ids.get(0),1,"报告","","",null,List.of(PD,JC),null);
+            assertEquals(400,assertThrows(ResponseStatusException.class,()->f.tx.execute(s->
+                api.save(id,edit,null,null,null,user))).getStatusCode().value());
+        }
+    }
+
     @Test void oneProjectEachCodeAndIndependentDeliveries()throws Exception{
         try(var f=new Fixture(false)){
             var numbers=Map.of(JC,f.reserve(JC,"project"),PD,f.reserve(PD,"project"));
@@ -58,7 +92,12 @@ class ProjectMultiServiceTest {
             assertEquals(1L,bySecondary.get("total"));assertEquals(1,((List<?>)bySecondary.get("items")).size());
             assertThrows(ResponseStatusException.class,()->f.create(b));assertEquals(1,f.count("erp_project"));
             assertThrows(ResponseStatusException.class,()->f.post(id,null));assertThrows(ResponseStatusException.class,()->f.post(id,PG));
-            f.post(id,JC);f.post(id,JC);
+            var single=new Entry(null,null,"报告","单项报告号","",null,List.of(JC),null);
+            var saved=f.tx.execute(s->f.delivery.save(id,single,null,null,null,f.user));
+            assertEquals(List.of(saved.get("id")),saved.get("ids"));
+            assertEquals("单项报告号",f.delivery.list(id,f.user).get(0).get("report_no"));
+            assertEquals("in_progress",f.business.project(id).get("status"));
+            f.post(id,JC);
             assertEquals(1,f.business.projects("","",JC,"maintenance","registered","",f.user).size());
             assertEquals(0,f.business.projects("","",PD,"maintenance","registered","",f.user).size());
             var pending=f.business.projects("","",PD,"maintenance","unregistered","",f.user);

@@ -1,6 +1,7 @@
 <script setup>
 import {computed,ref} from 'vue'
 import {collectUploadFiles,formatUploadSize} from './upload-files.js'
+import CameraCaptureModal from './CameraCaptureModal.vue'
 const props=defineProps({
  modelValue:{type:Array,default:()=>[]},label:{type:String,required:true},
  accept:{type:String,default:''},hint:{type:String,default:''},
@@ -8,11 +9,15 @@ const props=defineProps({
  maxBytes:{type:Number,default:25*1024*1024},fileLimit:Function,disabled:Boolean
 })
 const emit=defineEmits(['update:modelValue'])
-const input=ref(null),cameraInput=ref(null),depth=ref(0),errors=ref([])
+const input=ref(null),cameraInput=ref(null),cameraOpen=ref(false),depth=ref(0),errors=ref([])
 const dragging=computed(()=>depth.value>0)
 const capacity=computed(()=>props.multiple?Math.max(0,props.maxFiles-props.existingCount-props.modelValue.length):1)
+const cameraMaxCount=computed(()=>props.multiple?Math.max(1,capacity.value):1)
 const unavailable=computed(()=>props.disabled||capacity.value===0)
 function pick(){if(!unavailable.value)input.value?.click()}
+function openCamera(){if(!unavailable.value)cameraOpen.value=true}
+function onCameraCapture(files){receive(files);cameraOpen.value=false}
+function onCameraFallback(){cameraOpen.value=false;if(!unavailable.value)cameraInput.value?.click()}
 function receive(files){
  if(props.disabled||!files.length)return
  const result=collectUploadFiles(props.modelValue,files,{multiple:props.multiple,maxFiles:props.maxFiles,existingCount:props.existingCount,maxBytes:props.fileLimit||props.maxBytes,accept:props.accept})
@@ -33,7 +38,8 @@ const size=formatUploadSize
   <div class="file-zone-title"><b>{{label}}</b><small v-if="multiple">{{existingCount+modelValue.length}} / {{maxFiles}}</small></div>
   <template v-if="camera">
    <input ref="cameraInput" hidden type="file" accept="image/jpeg,image/png" capture="environment" :disabled="unavailable" @change="change" @cancel.stop="cancel">
-   <button class="secondary-button camera-action" type="button" :disabled="unavailable" @click="cameraInput.click()">拍摄{{label}}</button>
+   <button class="secondary-button camera-action" type="button" :disabled="unavailable" @click="openCamera">拍摄{{label}}</button>
+   <CameraCaptureModal v-if="cameraOpen" :label="label" :max-count="cameraMaxCount" :multiple="multiple" @capture="onCameraCapture" @fallback="onCameraFallback" @close="cameraOpen=false"/>
   </template>
   <input ref="input" class="file-zone-native" type="file" :accept="accept" :multiple="multiple" :disabled="disabled" tabindex="-1" @change="change" @cancel.stop="cancel">
   <button type="button" class="file-zone-target" :class="{dragging}" :disabled="unavailable" :aria-label="'选择'+label" @click="pick">

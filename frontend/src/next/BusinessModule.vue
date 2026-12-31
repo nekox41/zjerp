@@ -391,16 +391,26 @@ onMounted(async ()=>{
 </div>
 </form></template></FormDialog>
           <h4>联系人</h4>
-          <div v-for="x in contacts" :key="x.id" class="log-line">
-            {{x.name}} · {{x.position_name||'未填岗位'}} · {{x.phone||'无电话'}} · {{x.email||''}}
-            <b v-if="x.is_primary">主要联系人</b>
-            <button v-if="can('customer:write')" type="button" class="secondary-button" @click="editContact(x)">编辑</button>
-            <button v-if="can('customer:write')" type="button" class="secondary-button" @click="deleteContact(x)">删除</button>
+          <div v-for="x in contacts" :key="x.id" class="contact-row">
+            <div class="contact-info">
+              <div class="contact-name">
+                <strong>{{x.name}}</strong>
+                <span v-if="x.is_primary" class="erp-badge">主要联系人</span>
+              </div>
+              <div class="contact-meta">
+                <span>{{x.position_name||'未填岗位'}}</span>
+                <span>{{x.phone||'无电话'}}</span>
+                <span v-if="x.email">{{x.email}}</span>
+              </div>
+            </div>
+            <div v-if="can('customer:write')" class="contact-actions">
+              <button type="button" class="secondary-button" @click="editContact(x)">编辑</button>
+              <button type="button" class="secondary-button danger-button" @click="deleteContact(x)">删除</button>
+            </div>
           </div>
           <FormDialog :draft="contactEdit" v-if="editingContactId" title="编辑联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''" auto-open @close="editingContactId=null">
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveContact())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
-<h4>编辑联系人</h4>
 <label>姓名<input v-model="contactEdit.name" required></label>
 <label>岗位<input v-model="contactEdit.positionName"></label>
 <label>电话<input v-model="contactEdit.phone"></label>
@@ -408,7 +418,6 @@ onMounted(async ()=>{
 <label>备注<input v-model="contactEdit.notes"></label>
 <label class="inline-check"><input type="checkbox" v-model="contactEdit.isPrimary">主要联系人</label>
 <button class="primary-button" :disabled="busy">保存联系人</button>
-<button type="button" class="secondary-button" @click="editingContactId=null">取消</button>
 </div>
 </form></template></FormDialog>
           <FormDialog :draft="forms.contact.value" @discard="forms.contact.value=$event" v-if="can('customer:write')" title="添加联系人" :steps="['联系人资料']" :busy="busy" :error="error" @clear-error="error=''">
@@ -434,7 +443,7 @@ onMounted(async ()=>{
         <button v-for="r in rows" :key="r.id" class="business-record" @click="section==='customers'?openCustomer(r.id):section==='projects'?openProject(r.id):section==='contracts'?openContract(r.id):section==='employees'?openEmployee(r.id):null">
           <b>{{r.name||r.full_name||r.title}}</b><small>{{r.customer_code||r.contract_no||r.project_no||r.status||''}}</small>
           <span>{{r.customer_name||r.organization_name||r.owner_name||''}}</span>
-          <small v-if="section==='contracts'&&r.days_until_expiry!=null&&r.days_until_expiry<=30" :style="{color:r.days_until_expiry<0?'#b42318':'#916118'}">{{r.days_until_expiry<0?'已到期 '+Math.abs(r.days_until_expiry)+' 天':r.days_until_expiry===0?'今日到期':'距到期 '+r.days_until_expiry+' 天'}}</small>
+          <small v-if="section==='contracts'&&r.days_until_expiry!=null&&r.days_until_expiry<=30" :style="{color:r.days_until_expiry<0?'var(--erp-danger)':'var(--erp-warning)'}">{{r.days_until_expiry<0?'已到期 '+Math.abs(r.days_until_expiry)+' 天':r.days_until_expiry===0?'今日到期':'距到期 '+r.days_until_expiry+' 天'}}</small>
         </button>
         <p v-if="!rows.length" class="empty">暂无记录，使用下方表单创建第一条数据。</p>
       </div>
@@ -584,7 +593,16 @@ onMounted(async ()=>{
 .customer-detail .related-card{border-top:0;margin-top:0;padding-top:0}
 .customer-detail .section-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
 .customer-detail h4{margin:12px 0;font-size:14px}
-.customer-detail .log-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.contact-row,.contact-name,.contact-meta,.contact-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.contact-row{padding:12px 0;border-top:1px solid var(--erp-divider)}
+.contact-info{flex:1 1 16rem;min-width:0;overflow-wrap:anywhere}
+.contact-meta{margin-top:4px;gap:4px 12px;color:var(--erp-muted);font-size:.875rem}
+.contact-actions{margin-left:auto}
+.contact-actions button{min-height:32px}
+@media(max-width:767.98px){
+ .contact-actions{width:100%}
+ .contact-actions button{flex:1;min-height:44px}
+}
 @media(max-width:767.98px){
  .business-module,.customer-page{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
  .customer-page{padding:12px;min-height:auto;gap:14px}

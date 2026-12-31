@@ -1,6 +1,7 @@
 /* Built next.html, offline API fixtures only. Run after npm run build:prod, with Playwright + Chromium. */
 const {chromium}=require('playwright')
 const assert=require('node:assert/strict'),path=require('node:path')
+const DIST_DIR=process.env.DIST_DIR || path.join(__dirname,'../dist')
 const JC='fire_inspection',PD='fire_assessment',PG='fire_evaluation'
 const code={ [JC]:'ZJXF202612JC001',[PD]:'ZJXF202612PD001',[PG]:'ZJXF202612PG001' }
 async function run(){
@@ -15,14 +16,14 @@ async function run(){
     {id:4,contract_no:'C4',title:'未寄回',customer_id:8,service_type:'comprehensive',service_types:[JC,PD].join(','),blank_batch:'blank'},
     {id:5,contract_no:'C5',title:'注销',customer_id:8,service_type:'comprehensive',service_types:[JC,PD].join(','),cancelled_at:'2026-12-01'}
   ]
-  let p=null;const errors=[],requests=[],released=[],deliveries=[]
+  let p=null;const errors=[],requests=[],released=[],deliveries=[],entries=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.on('dialog',dialog=>dialog.accept())
   await page.addInitScript(()=>sessionStorage.setItem('erp-next-token','fixture'))
   await page.route('**/*',async route=>{
    const req=route.request(),u=new URL(req.url())
    if(u.origin!=='http://fixture.local')return route.abort()
-   if(!u.pathname.startsWith('/next-api/'))return route.fulfill({path:path.join(__dirname,'../dist',u.pathname)})
+   if(!u.pathname.startsWith('/next-api/'))return route.fulfill({path:path.join(DIST_DIR,u.pathname)})
    const x=u.pathname.slice(9),json=v=>route.fulfill({json:v})
    if(x==='/bootstrap/status')return json({initialized:true})
    if(x==='/auth/me')return json({displayName:'测试',permissions:['workspace:read','project:read','project:write','customer:read','contract:read','report:read','report:write']})
@@ -49,9 +50,17 @@ async function run(){
    if(x==='/business/projects/41/deliveries'){
     if(req.method()==='POST'){
      const entry=JSON.parse(req.postDataBuffer().toString().split('application/json\r\n\r\n')[1].split('\r\n--')[0])
-     deliveries.push({id:deliveries.length+1,title:entry.title,report_no:entry.reportNo,service_type:entry.serviceType,registered_on:'2026-12-28'})
-     p.status=deliveries.length===2?'completed':'in_progress';p.progress=deliveries.length===2?100:0;p.registered_service_total=deliveries.length;p.delivery_count=deliveries.length
-     return json({id:deliveries.length})
+     entries.push(entry)
+     const ids=entry.serviceTypes.map(type=>{
+      const id=deliveries.length+1
+      deliveries.push({id,title:entry.title,report_no:entry.reportNos[type],service_type:type,registered_on:'2026-12-28',photos:[]})
+      return id
+     })
+     p.registered_service_total=new Set(deliveries.map(d=>d.service_type)).size
+     p.delivery_count=deliveries.length
+     p.status=p.registered_service_total===p.service_total?'completed':'in_progress'
+     p.progress=p.status==='completed'?100:0
+     return json({id:ids[0],ids})
     }
     return json(deliveries)
    }
@@ -96,16 +105,44 @@ async function run(){
    assert.deepEqual(requests[0].numberReservationIds,{[JC]:'r-'+JC,[PD]:'r-'+PD})
    assert.equal(String(requests[0].contractId),'3');assert.equal(String(requests[0].customerId),'8');assert.equal(Number(requests[0].areaSqm),987.6);assert.deepEqual(released,['r-'+PG])
    await button('交付登记').click()
-   for(const [idx,type] of [JC,PD].entries()){
-    await button('＋ 新增登记').click()
-    const f=page.locator('.delivery-form');assert.equal(await f.getByLabel('交付服务').inputValue(),type)
-    assert.equal(await f.getByLabel('报告编号').inputValue(),code[type])
-    await f.getByLabel('报告名称 / 版本').fill('服务报告 '+idx)
-    await button('保存登记',f).click()
-    await page.getByText(new RegExp('已交付 '+(idx+1)+' / 2 项服务')).waitFor()
+   const f=page.locator('.delivery-form')
+   const group=f.getByRole('group',{name:'交付服务（可多选，至少选 1 项）',exact:true})
+   const inspection=group.getByRole('checkbox',{name:/消防检测/})
+   const assessment=group.getByRole('checkbox',{name:/消防评定/})
+   async function checkReports(){
+    assert.equal(await f.getByLabel('消防检测 报告编号',{exact:true}).inputValue(),code[JC])
+    assert.equal(await f.getByLabel('消防评定 报告编号',{exact:true}).inputValue(),code[PD])
    }
-   assert.deepEqual(deliveries.map(d=>d.service_type),[JC,PD]);assert.deepEqual(errors,[])
-   console.log(width+'px: one shared project, per-type reservation release, submit and two separate deliveries passed')
+   await button('＋ 新增登记').click()
+   await group.waitFor()
+   assert.equal(await group.getByRole('checkbox',{checked:true,name:/待登记/}).count(),2)
+   await checkReports()
+   await assessment.uncheck()
+   assert.ok(await inspection.isDisabled())
+   assert.equal(await f.getByLabel(/报告编号/).count(),1)
+   assert.equal(await f.getByLabel('报告编号',{exact:true}).inputValue(),code[JC])
+   await f.getByLabel('报告名称 / 版本').fill('检测报告')
+   await button('保存登记',f).click()
+   await page.getByText(/已交付 1 \/ 2 项服务/).waitFor()
+   assert.deepEqual(entries[0].serviceTypes,[JC])
+   assert.deepEqual(entries[0].reportNos,{[JC]:code[JC]})
+
+   await button('＋ 新增登记').click()
+   assert.equal(await inspection.isChecked(),false)
+   assert.ok(await assessment.isChecked())
+   assert.equal(await f.getByLabel('报告编号',{exact:true}).inputValue(),code[PD])
+   await inspection.check()
+   await checkReports()
+   await f.getByLabel('报告名称 / 版本').fill('检测与评定合并报告')
+   await button('保存登记',f).click()
+   await page.getByText(/已交付 2 \/ 2 项服务/).waitFor()
+   assert.equal(entries.length,2)
+   assert.deepEqual([...entries[1].serviceTypes].sort(),[JC,PD].sort())
+   assert.deepEqual(entries[1].reportNos,{[JC]:code[JC],[PD]:code[PD]})
+   assert.equal(p.delivery_count,3)
+   assert.equal(p.status,'completed')
+   assert.deepEqual(errors,[])
+   console.log(width+'px: shared project, reservation release, single and combined deliveries passed')
   }catch(e){console.error(width,errors,(await page.locator('body').innerText()).slice(-1500));throw e}
   finally{await page.close()}
  }}finally{await browser.close()}

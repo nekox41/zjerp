@@ -87,7 +87,7 @@ onMounted(inspect)
 <template>
 <section class="binding-workbench">
  <h4>检测正文填充与预检</h4><p>可使用 Word 中的 <code v-text="'{{erp.general.projectName}}'"></code> 标记，或手动将实际正文段落绑定到资料字段。表格按真实单元格定位，不按网格列号猜测。多个楼栋/检测记录通过字段索引分别绑定；独立无纵向合并的模板行可使用 <code v-text="'{{erp.buildings.*.name}}'"></code> 或 <code v-text="'{{erp.records[消防给水系统].*.result}}'"></code> 自动展开。页眉页脚支持普通文字段落绑定，复杂域及签署位置仍不自动改写。</p>
- <p v-if="error" role="alert" class="binding-error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
+ <p v-if="error" role="alert" class="message error">{{error}}</p><p v-if="notice" role="status" class="message success">{{notice}}</p>
  <template v-if="inspection">
  <div class="binding-summary"><b>报告 v{{inspection.versionNo}} · 资料 v{{inspection.profileVersionNo}}</b><span>可选段落 {{inspection.inspection.candidates.length}} · 待填充 {{inspection.inspection.changes.length}} · 未映射字段 {{inspection.inspection.unmappedFields.length}}</span></div>
  <div v-if="inspection.inspection.suggestedBindings?.length" class="binding-actions"><span>识别到 {{inspection.inspection.suggestedBindings.length}} 项工程信息与建筑字段候选；使用前请检查原文与数据对应关系。</span><button :disabled="blocked" @click="applySuggestions">加入建议绑定（不自动覆盖手动绑定）</button></div>
@@ -100,8 +100,8 @@ onMounted(inspect)
  <div class="binding-actions"><button :disabled="blocked||!bindings.length" @click="exportMapping">导出可复用映射 JSON</button><label>导入同一模板映射<input type="file" accept=".json,application/json" :disabled="blocked" @change="importMapping"></label><small>映射包含模板原文，仅在公司内部保存；同一模板哈希和目标原文均须匹配，导入后重新预检。</small></div>
  <details open><summary>手动绑定（{{bindings.length}}）</summary><article v-for="b in bindings" :key="b.target" class="binding-row"><b>{{b.target}} → {{b.field}}</b><span>{{b.expectedText}}</span><button :disabled="blocked" @click="removeBinding(b.target)">移除</button></article></details>
  <button class="secondary-button" :disabled="blocked" @click="inspect">重新预检全部绑定</button>
- <p v-if="checkedPlan!==JSON.stringify(bindings)" class="binding-error">绑定已修改，须重新预检。</p>
- <div v-if="inspection.inspection.errors.length" role="alert" class="binding-error"><b>预检问题</b><p v-for="(e,i) in inspection.inspection.errors" :key="i">{{e}}</p></div>
+ <p v-if="checkedPlan!==JSON.stringify(bindings)" class="message warning">绑定已修改，须重新预检。</p>
+ <div v-if="inspection.inspection.errors.length" role="alert" class="message error"><b>预检问题</b><p v-for="(e,i) in inspection.inspection.errors" :key="i">{{e}}</p></div>
  <details open><summary>正文变更预览（{{inspection.inspection.changes.length}}）</summary><div class="binding-changes"><article v-for="c in inspection.inspection.changes" :key="c.target" class="binding-row"><b>{{c.target}} · {{c.fields.join('、')}}</b><label>原文<span>{{c.before}}</span></label><label>填充后<span>{{c.after}}</span></label></article></div></details>
  <details><summary>未映射资料字段（{{inspection.inspection.unmappedFields.length}}）</summary><p>未映射字段不会写入。未绑定的模板原文也不会自动删除，请逐项核对。</p><p v-for="k in inspection.inspection.unmappedFields" :key="k">{{k}}</p></details>
  <p v-if="baseTemplateId">组合报告将按选定顺序编号系统章节，照片分为独立打印页。生成后在 Word 中更新整个目录、核对实际页码并检查照片清晰度；需要修订时上传最终 Word 作为新的送审文件。</p>
@@ -113,5 +113,28 @@ onMounted(inspect)
 </section>
 </template>
 <style scoped>
-.binding-workbench{border:1px solid var(--erp-border-dfe6ef);border-radius:10px;padding:14px;display:grid;gap:12px;font-size:12px;color:var(--erp-fg-405675)}.binding-workbench h4,.binding-workbench p{margin:0}.binding-workbench p{line-height:1.7}.binding-summary,.binding-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.binding-select{display:grid;grid-template-columns:1fr 1fr;gap:8px}.binding-select label,.binding-row label{display:grid;gap:5px}.binding-select input,.binding-select select{min-width:0;padding:8px;border:1px solid var(--erp-border-dfe6ef);border-radius:6px;background:var(--erp-bg-fff)}.binding-candidates,.binding-changes{display:grid;gap:6px;max-height:360px;overflow:auto}.binding-candidates button{text-align:left;display:grid;gap:4px;white-space:normal;overflow-wrap:anywhere}.binding-candidates button.picked{border-color:var(--erp-border-7292db);background:var(--erp-bg-edf3ff)}.binding-workbench button{padding:8px;border:1px solid var(--erp-border-dfe6ef);border-radius:7px;background:var(--erp-bg-fff);color:var(--erp-fg-405675);cursor:pointer}.binding-workbench button.primary-button{background:var(--erp-bg-315fca);color:white}.binding-workbench button:disabled{opacity:.5;cursor:default}.binding-row{display:grid;gap:6px;padding:10px;border:1px solid var(--erp-border-e6ebf2);border-radius:7px;margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}.binding-row label span{padding:6px;background:var(--erp-bg-f5f7fa)}.binding-error{color:var(--erp-fg-a33)}.binding-ack{display:flex;gap:8px;align-items:flex-start;line-height:1.8}.binding-workbench summary{cursor:pointer;font-weight:600}@media(max-width:650px){.binding-select{grid-template-columns:1fr}}
+.binding-workbench{border:1px solid var(--erp-border);border-radius:10px;padding:14px;display:grid;gap:12px;font-size:12px;color:var(--erp-text);background:var(--erp-surface)}
+.binding-workbench h4,.binding-workbench p{margin:0}
+.binding-workbench .message{margin:0}
+.binding-workbench p{line-height:1.7}
+.binding-summary,.binding-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.binding-select{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.binding-select label,.binding-row label{display:grid;gap:5px;color:var(--erp-muted)}
+.binding-select input,.binding-select select{min-width:0;min-height:var(--erp-control-size);padding:8px 10px;border:1px solid var(--erp-control-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text)}
+.binding-candidates,.binding-changes{display:grid;gap:6px;max-height:360px;overflow:auto}
+.binding-candidates button{text-align:left;display:grid;gap:4px;white-space:normal;overflow-wrap:anywhere}
+.binding-candidates button small{color:var(--erp-muted)}
+.binding-candidates button.picked{border-color:var(--erp-accent);background:var(--erp-accent-soft)}
+.binding-workbench button{min-height:var(--erp-control-size);padding:8px 12px;border:1px solid var(--erp-control-border);border-radius:8px;background:var(--erp-surface);color:var(--erp-text);cursor:pointer}
+.binding-workbench button.primary-button{border-color:var(--erp-accent);background:var(--erp-accent);color:var(--erp-on-accent)}
+.binding-workbench button:hover:not(:disabled){border-color:var(--erp-accent)}
+.binding-workbench button:disabled{opacity:.5;cursor:not-allowed}
+.binding-row{display:grid;gap:6px;padding:10px;border:1px solid var(--erp-divider);border-radius:8px;margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--erp-surface)}
+.binding-row label span{padding:6px;border-radius:6px;background:var(--erp-subtle);color:var(--erp-text)}
+.binding-ack{display:flex;gap:8px;align-items:flex-start;line-height:1.8;color:var(--erp-text)}
+.binding-workbench summary{cursor:pointer;font-weight:600}
+@media(max-width:767.98px){
+ .binding-select{grid-template-columns:1fr}
+ .binding-workbench button{min-height:44px}
+}
 </style>

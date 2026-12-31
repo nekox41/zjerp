@@ -2,6 +2,8 @@
 import { inject,provide,nextTick,onBeforeUnmount,onMounted,ref,watch,computed } from 'vue'
 import {useDirectoryPage} from './useDirectoryPage'
 import {registerFormGuard} from './form-draft.mjs'
+import SimilarProjectConfirmModal from './SimilarProjectConfirmModal.vue'
+import {similarProjects} from './project-match.mjs'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
@@ -130,20 +132,38 @@ async function saveProject(){
   await loadCardData();await loadList();notice.value='项目资料已保存'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
+const createDialog=ref(null),candidates=ref([]),reviewOpen=ref(false),checkFailed=ref(false)
+const similar=computed(()=>similarProjects(newProject.value.name,candidates.value,'maintenance'))
+async function reuseProject(id){
+ reviewOpen.value=false
+ if(!createDialog.value?.confirmLeave())return
+ await closeCreate()
+ await openWorkspace(id)
+}
 async function beginCreate(){
  if(!canWrite.value||reserving.value||busy.value)return
  error.value='';notice.value='';newProject.value={name:'',customerId:'',contractId:'',plannedStart:'',plannedEnd:'',managerEmployeeId:'',technicalLeadEmployeeId:'',description:''}
  contracts.value=[];reserving.value=true
  try{
+  candidates.value=[];checkFailed.value=false
   await loadAux()
+  if(can('project:read')){
+   try{
+    const rows=await api('/business/project-candidates')
+    if(Array.isArray(rows))candidates.value=rows
+    else checkFailed.value=true
+   }catch{checkFailed.value=true}
+  }else checkFailed.value=true
+  if(disposed)return
   const r=await api('/business/number-reservations',{method:'POST',body:JSON.stringify({serviceType:'maintenance',purpose:'project'})})
   if(disposed){await releaseReservation(r);return}
   reservation.value=r;createOpen.value=true
  }catch(e){error.value=e.message}finally{reserving.value=false}
 }
 async function closeCreate(){if(busy.value)return;createOpen.value=false;const r=reservation.value;reservation.value=null;await releaseReservation(r)}
-async function createProject(){
+async function createProject(confirmed=false){
  if(busy.value)return
+ if(!confirmed&&similar.value.length){reviewOpen.value=true;return false}
  busy.value=true;error.value=''
  try{
   if(!reservation.value?.id)throw new Error('项目编号预留已失效，请重新新建')
@@ -230,6 +250,11 @@ watch([canWrite,tab,reserving,busy],()=>{
  }
 },{immediate:true})
 watch(()=>newProject.value.customerId,()=>{if(createOpen.value)void loadContracts()})
+function clearListFilters(){
+ q.value=''
+ if(cardStatus.value==='all')void loadList()
+ else cardStatus.value='all'
+}
 watch(cardStatus,value=>{
  if(location.hash.split('?')[0]==='#/business/projects/maintenance'){
   const u=new URL(location.href),state=history.state
@@ -253,6 +278,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    <div class="mp-tools"><input v-model="q" placeholder="搜索项目名称、编号或甲方" @keyup.enter="loadList">
     <select v-model="cardStatus" class="m-desktop-only" aria-label="维保卡状态筛选"><option v-for="f in filters" :key="f.value" :value="f.value">{{f.label}}</option></select>
     <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
+    <button v-if="q||cardStatus!=='all'" type="button" class="secondary-button" @click="clearListFilters">清除筛选</button>
     <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{reserving?'正在预留编号…':'＋ 新建项目'}}</button>
    </div>
    <div class="m-only mp-mobile-pills">
@@ -264,7 +290,7 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div class="mp-table-wrap m-desktop-only"><table class="mp-table">
    <thead><tr><th>项目编号</th><th>其他编号</th><th>项目名称</th><th>甲方</th><th>维保服务日期</th><th>项目负责人</th><th>技术负责人</th><th>维保卡状态</th><th class="mp-col-action">操作</th></tr></thead>
    <tbody><tr v-for="p in rows" :key="p.id">
-    <td class="mp-number">{{p.project_no}}</td><td class="mp-ellipsis" :title="p.external_project_no||''">{{p.external_project_no||'—'}}</td><td class="mp-name" :title="p.name">{{p.name}}</td><td class="mp-ellipsis" :title="p.customer_name||''">{{p.customer_name||'暂未指定'}}</td>
+    <td class="mp-number"><button type="button" class="mp-copy-no" :class="{copied:copiedNo===p.project_no}" @click="copyProjectNo(p.project_no)">{{p.project_no}} <small>{{copiedNo===p.project_no?'已复制':'复制'}}</small></button></td><td class="mp-ellipsis" :title="p.external_project_no||''">{{p.external_project_no||'—'}}</td><td class="mp-name" :title="p.name">{{p.name}}</td><td class="mp-ellipsis" :title="p.customer_name||''">{{p.customer_name||'暂未指定'}}</td>
     <td class="mp-nowrap">{{date(p.planned_start)}} 至 {{date(p.planned_end)}}</td><td class="mp-ellipsis" :title="p.manager_name||'未分配'">{{p.manager_name||'未分配'}}</td><td class="mp-ellipsis" :title="p.technical_lead_name||'未分配'">{{p.technical_lead_name||'未分配'}}</td>
     <td><span class="mp-status" :class="{generated:p.card_generated,mailed:p.card_mailed}">{{cardLabel(p)}}</span><small v-if="p.card_count" class="mp-count">{{p.card_count}} 张</small></td>
     <td class="mp-col-action"><button type="button" class="secondary-button" :data-route-row="p.id" @click="openWorkspace(p.id)">查看详情</button></td>
@@ -380,10 +406,17 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
   <div v-else class="panel mp-empty-workspace">请先在「维保项目」标签页选择一个项目，打开项目工作台。</div>
  </section>
 </section>
-<FormDialog :draft="newProject" v-if="createOpen" title="新建维保项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
+<FormDialog ref="createDialog" :draft="newProject" v-if="createOpen" title="新建维保项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
  <template #default="{step,finish}"><form class="mp-form" @submit.prevent="finish(createProject)">
   <div v-show="step===0" class="wizard-fields" data-wizard-step="0">
    <label>项目编号<input :value="reservation?.number||''" disabled></label><label>项目名称<input v-model.trim="newProject.name" required maxlength="240"></label>
+   <p v-if="checkFailed" class="wide muted">相似项目检查暂不可用，请手动核对后申请。</p>
+   <div v-if="similar.length" class="wide" aria-live="polite">
+    <strong>发现相似维保项目，请核对是否已有编号</strong>
+    <button v-for="p in similar" :key="p.id" class="contract-project-row" type="button" @click="reuseProject(p.id)">
+     <b>{{p.project_no}}</b><span>{{p.name}} · 相似度 {{p.matchScore}}%</span><small>打开已有项目</small>
+    </button>
+   </div>
    <label>所属甲方<SearchSelect v-model="newProject.customerId" :options="customers" placeholder="搜索甲方名称…" empty-label="暂不指定甲方" aria-label="搜索并选择项目甲方"/></label>
    <label>关联维保合同（选填）<SearchSelect v-model="newProject.contractId" empty-label="暂不关联" aria-label="选择合同" preserve-type placeholder="暂不关联" :options="contracts.map(c=>({id:String(c.id),name:`${c.contract_no} · ${c.title}`}))"/></label>
   </div>
@@ -394,7 +427,11 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
    <label><span class="mp-date-head"><span>维保服务结束日期</span><button type="button" class="mp-inline-link" :disabled="!newProject.plannedStart||busy" @click="fillOneYear(newProject)">填入开始日期一年后</button></span><DatePicker v-model="newProject.plannedEnd" aria-label="维保服务结束日期" :min="newProject.plannedStart||''" /></label>
    <label class="wide">项目说明<textarea v-model="newProject.description" rows="2"></textarea></label><button type="submit" class="primary-button" :disabled="busy">创建项目</button>
   </div>
- </form></template>
+ </form>
+ <SimilarProjectConfirmModal v-if="reviewOpen" :name="newProject.name" :numbers="reservation?.number"
+   :groups="[{type:'maintenance',label:'维保',matches:similar}]" @select="reuseProject"
+   @close="reviewOpen=false" @confirm="reviewOpen=false;finish(()=>createProject(true))" />
+ </template>
 </FormDialog>
 <ModalDialog v-if="libraryOpen" title="工程师固定附带资料库" description="按工程师维护固定附带资料 PDF，可随时更换新版本文件；项目工作台将按「项目负责人」自动匹配。" wide @close="libraryOpen=false">
  <MaintenanceMaterialLibrary
@@ -420,8 +457,11 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .mp-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mp-nowrap{white-space:nowrap}
 .mp-col-action{position:sticky;right:0;width:96px;background:var(--erp-surface);text-align:center!important;white-space:nowrap;z-index:1;box-shadow:-6px 0 12px -10px rgba(15,23,42,.22)}
 .mp-table th.mp-col-action{background:var(--erp-subtle);z-index:2}.mp-table tbody tr:hover .mp-col-action{background:var(--erp-subtle)}
+.mp-copy-no{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;min-height:32px;padding:0;overflow-wrap:anywhere}
+.mp-copy-no small{padding:2px 4px;background:var(--erp-accent-soft);border-radius:4px}
+.mp-copy-no.copied small{background:var(--erp-success-soft);color:var(--erp-success)}
 .mp-number{font-weight:700;color:var(--erp-accent);font-variant-numeric:tabular-nums}.mp-name{font-weight:650;max-width:250px;overflow:hidden;text-overflow:ellipsis}
-.mp-status{display:inline-flex;padding:4px 9px;border-radius:7px;background:#f0f2f5;color:#687386;font-size:11px;font-weight:650}.mp-status.generated{background:#edf3ff;color:#315fc0}.mp-status.mailed{background:#eaf7ef;color:#247347}
+.mp-status{display:inline-flex;padding:4px 9px;border-radius:7px;background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650}.mp-status.generated{background:var(--erp-accent-soft);color:var(--erp-accent)}.mp-status.mailed{background:var(--erp-success-soft);color:var(--erp-success)}
 .mp-count{display:block;margin-top:4px;color:var(--erp-muted);font-size:10px}.mp-empty,.mp-empty-workspace{text-align:center;padding:54px 16px;color:var(--erp-muted)}.mp-empty p{font-size:12px}
 .mp-workspace{display:grid;gap:14px}.mp-back{border:0;background:transparent;color:var(--erp-accent);padding:0;margin-bottom:9px;font:inherit;font-size:12px;cursor:pointer}
 .mp-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mp-form label{display:grid;gap:6px;font-size:12px;color:var(--erp-muted)}.mp-form .wide{grid-column:1/-1}.mp-form textarea{resize:vertical}
@@ -436,12 +476,12 @@ onMounted(async()=>{await loadList();if(props.destination?.id)await openWorkspac
 .danger-button:hover:not(:disabled){border-color:var(--erp-danger);color:var(--erp-danger);background:color-mix(in srgb,var(--erp-danger) 8%,transparent)}
 .mp-match-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 13px;border-radius:10px;border:1px solid color-mix(in srgb,var(--erp-accent) 28%,transparent);background:var(--erp-accent-soft);font-size:12px;color:var(--erp-text)}
 .mp-match-banner.muted{border-color:var(--erp-border);background:var(--erp-subtle);color:var(--erp-muted)}
-.mp-match-banner.matched{border-color:#bfe2cd;background:#eef9f2;color:#247347}
+.mp-match-banner.matched{border-color:var(--erp-success);background:var(--erp-success-soft);color:var(--erp-success)}
 .mp-material-pick{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .mp-material-pick select{flex:1;min-width:220px;border:1px solid var(--erp-border);border-radius:9px;background:var(--erp-surface);color:var(--erp-text);padding:9px 11px;font:inherit;font-size:12px}
 .mp-material-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.mp-tag{display:inline-flex;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f6;color:#556377}
-.mp-tag.engineer{background:#eaf1ff;color:#2e5cb8}
+.mp-tag{display:inline-flex;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:var(--erp-subtle);color:var(--erp-muted)}
+.mp-tag.engineer{background:var(--erp-accent-soft);color:var(--erp-accent)}
 .mp-inline-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;color:var(--erp-text)!important;font-size:12px}
 .mp-inline-check input{width:auto;margin:0}
 .mp-actions a{text-decoration:none}

@@ -148,13 +148,13 @@ async function saveContact() {
 .phone-sources{display:grid;gap:10px}
 .phone-source-row{display:flex;gap:8px;align-items:end}
 .phone-source-row>label,.phone-source-row>.search-select{flex:1;display:grid;gap:6px}
-.phone-source-row>label input,.phone-contact-drawer input:not([type=checkbox]){box-sizing:border-box;width:100%;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--erp-border);color:var(--erp-text);background:var(--erp-surface)}
-.phone-source-row .phone-quick-btn{max-width:51%;min-height:42px;white-space:normal}
+.phone-source-row>label input,.phone-contact-drawer input:not([type=checkbox]){box-sizing:border-box;width:100%;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--erp-control-border);color:var(--erp-text);background:var(--erp-surface)}
+.phone-source-row .phone-quick-btn{max-width:51%;min-height:44px;white-space:normal}
 .phone-contact-drawer label{display:grid;gap:5px;font-size:12px}
 .phone-input-wrap input{padding:11px;color:var(--erp-text);background:transparent}
 .phone-quick-btn{padding:8px 11px;font-size:12px;border-radius:9px}
 .phone-select-label,.phone-input-label{display:grid;gap:6px;font-size:12px;color:var(--erp-muted);font-weight:600}
-.phone-input-wrap{display:flex;align-items:center;border:1px solid var(--erp-border);border-radius:12px;background:var(--erp-surface);overflow:hidden}
+.phone-input-wrap{display:flex;align-items:center;border:1px solid var(--erp-control-border);border-radius:12px;background:var(--erp-surface);overflow:hidden}
 .phone-input-wrap:focus-within{outline:2px solid var(--erp-accent);outline-offset:2px}
 .phone-prefix{padding:10px 12px;background:var(--erp-subtle);color:var(--erp-text);font-size:12px;font-weight:650;white-space:nowrap;border-right:1px solid var(--erp-border)}
 .phone-input-wrap input{border:0 !important;border-radius:0 !important;outline:none !important;box-shadow:none !important;flex:1;min-width:0}
@@ -171,4 +171,14 @@ async function saveContact() {
 .phone-contact-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:var(--erp-surface);border:1px solid var(--erp-border);font-size:12px;color:var(--erp-text)}
 .phone-contact-item small{margin-left:6px;color:var(--erp-muted)}
 .phone-mini-btn{padding:4px 9px;font-size:11px;border-radius:7px}
+.phone-contact-drawer{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.phone-contact-form label{min-width:0;max-width:100%}
+.phone-mini-btn{flex-shrink:0}
+@media(max-width:767.98px){
+ .phone-contact-drawer button,.phone-contact-active{min-height:44px}
+ .phone-source-row,.phone-input-wrap{flex-direction:column;align-items:stretch}
+ .phone-source-row .phone-quick-btn{max-width:100%}
+ .phone-prefix{border-right:0;border-bottom:1px solid var(--erp-border)}
+ .phone-input-wrap input{flex:auto;min-height:44px}
+}
 </style>

@@ -6,6 +6,7 @@ import {useDirectoryPage} from './useDirectoryPage'
 import DirectoryEmpty from './DirectoryEmpty.vue'
 import { similarProjects, matchSummary } from './project-match.mjs'
 import { computed, inject, provide, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import SimilarProjectConfirmModal from './SimilarProjectConfirmModal.vue'
 import FormDialog from './FormDialog.vue'
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
@@ -217,10 +218,29 @@ async function deliverySaved() {
   void loadList()
 }
 
-async function appendService(){
+const appendReview=ref(null)
+async function openSimilar(id){
+  appendReview.value=null
+  if((workspaceDirty()||hasInlinePartial())&&!window.confirm('放弃未保存的项目资料？'))return
+  await openWorkspace(id)
+}
+async function appendService(confirmed=false){
   const p=selectedProject.value, t=appendType.value
   if(!p||!t||busy.value||!canWrite.value)return
-  if(!window.confirm('给《'+p.name+'》增加'+serviceTypeLabel(t)+'并正式申请新编号？已发编号不会撤销。'))return
+  if(!confirmed && canRead.value){
+    busy.value=true;error.value=''
+    try{
+      const rows=await api('/business/project-candidates')
+      if(disposed||selectedProject.value?.id!==p.id||appendType.value!==t)return
+      const matches=similarProjects(p.name,rows.filter(row=>String(row.id)!==String(p.id)),t)
+      if(matches.length){
+        appendReview.value={type:t,label:serviceTypeLabel(t),matches}
+        return false
+      }
+    }catch(e){error.value=e.message;return false}
+    finally{busy.value=false}
+  }
+  if(!confirmed&&!window.confirm('给《'+p.name+'》增加'+serviceTypeLabel(t)+'并正式申请新编号？已发编号不会撤销。'))return
   busy.value=true;error.value=''
   try{
     const updated=await api('/business/projects/'+p.id+'/service-numbers',{method:'POST',body:JSON.stringify({serviceTypes:[t]})})
@@ -323,7 +343,11 @@ async function saveProject() {
 }
 
 const candidates = ref([])
-const similar = computed(()=>[...new Map(newProject.value.serviceTypes.flatMap(t=>similarProjects(newProject.value.name,candidates.value,t)).map(p=>[p.id,p])).values()].sort((a,b)=>b.matchScore-a.matchScore).slice(0,8))
+const similarGroups=computed(()=>newProject.value.serviceTypes.map(type=>({
+  type,label:serviceTypeLabel(type),matches:similarProjects(newProject.value.name,candidates.value,type)
+})).filter(group=>group.matches.length))
+const similar=computed(()=>[...new Map(similarGroups.value.flatMap(group=>group.matches).map(p=>[p.id,p])).values()]
+  .sort((a,b)=>b.matchScore-a.matchScore).slice(0,8))
 async function reuseProject(id) {
   if (busy.value || changingType.value || !createDialog.value?.confirmLeave()) return
   await closeCreate()
@@ -396,7 +420,8 @@ async function closeCreate(){
   await Promise.all(old.map(releaseReservation))
 }
 
-async function createProject() {
+const reviewGroups=ref([])
+async function createProject(confirmed=false) {
   if (busy.value || changingType.value) return
   if (newProject.value.managerEmployeeId && newProject.value.managerEmployeeId === newProject.value.technicalLeadEmployeeId) {
     error.value = '项目负责人和技术负责人必须是不同人员'
@@ -406,13 +431,17 @@ async function createProject() {
   error.value = ''
   try {
     if (!newProject.value.serviceTypes.every(t=>reservations.value[t]?.id)) throw new Error('项目编号预留已失效，请关闭窗口后重新新建')
+    if(!confirmed && similar.value.length){
+      reviewGroups.value=similarGroups.value
+      return false
+    }
     const message = [
       '确认创建一个项目《'+newProject.value.name+'》？',
       ...newProject.value.serviceTypes.map(t=>serviceTypeLabel(t)+'：'+reservations.value[t].number),
       matchSummary(similar.value,canRead.value),
       '如需沿用已有编号，请取消并返回选择项目。'
     ].join('\n\n')
-    if (!window.confirm(message)) return false
+    if (!confirmed && !window.confirm(message)) return false
     const p = await api('/business/projects', {
       method: 'POST',
       body: JSON.stringify({
@@ -510,7 +539,7 @@ onMounted(async () => {
       </div>
     </ModalDialog>
     <div class="mp-tabs" role="tablist" aria-label="其他技术服务项目管理">
-      <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab='projects'">其他技术服务</button>
+      <button role="tab" type="button" :aria-selected="tab==='projects'" :class="{active:tab==='projects'}" @click="tab==='workspace' && backToList()">其他技术服务</button>
       <button role="tab" type="button" :aria-selected="tab==='workspace'" :class="{active:tab==='workspace'}" :disabled="!selectedProject" @click="tab='workspace'">项目工作台</button>
     </div>
 
@@ -546,6 +575,7 @@ onMounted(async () => {
             <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
           </select>
           <button class="secondary-button" type="button" :disabled="loading" @click="loadList"><span class="m-desktop-only">搜索 / 刷新</span><span class="m-only">搜索</span></button>
+          <button v-if="filtered" type="button" class="secondary-button" @click="clearListFilters">清除筛选</button>
           <button v-if="canWrite" class="primary-button m-desktop-only" type="button" :disabled="reserving||busy" @click="beginCreate">{{ reserving ? '正在预留编号…' : '＋ 新建项目' }}</button>
         </div>
         <div class="m-only mp-mobile-filter-stack">
@@ -692,7 +722,7 @@ onMounted(async () => {
               <template v-if="canWrite&&!['completed','cancelled'].includes(selectedProject.status)&&projectServices(selectedProject).length<serviceTypes.length">
                 <label>追加服务<select v-model="appendType" :disabled="busy"><option value="">请选择</option>
                   <option v-for="t in serviceTypes.filter(t=>!projectServices(selectedProject).some(s=>s.service_type===t.value))" :value="t.value" :key="t.value">{{t.label}}</option>
-                </select></label><button type="button" class="secondary-button" :disabled="!appendType||busy" @click="appendService">追加并申请编号</button>
+                </select></label><button type="button" class="secondary-button" :disabled="!appendType||busy" @click="appendService()">追加并申请编号</button>
               </template>
             </div>
             <label>项目面积（㎡）<input v-model="projectForm.areaSqm" type="number" inputmode="decimal" min="0" max="999999999999.99" step="0.01" placeholder="选填" :disabled="!canWrite"></label>
@@ -738,42 +768,7 @@ onMounted(async () => {
             </template>
             <span v-else class="muted">当前尚未关联合同，可在合同管理中建立合同关系。</span>
           </div>
-          <div class="m-only">
-        <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
-            <div class="m-card-head">
-              <h4 class="m-card-title">{{ p.name }}</h4>
-              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
-            </div>
-            <div class="m-card-subrow">
-              <button
-                type="button"
-                class="m-card-code"
-                :class="{ copied: copiedNo === p.project_no }"
-                @click="copyProjectNo(p.project_no)"
-              >
-                <span>{{ p.project_no }}</span>
-                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
-              </button>
-              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
-            </div>
-            <div class="m-card-grid">
-              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
-              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
-              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
-              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
-            </div>
-            <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
-              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
-            </div>
-          </article>
-        </div>
-        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
-      </div>
-      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
-    </section>
+        </section>
 
         <section v-if="can('service:read')" class="panel mp-panel">
           <div class="mp-workspace-head">
@@ -795,42 +790,7 @@ onMounted(async () => {
             </article>
           </div>
           <p v-else class="mp-hint">尚未建立服务工作包，可前往「技术服务交付」创建并推进现场服务、照片与报告。</p>
-          <div class="m-only">
-        <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
-            <div class="m-card-head">
-              <h4 class="m-card-title">{{ p.name }}</h4>
-              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
-            </div>
-            <div class="m-card-subrow">
-              <button
-                type="button"
-                class="m-card-code"
-                :class="{ copied: copiedNo === p.project_no }"
-                @click="copyProjectNo(p.project_no)"
-              >
-                <span>{{ p.project_no }}</span>
-                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
-              </button>
-              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
-            </div>
-            <div class="m-card-grid">
-              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
-              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
-              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
-              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
-            </div>
-            <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
-              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
-            </div>
-          </article>
-        </div>
-        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
-      </div>
-      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
-    </section>
+        </section>
 
         <section class="panel mp-panel">
           <div class="mp-workspace-head">
@@ -850,42 +810,7 @@ onMounted(async () => {
             </article>
           </div>
           <p v-else class="mp-hint">当前项目暂无问题清单记录。</p>
-          <div class="m-only">
-        <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
-            <div class="m-card-head">
-              <h4 class="m-card-title">{{ p.name }}</h4>
-              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
-            </div>
-            <div class="m-card-subrow">
-              <button
-                type="button"
-                class="m-card-code"
-                :class="{ copied: copiedNo === p.project_no }"
-                @click="copyProjectNo(p.project_no)"
-              >
-                <span>{{ p.project_no }}</span>
-                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
-              </button>
-              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
-            </div>
-            <div class="m-card-grid">
-              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
-              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
-              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
-              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
-            </div>
-            <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
-              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
-            </div>
-          </article>
-        </div>
-        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
-      </div>
-      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
-    </section>
+        </section>
 
         <section class="panel mp-panel">
           <LegacyProjectDocuments v-if="can('project:read')&&can('report:read')" :key="selectedProject.id" :project-id="Number(selectedProject.id)" :permissions="props.permissions" />
@@ -894,82 +819,15 @@ onMounted(async () => {
             <p v-for="x in selectedProject.logs||[]" :key="x.id" class="mp-log-line">{{ x.created_at }} · {{ x.actor_name || '系统' }} · {{ x.content }}</p>
             <p v-if="!(selectedProject.logs||[]).length" class="mp-hint">暂无项目动态。</p>
           </div>
-          <div class="m-only">
-        <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
-            <div class="m-card-head">
-              <h4 class="m-card-title">{{ p.name }}</h4>
-              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
-            </div>
-            <div class="m-card-subrow">
-              <button
-                type="button"
-                class="m-card-code"
-                :class="{ copied: copiedNo === p.project_no }"
-                @click="copyProjectNo(p.project_no)"
-              >
-                <span>{{ p.project_no }}</span>
-                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
-              </button>
-              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
-            </div>
-            <div class="m-card-grid">
-              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
-              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
-              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
-              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
-            </div>
-            <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
-              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
-            </div>
-          </article>
-        </div>
-        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
-      </div>
-      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
-    </section>
+        </section>
       </template>
       <div v-else class="panel mp-empty-workspace">请先在「其他技术服务」标签页选择一个项目，打开项目工作台。</div>
-      <div class="m-only">
-        <div v-if="rows.length" class="m-card-list">
-          <article v-for="p in rows" :key="'m-'+p.id" class="m-card">
-            <div class="m-card-head">
-              <h4 class="m-card-title">{{ p.name }}</h4>
-              <span class="mp-status" :class="p.status">{{ statusLabel(p.status) }}</span>
-            </div>
-            <div class="m-card-subrow">
-              <button
-                type="button"
-                class="m-card-code"
-                :class="{ copied: copiedNo === p.project_no }"
-                @click="copyProjectNo(p.project_no)"
-              >
-                <span>{{ p.project_no }}</span>
-                <small>{{ copiedNo === p.project_no ? '已复制' : '复制' }}</small>
-              </button>
-              <button v-for="n in projectServices(p).slice(1)" :key="n.service_type" type="button" class="m-card-code" @click="copyProjectNo(n.project_no)">{{n.project_no}}</button>
-              <span class="mp-tag" :class="p.service_type">{{ serviceNamesOf(p) }}</span>
-            </div>
-            <div class="m-card-grid">
-              <div class="m-card-kv"><span>甲方</span><b>{{ p.customer_name || '暂未指定' }}</b></div>
-              <div class="m-card-kv"><span>项目负责人</span><b>{{ p.manager_name || '未分配' }}</b></div>
-              <div class="m-card-kv"><span>服务日期</span><b>{{ date(p.planned_start) }}</b></div>
-              <div class="m-card-kv"><span>技术负责人</span><b>{{ p.technical_lead_name || '未分配' }}</b></div>
-            </div>
-            <div class="m-card-actions">
-              <button type="button" class="m-btn-primary" :data-route-row="p.id" @click="openWorkspace(p.id)">工作台 / 编辑</button>
-              <button v-if="can('service:read')" type="button" class="secondary-button" @click="emit('navigate','service-workflow',null,p.id)">服务交付</button>
-            </div>
-          </article>
-        </div>
-        <DirectoryEmpty v-else :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="其他技术服务项目" @retry="retry" @clear="clearListFilters"/>
-      </div>
-      <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="技术服务项目分页"/>
     </section>
   </section>
 
+  <SimilarProjectConfirmModal v-if="appendReview && selectedProject" :name="selectedProject.name"
+    :numbers="appendReview.label+'（提交后分配，已发编号不会撤销）'" :groups="[appendReview]"
+    @close="appendReview=null" @select="openSimilar" @confirm="appendReview=null;appendService(true)" />
   <FormDialog ref="createDialog" :draft="newProject" v-if="createOpen" title="新建其他技术服务项目" :steps="['项目基本信息','项目负责人及服务日期']" :busy="busy||reserving||changingType" :error="error" @clear-error="error=''" save-label="创建项目" auto-open @close="closeCreate">
     <template #default="{step,finish}">
       <form class="mp-form" @submit.prevent="finish(createProject)">
@@ -1017,6 +875,10 @@ onMounted(async () => {
           <button type="submit" class="primary-button" :disabled="busy||changingType">创建项目</button>
         </div>
       </form>
+      <SimilarProjectConfirmModal v-if="reviewGroups.length" :name="newProject.name" :groups="reviewGroups"
+        :numbers="newProject.serviceTypes.map(t=>serviceTypeLabel(t)+' '+reservations[t].number).join('、')"
+        @close="reviewGroups=[]" @select="id=>{reviewGroups=[];reuseProject(id)}"
+        @confirm="reviewGroups=[];finish(()=>createProject(true))" />
     </template>
   </FormDialog>
 </template>
@@ -1070,27 +932,27 @@ onMounted(async () => {
 .mp-copy-no.inline{font-size:12px}
 .mp-copy-hint{font-size:10px;font-weight:600;padding:1px 5px;border-radius:5px;background:var(--erp-accent-soft);color:var(--erp-accent);opacity:0;transition:opacity .15s}
 .mp-copy-no:hover .mp-copy-hint,.mp-copy-no:focus-visible .mp-copy-hint,.mp-copy-no.copied .mp-copy-hint{opacity:1}
-.mp-copy-no.copied .mp-copy-hint{background:#eaf7ef;color:#247347}
+.mp-copy-no.copied .mp-copy-hint{background:var(--erp-success-soft);color:var(--erp-success)}
 .mp-multi-no{border:1px solid color-mix(in srgb,var(--erp-accent) 30%,transparent);border-radius:7px;background:var(--erp-accent-soft);color:var(--erp-accent);padding:4px 8px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
 .mp-multi-no:hover,.mp-multi-no:focus-visible{border-color:var(--erp-accent)}
 .mp-numbers-modal{display:grid;gap:8px;padding:18px 20px}
 .mp-numbers-item{display:flex;align-items:center;gap:10px;width:100%;padding:11px 13px;border:1px solid var(--erp-border);border-radius:10px;background:var(--erp-surface);color:var(--erp-text);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
 .mp-numbers-item:hover,.mp-numbers-item:focus-visible{border-color:var(--erp-accent);background:var(--erp-accent-soft)}
-.mp-numbers-item.copied{border-color:#bfe2cd;background:#eaf7ef}
+.mp-numbers-item.copied{border-color:var(--erp-success);background:var(--erp-success-soft)}
 .mp-numbers-code{flex:1;font-variant-numeric:tabular-nums;font-size:13px;color:var(--erp-accent)}
 .mp-numbers-hint{font-size:11px;color:var(--erp-muted);white-space:nowrap}
 .mp-ws-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mp-name{font-weight:650;max-width:250px;overflow:hidden;text-overflow:ellipsis}
-.mp-tag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:650;background:#eef1f6;color:#556377}
-.mp-tag.fire_inspection{background:#edf3ff;color:#315fc0}
-.mp-tag.fire_assessment{background:#f3efff;color:#5e43b5}
-.mp-tag.fire_evaluation{background:#fff3e8;color:#b25915}
-.mp-tag.other{background:#eef1f6;color:#556377}
-.mp-status{display:inline-flex;padding:4px 9px;border-radius:7px;background:#f0f2f5;color:#687386;font-size:11px;font-weight:650}
-.mp-status.in_progress{background:#edf3ff;color:#315fc0}
-.mp-status.completed,.mp-status.resolved,.mp-status.closed{background:#eaf7ef;color:#247347}
-.mp-status.paused,.mp-status.blocked{background:#fff4df;color:#9b6b13}
-.mp-status.cancelled,.mp-status.open{background:#fff1f0;color:#b42318}
+.mp-tag{display:inline-flex;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:650;background:var(--erp-subtle);color:var(--erp-muted)}
+.mp-tag.fire_inspection{background:var(--erp-accent-soft);color:var(--erp-accent)}
+.mp-tag.fire_assessment{background:var(--erp-accent-soft);color:var(--erp-accent)}
+.mp-tag.fire_evaluation{background:var(--erp-warning-soft);color:var(--erp-warning)}
+.mp-tag.other{background:var(--erp-subtle);color:var(--erp-muted)}
+.mp-status{display:inline-flex;padding:4px 9px;border-radius:7px;background:var(--erp-subtle);color:var(--erp-muted);font-size:11px;font-weight:650}
+.mp-status.in_progress{background:var(--erp-accent-soft);color:var(--erp-accent)}
+.mp-status.completed,.mp-status.resolved,.mp-status.closed{background:var(--erp-success-soft);color:var(--erp-success)}
+.mp-status.paused,.mp-status.blocked{background:var(--erp-warning-soft);color:var(--erp-warning)}
+.mp-status.cancelled,.mp-status.open{background:var(--erp-danger-soft);color:var(--erp-danger)}
 .mp-empty,.mp-empty-workspace{text-align:center;padding:54px 16px;color:var(--erp-muted)}
 .mp-empty p{font-size:12px}
 .mp-workspace{display:grid;gap:14px}

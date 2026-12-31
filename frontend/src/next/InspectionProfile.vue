@@ -41,9 +41,9 @@ onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')
 <template>
 <section class="ip-panel">
  <div class="ip-head"><div><h3>消防检测资料档案</h3><p>依据两份真实报告的业务字段录入。资料版本与正式报告版本独立；所有判定由人工填写，不自动签章、不推导结论。</p></div><div><button class="secondary-button" :disabled="busy" @click="load()">刷新当前版本</button> <button v-if="canWrite&&!historical" class="primary-button" :disabled="busy||!dirty" @click="save">保存新版本</button></div></div>
- <p v-if="error" role="alert" class="ip-error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
+ <p v-if="error" role="alert" class="message error">{{error}}</p><p v-if="notice" role="status" class="message success">{{notice}}</p>
  <template v-if="profile">
- <div class="ip-history"><b>{{historical?'历史只读版本 '+historical:'当前版本 '+version}}</b><span v-if="dirty"> · 有未保存修改</span><label>历史版本<SearchSelect :model-value="historical||''" :disabled="busy" @change="$event?openVersion(Number($event)):load()" empty-label="当前" aria-label="当前" preserve-type placeholder="当前" :options="history.map(h=>({id:h.version_no,name:`版本 ${h.version_no} · ${h.created_at}`}))"/></label></div>
+ <div class="ip-history"><div class="ip-version-status"><b>{{historical?'历史只读版本 '+historical:'当前版本 '+version}}</b><span v-if="dirty" class="erp-badge erp-badge--warning">有未保存修改</span></div><label>历史版本<SearchSelect :model-value="historical||''" :disabled="busy" @change="$event?openVersion(Number($event)):load()" empty-label="当前" aria-label="当前" preserve-type placeholder="当前" :options="history.map(h=>({id:h.version_no,name:`版本 ${h.version_no} · ${h.created_at}`}))"/></label></div>
  <nav class="ip-tabs"><button v-for="s in [{key:'general',name:'工程基本信息'},{key:'basis',name:'检测依据'},...sections,{key:'conclusion',name:'最终结论'}]" :key="s.key" :class="{active:active===s.key}" @click="active=s.key">{{s.name}}<template v-if="Array.isArray(profile[s.key])"> · {{profile[s.key].length}}</template></button></nav>
  <fieldset :disabled="!editing">
  <div v-if="active==='general'" class="ip-grid"><label v-for="[key,label] in general" :key="key" :class="{wide:['overview','introduction','scope','basis'].includes(key)}">{{label}}<textarea v-if="['overview','introduction','scope','basis'].includes(key)" v-model="profile.general[key]" rows="3" maxlength="12000"></textarea><input v-else v-model="profile.general[key]" :type="key.endsWith('Date')?'date':'text'" maxlength="12000"></label></div>
@@ -59,5 +59,24 @@ onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')
 </section>
 </template>
 <style scoped>
-.ip-panel{display:grid;gap:14px}.ip-head,.ip-history,.ip-tabs{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.ip-head h3{margin:0}.ip-head p,.ip-history{font-size:12px;color:var(--erp-fg-65758c)}.ip-tabs{justify-content:flex-start}.ip-tabs button{background:var(--erp-bg-fff);border:1px solid var(--erp-border-dfe6ef);border-radius:7px;padding:8px 12px;color:var(--erp-fg-405675)}.ip-tabs button.active{background:var(--erp-bg-edf3ff);border-color:var(--erp-border-8da9e3)}.ip-panel fieldset{border:0;padding:0;margin:0;min-width:0}.ip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.ip-grid .wide{grid-column:1/-1}.ip-panel label{display:grid;gap:5px;font-size:12px}.ip-panel input,.ip-panel textarea,.ip-panel select{padding:9px;border:1px solid var(--erp-border-dfe6ef);border-radius:7px;min-width:0;font:inherit;background:var(--erp-bg-fff)}.ip-record{display:grid;gap:10px;margin-top:12px;padding:12px;border:1px solid var(--erp-border-e4eaf1);border-radius:8px}.ip-error{color:var(--erp-fg-a33)}
+.ip-panel{display:grid;gap:14px;color:var(--erp-text)}
+.ip-panel .message{margin:0}
+.ip-head,.ip-history,.ip-tabs{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.ip-head h3{margin:0;color:var(--erp-text)}
+.ip-head p,.ip-history{font-size:12px;color:var(--erp-muted);margin:0}
+.ip-version-status{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ip-tabs{justify-content:flex-start}
+.ip-tabs button{min-height:var(--erp-control-size);background:var(--erp-surface);border:1px solid var(--erp-control-border);border-radius:8px;padding:8px 12px;color:var(--erp-text);cursor:pointer;font-variant-numeric:tabular-nums}
+.ip-tabs button.active{background:var(--erp-accent-soft);border-color:var(--erp-accent);color:var(--erp-accent);font-weight:600}
+.ip-panel fieldset{border:0;padding:0;margin:0;min-width:0}
+.ip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.ip-grid .wide{grid-column:1/-1}
+.ip-panel label{display:grid;gap:5px;font-size:12px;color:var(--erp-muted)}
+.ip-panel input,.ip-panel textarea,.ip-panel select{min-height:var(--erp-control-size);padding:9px;border:1px solid var(--erp-control-border);border-radius:8px;min-width:0;font:inherit;background:var(--erp-surface);color:var(--erp-text)}
+.ip-record{display:grid;gap:10px;margin-top:12px;padding:12px;border:1px solid var(--erp-border);border-radius:8px;background:var(--erp-surface)}
+@media(max-width:767.98px){
+ .ip-tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;padding-bottom:4px;max-width:100%}
+ .ip-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}
+ .ip-head button{min-height:44px}
+}
 </style>

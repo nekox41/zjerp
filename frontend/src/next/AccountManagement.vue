@@ -41,8 +41,8 @@ onMounted(load)
 <template><section class="account-module">
  <div class="section-heading"><div><h2>账户列表</h2><p>管理员维护所有登录账户。权限仅分为三类。</p></div><button class="primary-button m-desktop-only" @click="open()">＋ 新建账户</button></div>
  <p v-if="error" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
- <section class="panel"><div class="account-toolbar"><input v-model="q" placeholder="搜索姓名、账号或权限" aria-label="搜索账户"><span class="muted">共 {{shown.length}} 个账户</span><button class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
- <div class="table-wrap m-desktop-only"><table class="erp-fit-table"><thead><tr><th>姓名</th><th>账号</th><th>权限</th><th>状态</th><th class="account-right erp-sticky-action">操作</th></tr></thead><tbody><tr v-for="item in pagedShown" :key="item.id"><td><b>{{item.display_name}}</b></td><td>{{item.username}}</td><td><span class="account-tier" :class="item.role">{{labels[item.role]||'普通员工'}}</span></td><td>{{item.status==='active'?'启用':'停用'}}</td><td class="account-right erp-sticky-action"><button class="secondary-button" @click="open(item)">编辑</button></td></tr></tbody></table><p v-if="!shown.length" class="empty">{{loading?'正在加载…':'暂无符合条件的账户'}}</p></div>
+ <section class="panel"><div class="account-toolbar"><input v-model="q" placeholder="搜索姓名、账号或权限" aria-label="搜索账户"><button v-if="q.trim()" type="button" class="secondary-button" @click="q = ''">清除筛选</button><span class="muted">共 {{shown.length}} 个账户</span><button class="secondary-button" :disabled="loading" @click="load">刷新</button></div>
+ <div class="table-wrap m-desktop-only"><table class="erp-fit-table"><thead><tr><th>姓名</th><th>账号</th><th>权限</th><th>状态</th><th class="account-right erp-sticky-action">操作</th></tr></thead><tbody><tr v-for="item in pagedShown" :key="item.id"><td><b>{{item.display_name}}</b></td><td>{{item.username}}</td><td><span class="account-tier" :class="item.role">{{labels[item.role]||'普通员工'}}</span></td><td><span class="account-status" :class="{ active: item.status === 'active' }">{{item.status==='active'?'启用':'停用'}}</span></td><td class="account-right erp-sticky-action"><button class="secondary-button" @click="open(item)">编辑</button></td></tr></tbody></table><p v-if="!shown.length" class="empty">{{loading?'正在加载…':'暂无符合条件的账户'}}</p></div>
  <div class="m-only">
   <div v-if="shown.length" class="m-card-list">
    <article v-for="item in pagedShown" :key="'ma-'+item.id" class="m-card">
@@ -52,7 +52,7 @@ onMounted(load)
     </div>
     <div class="m-card-grid">
      <div class="m-card-kv"><span>登录账号</span><b>{{item.username}}</b></div>
-     <div class="m-card-kv"><span>账号状态</span><b>{{item.status==='active'?'启用':'停用'}}</b></div>
+     <div class="m-card-kv"><span>账号状态</span><b class="account-status" :class="{ active: item.status === 'active' }">{{item.status==='active'?'启用':'停用'}}</b></div>
     </div>
     <div class="m-card-actions"><button type="button" class="m-btn-primary" @click="open(item)">编辑账号</button></div>
    </article>
@@ -74,7 +74,33 @@ onMounted(load)
  </form></template></FormDialog>
 
  </section></template>
-<style scoped>.erp-sticky-action{position:sticky;right:0;background:var(--erp-surface);box-shadow:-6px 0 12px -10px rgba(15,23,42,.22);white-space:nowrap;z-index:1}
+<style scoped>
+.erp-sticky-action{position:sticky;right:0;background:var(--erp-surface);box-shadow:-6px 0 12px -10px var(--erp-border);white-space:nowrap;z-index:1}
+
 th.erp-sticky-action{background:var(--erp-subtle);z-index:2}
+
 tbody tr:hover .erp-sticky-action{background:var(--erp-subtle)}
-.account-module{display:grid;gap:16px}.account-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.account-toolbar input{max-width:320px;flex:1;min-width:160px}.account-toolbar .muted{margin-left:auto}.account-right{text-align:right}.account-tier{display:inline-block;padding:3px 9px;border-radius:5px;background:var(--erp-bg-f0f3f7);color:var(--erp-fg-50627a);font-size:12px;white-space:nowrap}.account-tier.manager{background:var(--erp-bg-eaf0ff);color:var(--erp-fg-3558a0)}.account-tier.admin{background:var(--erp-bg-e8edf5);color:var(--erp-fg-223e66)}.account-form{padding:20px 24px;display:grid;gap:15px}.account-form label{display:grid;gap:7px;font-size:13px;font-weight:600}.account-form input,.account-form select,.account-toolbar input{width:100%;box-sizing:border-box;border:1px solid var(--erp-border-dbe3ed);border-radius:8px;padding:10px 12px;font:inherit;background:var(--erp-bg-fff);color:var(--erp-fg-172b4d)}.account-form input[readonly],.account-form select:disabled{background:var(--erp-bg-f4f6f9);color:var(--erp-fg-65758a)}.account-role-help{margin:-8px 0 0;font-size:12px;line-height:1.6}.account-footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--erp-border-e9eef4);padding-top:16px;margin-top:6px}@media(max-width:767.98px){.account-module{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.account-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-width:0}.account-toolbar input{max-width:none;min-width:0;width:100%;box-sizing:border-box}.account-toolbar .muted{grid-column:1/-1;margin-left:0}.account-form{padding:16px}}</style>
+
+.account-module{display:grid;gap:16px}
+.account-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.account-toolbar input{max-width:320px;flex:1;min-width:160px}
+.account-toolbar .muted{margin-left:auto}
+.account-right{text-align:right}
+.account-tier,.account-status{font-weight:600;justify-self:start;display:inline-block;padding:3px 9px;border-radius:5px;background:var(--erp-subtle);color:var(--erp-muted);font-size:0.75rem;white-space:nowrap}
+.account-tier.manager{background:var(--erp-accent-soft);color:var(--erp-accent)}
+.account-tier.admin{background:var(--erp-warning-soft);color:var(--erp-warning)}
+.account-status.active{background:var(--erp-success-soft);color:var(--erp-success)}
+.account-form{padding:24px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;color:var(--erp-text)}
+.account-form label{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);font-size:0.8125rem;font-weight:600}
+.account-form input,.account-form select,.account-toolbar input{min-width:0;min-height:38px;width:100%;box-sizing:border-box;border:1px solid var(--erp-control-border);border-radius:8px;padding:10px 12px;font:inherit;background:var(--erp-surface);color:var(--erp-text)}
+.account-form input[readonly],.account-form select:disabled{background:var(--erp-subtle);color:var(--erp-muted)}
+.account-role-help{margin:-8px 0 0;font-size:0.75rem;line-height:1.6}
+.account-footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--erp-divider);padding-top:16px;margin-top:6px}
+@media(max-width:767.98px){.account-module{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+.account-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;min-width:0}
+.account-toolbar input{max-width:none;grid-column:1/-1}
+.account-toolbar .muted{grid-column:1/-1;grid-row:2;margin-left:0}
+.account-form{padding:16px}
+.account-toolbar button:last-child{grid-column:2}
+.account-toolbar :is(input,button),.account-form :is(input,select,button){min-height:44px}}
+</style>

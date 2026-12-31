@@ -2,6 +2,7 @@
 import {activeEmployeeCandidates} from './remoteCandidates'
 import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
+import DatePicker from './DatePicker.vue'
 import { computed,onBeforeUnmount,ref,watch } from 'vue'
 import { api } from './api'
 const props=defineProps({customerId:{type:Number,required:true},permissions:{type:Array,default:()=>[]},employees:{type:Array,default:()=>[]}})
@@ -83,6 +84,12 @@ async function saveRepair(){
 watch(()=>[props.customerId,types.value.map(x=>x.key).join(','),writeRepair.value],()=>{invalidateProjects();editor.value=false;notice.value='';load(0);if(kind.value==='repairs'&&writeRepair.value)void loadProjectOptions()},{immediate:true})
 const typeLabels={inspection:'现场检测',rectification_review:'整改复核',supplement:'补充采集',maintenance:'维护保养',other:'其他',fire_inspection:'消防检测',fire_assessment:'消防评定',fire_evaluation:'消防评估'}
 const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',completed:'已完成',terminated:'已终止',planned:'计划中',in_progress:'进行中',paused:'暂停',cancelled:'已取消',submitted:'已提交',reviewing:'审核中',returned:'已退回',approved:'已审核',issued:'已签发',archived:'已归档',withdrawn:'已撤回',prepared:'待交付',dispatched:'已寄出',delivered:'已签收'}
+function statusBadge(status){
+  if(['active','completed','approved','issued','delivered'].includes(status))return 'erp-badge--success'
+  if(['draft','pending','paused','returned','prepared','dispatched'].includes(status))return 'erp-badge--warning'
+  if(['terminated','cancelled','withdrawn'].includes(status))return 'erp-badge--danger'
+  return ''
+}
 </script>
 <template>
   <section class="customer-history">
@@ -98,14 +105,14 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
 <template #default="{step,finish}"><form class="create-grid compact" @submit.prevent="finish(()=>saveRepair())">
 <div v-show="step===0" data-wizard-step="0" class="wizard-fields">
 <label>项目<SearchSelect v-model="form.projectId" :disabled="!!editingId" required empty-label="选择本甲方项目" aria-label="选择项目" preserve-type placeholder="选择本甲方项目" :options="ownProjects.map(p=>({id:p.id,name:`${p.project_no} · ${p.name}`}))"/></label>
-<label>维修日期<input v-model="form.repairDate" type="date" required></label>
+<label>维修日期<DatePicker v-model="form.repairDate" aria-label="维修日期" required /></label>
 <label class="ch-wide">维修标题<input v-model="form.title" required maxlength="240"></label>
 </div>
 <div v-show="step===1" data-wizard-step="1" class="wizard-fields">
 <label class="ch-wide">维修内容<textarea v-model="form.description" required maxlength="10000" rows="3"></textarea></label>
 <label class="ch-wide">维修结果<textarea v-model="form.resultSummary" maxlength="10000" rows="2"></textarea></label>
 <label class="ch-wide">维修人员<SearchSelect multiple v-model="form.employeeIds" :remote="can('employee:read')?activeEmployeeCandidates:undefined" required empty-label="清空已选人员" aria-label="选择员工" preserve-type placeholder="输入关键词搜索" :options="(employees.filter(x=>x.status==='active'||form.employeeIds.includes(x.id))).map(e=>({id:e.id,name:e.full_name}))"/></label>
-<div class="report-actions"><button class="primary-button" :disabled="busy">保存维修记录</button><button type="button" class="secondary-button" @click="editor=false">取消</button></div>
+<button class="primary-button" :disabled="busy">保存维修记录</button>
 </div>
 </form></template></FormDialog>
     </template>
@@ -114,7 +121,7 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
     <div v-for="r in rows" :key="r.id" class="ch-record">
       <div class="ch-row">
         <b>{{r.title||r.name||r.report_no||'维护保养出勤'}}</b>
-        <small>{{statusLabels[r.status]||r.status||''}}</small>
+        <span v-if="r.status" class="erp-badge" :class="statusBadge(r.status)">{{statusLabels[r.status]||r.status}}</span>
       </div>
       <small>{{[r.contract_no,r.project_no,r.report_no,r.project_name,r.visit_date,r.repair_date,typeLabels[r.visit_type||r.service_type]||r.visit_type||r.service_type,r.staff_names].filter(Boolean).join(' · ')}}</small>
       <small v-if="r.starts_on||r.ends_on||r.planned_start||r.planned_end">{{(r.ends_on||r.planned_end)?((r.starts_on||r.planned_start||'—')+' 至 '+(r.ends_on||r.planned_end||'—')):(r.starts_on||r.planned_start)}}</small>
@@ -132,5 +139,6 @@ const statusLabels={draft:'草稿',pending:'待生效',active:'履行中',comple
   </section>
 </template>
 <style scoped>
+.ch-record .ch-row{flex-wrap:wrap;overflow-wrap:anywhere}
 .customer-history{display:grid;gap:12px;margin-top:20px;border-top:1px solid var(--erp-border-e5e7eb);padding-top:16px}.ch-tabs,.ch-actions{display:flex;flex-wrap:wrap;gap:7px}.ch-tabs button.active{border-color:var(--erp-border-315fca);color:var(--erp-fg-315fca);background:var(--erp-bg-eef3ff)}.ch-record{display:grid;gap:6px;padding:12px;border:1px solid var(--erp-border-e5e7eb);border-radius:8px}.ch-record p{white-space:pre-wrap;margin:0;font-size:13px}.ch-record small{color:var(--erp-fg-68758a)}.ch-row{display:flex;align-items:center;justify-content:space-between;gap:8px}.ch-wide{grid-column:1/-1}.customer-history select[multiple]{min-height:100px}@media(max-width:767.98px){.ch-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.ch-tabs::-webkit-scrollbar{display:none}.ch-tabs button{flex:0 0 auto;white-space:nowrap}.ch-actions button{flex:1 1 auto;justify-content:center}}
 </style>

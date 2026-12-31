@@ -34,3 +34,9 @@ test('不同楼栋降权但保留提示',()=>{
   const result=similarProjects('南湖花园二栋',rows,type)
   assert.deepEqual(result.map(m=>m.matchScore),[100,54])
 })
+
+test('维保和维护保养后缀等价，纯业务词不触发防重',()=>{
+  const rows=[project('南湖广场消防设施维护保养合同','maintenance')]
+  assert.equal(similarProjects('南湖广场维保',rows,'maintenance')[0].matchScore,100)
+  assert.deepEqual(matches('维保维护保养',rows,'maintenance'),[])
+})

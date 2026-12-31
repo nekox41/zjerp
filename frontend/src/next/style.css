@@ -23,11 +23,45 @@ body{background:var(--erp-bg);color:var(--erp-text)}
 .welcome-card{background:linear-gradient(110deg,#234d96,#466ed3 65%,#697bdc);border-radius:22px;box-shadow:0 14px 30px #263f8426;padding:32px 36px}
 .welcome-card::after{content:"";position:absolute;right:-60px;top:-105px;width:310px;height:310px;border:1px solid #ffffff28;border-radius:50%;box-shadow:0 0 0 30px #ffffff0d,0 0 0 62px #ffffff08;pointer-events:none}
 .welcome-symbol{position:relative;z-index:1}
-.primary-button,.secondary-button,button.primary{transition:background var(--erp-motion-fast),border-color var(--erp-motion-fast)}
-.primary-button:not(:disabled):hover,button.primary:not(:disabled):hover{box-shadow:0 6px 17px #416cce35}
+.erp-button,.primary-button,.secondary-button,button.primary{
+  transition:background-color var(--erp-motion-fast),border-color var(--erp-motion-fast),box-shadow var(--erp-motion-fast);
+}
+:root[data-erp-theme] .secondary-button:enabled:hover{
+  color:var(--erp-accent);background:var(--erp-accent-soft);border-color:var(--erp-accent);
+}
+.primary-button:not(:disabled):hover,button.primary:not(:disabled):hover{box-shadow:0 3px 10px color-mix(in srgb,var(--erp-accent) 22%,transparent)}
 button:not(:disabled):active{filter:brightness(.94)}button:focus-visible{outline:2px solid var(--erp-accent);outline-offset:3px}
 .business-record{transition:border-color var(--erp-motion-fast),background var(--erp-motion-fast);border-radius:13px}.business-record:hover{border-color:var(--erp-control-border)}
-.stat-card{transition:none}.stat-card:hover{box-shadow:0 10px 24px #20375c14}
+.stat-card,.panel,.erp-card,.m-card{transition:border-color var(--erp-motion-menu)}
+.stat-card:hover,.panel:focus-within,.erp-card:focus-within,.m-card:focus-within{
+  border-color:color-mix(in srgb,var(--erp-accent) 32%,var(--erp-border));
+}
+.sidebar>button.active{
+  background:linear-gradient(95deg,var(--erp-accent-soft),color-mix(in srgb,var(--erp-accent-soft) 60%,var(--erp-surface)));
+}
+.sidebar>button.active::before{box-shadow:0 0 8px color-mix(in srgb,var(--erp-accent) 24%,transparent)}
+.sidebar-bottom .user-meta b,.sidebar-bottom .user-meta small,.top-user{
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.sidebar-bottom .user-meta b{font-size:.875rem}
+.sidebar-bottom .user-meta small{font-size:.75rem;color:var(--erp-muted)}
+.sidebar-bottom .logout{flex:none;width:38px;height:38px;border-radius:8px;transition:background-color var(--erp-motion-fast)}
+.sidebar-bottom .logout:hover{background:var(--erp-danger-soft);color:var(--erp-danger)}
+.top-user{max-width:16vw;border-left:1px solid var(--erp-border);padding-left:16px}
+.topbar{box-shadow:0 2px 8px color-mix(in srgb,var(--erp-text) 4%,transparent)}
+:where(tbody tr){transition:background-color var(--erp-motion-fast)}
+@media (hover:hover){
+  :where(tbody tr:hover){background-color:var(--erp-subtle)}
+}
+.message{
+  font-size:.875rem;border-radius:var(--erp-radius-control);overflow-wrap:anywhere;
+  animation:erp-message-in var(--erp-motion-menu) var(--erp-motion-ease);
+}
+.message:is(.success,.error,.warning){
+  border:1px solid color-mix(in srgb,currentColor 26%,transparent);
+  border-inline-start:4px solid currentColor;
+}
+@keyframes erp-message-in{from{opacity:.75}to{opacity:1}}
 input,select,textarea{accent-color:var(--erp-accent);color:var(--erp-text);background:var(--erp-surface)}
 input::placeholder,textarea::placeholder{color:var(--erp-muted);opacity:1}
 :root[data-erp-theme="dark"] .panel,:root[data-erp-theme="dark"] .stat-card{background:var(--erp-surface)}
@@ -136,6 +170,10 @@ input::placeholder,textarea::placeholder{color:var(--erp-muted);opacity:1}
   min-height: var(--erp-control-size); padding: var(--erp-space-2) var(--erp-space-3);
   font-size: var(--erp-type-body); line-height: 1.4; border: 1px solid var(--erp-control-border);
   border-radius: var(--erp-radius-control); color: var(--erp-text); background: var(--erp-surface);
+  transition:box-shadow var(--erp-motion-fast);
+}
+:root[data-erp-theme] :is(.erp-field,.contract-tools input,.business-list-head input,.form-stack input,.create-grid input,.create-grid select):focus{
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--erp-focus) 14%,transparent);
 }
 :root[data-erp-theme] :is(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--erp-focus); outline-offset: 2px;
