@@ -62,7 +62,7 @@ async function run(){
      await form.getByLabel(contract?'合同名称':'项目名称',{exact:true}).fill(name)
      if(['unavailable','restricted'].includes(scenario))await form.getByText(/检查暂不可用/).waitFor()
      submit=form.locator('.wizard-next-btn')
-     await submit.click()
+     if(!contract)await submit.click()
     }
     const posted=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/next-api'+target)
     await submit.click()

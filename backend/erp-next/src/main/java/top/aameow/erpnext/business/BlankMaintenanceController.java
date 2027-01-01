@@ -24,7 +24,7 @@ public class BlankMaintenanceController {
     public List<Map<String,Object>> engineers(){
         return jdbc.queryForList("""
             SELECT id,full_name AS name,trim(certificate_no) AS certificate FROM erp_employee
-            WHERE employee_type='engineer' AND status='active' AND trim(certificate_no)<>''
+            WHERE employee_type='engineer' AND status='active' AND btrim(certificate_no,' 　')<>''
             ORDER BY full_name,id
             """);
     }
@@ -35,9 +35,13 @@ public class BlankMaintenanceController {
     public Map<String,Object> create(@RequestBody Batch b, Authentication auth){
         if(b.count()<1 || b.count()>100 || b.managerId()==b.technicalId())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请填写 1 至 100 份并选择两位不同的工程师");
-        if(jdbc.queryForList("SELECT id FROM erp_partner WHERE id=?",b.partnerId()).isEmpty())
+        if(jdbc.queryForList("SELECT id FROM erp_partner WHERE id=? FOR KEY SHARE",b.partnerId()).isEmpty())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请选择中间人");
-        var people=engineers();
+        var people=jdbc.queryForList("""
+            SELECT id,full_name AS name,trim(certificate_no) AS certificate FROM erp_employee
+            WHERE id IN (?,?) AND employee_type='engineer' AND status='active'
+              AND btrim(certificate_no,' 　')<>'' ORDER BY id FOR SHARE
+            """,b.managerId(),b.technicalId());
         var manager=engineer(people,b.managerId());
         var tech=engineer(people,b.technicalId());
         long actor=((CurrentUser)auth.getPrincipal()).id();

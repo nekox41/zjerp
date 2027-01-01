@@ -19,7 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/tools/pdf-color-split")
-@PreAuthorize("hasAuthority('workspace:read')")
 public class ToolsController {
     private static final long MAX_PDF_BYTES = 100L * 1024 * 1024;
     private static final long JOB_TTL_SECONDS = 30 * 60;
@@ -44,6 +43,7 @@ public class ToolsController {
     ) {}
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('workspace:read')")
     public Map<String, Object> splitPdf(
         @RequestPart("file") MultipartFile file,
         @RequestParam(defaultValue = "standard") String sensitivity,
@@ -95,6 +95,7 @@ public class ToolsController {
     }
 
     @GetMapping("/{jobId}/{kind}")
+    @PreAuthorize("hasAuthority('workspace:read')")
     public ResponseEntity<byte[]> downloadPart(
         @PathVariable String jobId,
         @PathVariable String kind,
@@ -103,8 +104,8 @@ public class ToolsController {
     ) {
         long ownerId = ((CurrentUser) a.getPrincipal()).id();
         SplitJob job = jobs.get(jobId);
-        if (job == null || job.ownerId() != ownerId || job.expiresAt().isBefore(Instant.now())) {
-            removeJob(jobId);
+        if (job == null || job.ownerId() != ownerId || !job.expiresAt().isAfter(Instant.now())) {
+            if (job != null && job.ownerId() == ownerId) removeJob(jobId);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "分色结果已过期或不存在，请重新上传分色");
         }
         Path path;
@@ -131,34 +132,44 @@ public class ToolsController {
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .body(data);
+        } catch (java.nio.file.NoSuchFileException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "分色结果已过期或不存在，请重新上传分色");
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "读取生成 PDF 失败");
         }
     }
 
     private String stageResult(long ownerId, String baseName, byte[] bwBytes, byte[] colorBytes) {
-        evictExpired();
         String id = UUID.randomUUID().toString();
+        Path bwPath = null;
+        Path colorPath = null;
         try {
             Path dir = Paths.get(System.getProperty("java.io.tmpdir"), "zjerp-pdf-split");
             Files.createDirectories(dir);
-            Path bwPath = null;
             long bwSize = 0L;
             if (bwBytes != null) {
                 bwPath = dir.resolve(id + "-bw.pdf");
                 Files.write(bwPath, bwBytes);
                 bwSize = bwBytes.length;
             }
-            Path colorPath = null;
             long colorSize = 0L;
             if (colorBytes != null) {
                 colorPath = dir.resolve(id + "-color.pdf");
                 Files.write(colorPath, colorBytes);
                 colorSize = colorBytes.length;
             }
-            jobs.put(id, new SplitJob(id, ownerId, baseName, bwPath, bwSize, colorPath, colorSize, Instant.now().plusSeconds(JOB_TTL_SECONDS)));
+            synchronized (jobs) {
+                evictExpired();
+                while (jobs.size() >= MAX_JOBS) {
+                    jobs.values().stream().min(Comparator.comparing(SplitJob::expiresAt))
+                        .map(SplitJob::id).ifPresent(this::removeJob);
+                }
+                jobs.put(id, new SplitJob(id, ownerId, baseName, bwPath, bwSize, colorPath, colorSize, Instant.now().plusSeconds(JOB_TTL_SECONDS)));
+            }
             return id;
         } catch (IOException e) {
+            deletePart(bwPath);
+            deletePart(colorPath);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "保存分色 PDF 失败");
         }
     }
@@ -166,24 +177,28 @@ public class ToolsController {
     private void removeJob(String id) {
         SplitJob removed = jobs.remove(id);
         if (removed != null) {
-            if (removed.bwPath() != null) try { Files.deleteIfExists(removed.bwPath()); } catch (IOException ignored) {}
-            if (removed.colorPath() != null) try { Files.deleteIfExists(removed.colorPath()); } catch (IOException ignored) {}
+            deletePart(removed.bwPath());
+            deletePart(removed.colorPath());
         }
     }
 
-    private void evictExpired() {
+    private static void deletePart(Path path) {
+        if (path != null) try { Files.deleteIfExists(path); } catch (IOException ignored) {}
+    }
+
+    @jakarta.annotation.PreDestroy
+    public void cleanup() {
+        jobs.keySet().forEach(this::removeJob);
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
+    public void evictExpired() {
         Instant now = Instant.now();
         jobs.values().stream()
             .filter(j -> j.expiresAt().isBefore(now))
             .map(SplitJob::id)
             .toList()
             .forEach(this::removeJob);
-        while (jobs.size() >= MAX_JOBS) {
-            jobs.values().stream()
-                .min(Comparator.comparing(SplitJob::expiresAt))
-                .map(SplitJob::id)
-                .ifPresent(this::removeJob);
-        }
     }
 
     private static String cleanFilename(String raw) {

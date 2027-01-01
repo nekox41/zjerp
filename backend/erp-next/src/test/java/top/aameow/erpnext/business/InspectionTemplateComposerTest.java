@@ -42,4 +42,17 @@ class InspectionTemplateComposerTest {
     @Test void rejectsChapterWithoutNativeTable()throws Exception{
         assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(word("无表格",false),false));
     }
+    @Test void rejectsZipTraversalCorruptZipAndInvalidXmlSystemName()throws Exception{
+        var out=new ByteArrayOutputStream();
+        try(var zip=new java.util.zip.ZipOutputStream(out)){
+            zip.putNextEntry(new java.util.zip.ZipEntry("../evil.xml"));
+            zip.write("<a/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(out.toByteArray(),true)).getStatusCode().value());
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(new byte[]{1,2,3},true)).getStatusCode().value());
+        byte[] base=word(InspectionTemplateComposer.MARKER,false);
+        var badSection=new InspectionTemplateComposer.Section("系统\u0001甲",word("检测标准",true));
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.compose(base,List.of(badSection))).getStatusCode().value());
+    }
 }

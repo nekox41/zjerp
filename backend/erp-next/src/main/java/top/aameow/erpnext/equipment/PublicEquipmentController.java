@@ -31,6 +31,7 @@ public class PublicEquipmentController {
 
     @PostMapping("/{qrToken}/borrow")
     public Map<String, Object> borrow(@PathVariable String qrToken, @RequestBody PublicBorrowRequest request) {
+        EquipmentController.validateBorrow(request.holderName(), request.note());
         return equipmentService.borrowByQrToken(qrToken, request.holderName(), request.note());
     }
 
@@ -40,6 +41,7 @@ public class PublicEquipmentController {
         @RequestBody(required = false) PublicReturnRequest request
     ) {
         String note = request == null ? null : request.note();
+        EquipmentController.rejectNul(note);
         return equipmentService.returnByQrToken(qrToken, note);
     }
 

@@ -1,7 +1,7 @@
 <script setup>
 import SearchSelect from './SearchSelect.vue'
 import FormDialog from './FormDialog.vue'
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import {activeFormStatus,registerFormGuard} from './form-draft.mjs'
 import { api, downloadFile } from './api'
 import InspectionProfile from './InspectionProfile.vue'
@@ -77,8 +77,15 @@ function syncReportSelection(){
  deliveryVersion.value=issuedVersions.value[0]?.version_no||''
  historyVersion.value=null
 }
+let snapshotRequest=0
 async function viewVersion(no){
- try{historyVersion.value=await api('/business/reports/'+report.value.id+'/versions/'+no)}catch(e){error.value=e.message}
+ const request=++snapshotRequest,current=report.value
+ const isCurrent=()=>request===snapshotRequest&&current===report.value
+ historyVersion.value=null
+ try{
+  const snapshot=await api('/business/reports/'+current.id+'/versions/'+no)
+  if(isCurrent())historyVersion.value=snapshot
+ }catch(e){if(isCurrent())error.value=e.message}
 }
 const loading = ref(false), busy = ref(false), error = ref(''), notice = ref('')
 const tab = ref('visits')
@@ -106,7 +113,7 @@ const docxSavedSnapshot=ref('')
 function docxSnapshot(){return JSON.stringify([templateFile.value?.id||null,baseTemplateId.value,sectionIds.value,selectedBatches.value,templateMode.value,photoQuality.value,photoMode.value])}
 const hasDocxDraft=computed(()=>!!report.value&&docxSavedSnapshot.value!==docxSnapshot())
 const removeGuard=registerFormGuard(()=>({dirty:hasPhotoDraft.value||hasDocxDraft.value,busy:busy.value||loading.value||contextLoading.value||reportRefreshBusy.value}))
-onBeforeUnmount(()=>{removeGuard();contextSeq++})
+onBeforeUnmount(()=>{removeGuard();contextSeq++;reportRequest++;snapshotRequest++})
 function allowReset(){
  const status=activeFormStatus()
  if(status.busy)return false
@@ -125,7 +132,7 @@ function chooseStage(id){
  tab.value=id
 }
 function leaveBatch(){if(allowReset())closeBatch()}
-function leaveReport(){if(allowReset()){report.value=null;inspectionVersion.value='';resetTemplateSelection();selectedBatches.value=[]}}
+function leaveReport(){if(allowReset()){reportRequest++;report.value=null;inspectionVersion.value='';resetTemplateSelection();selectedBatches.value=[]}}
 function refreshWorkspace(){if(allowReset())void load()}
 
 const packageOpen=ref(false),packageForm=ref({packageNo:'',title:'',description:'',assigneeEmployeeId:'',plannedStart:'',plannedEnd:''})
@@ -146,16 +153,20 @@ const batchForm = ref({title:'现场照片',visitDate:new Date().toISOString().s
 const reportForm = ref({reportNo:'',title:'',reportType:'inspection',summary:'',scope:'',methods:'',findings:'',conclusion:''})
 const deliveryForm = ref({deliveryMethod:'courier',recipientName:'',recipientPhone:'',recipientOrganization:'',recipientAddress:'',courierName:'',trackingNo:'',notes:''})
 const previewUrls = ref({}),originalPreview=ref(''),originalLoading=ref(false)
+const lightbox=ref(null),originalError=ref('')
 let originalGeneration=0
-function closeOriginal(){originalGeneration++;focusedPhoto.value=null;originalLoading.value=false;if(originalPreview.value)URL.revokeObjectURL(originalPreview.value);originalPreview.value=''}
+function closeOriginal(){lightbox.value?.close();originalError.value='';originalGeneration++;focusedPhoto.value=null;originalLoading.value=false;if(originalPreview.value)URL.revokeObjectURL(originalPreview.value);originalPreview.value=''}
 async function focusPhoto(p){
  closeOriginal();focusedPhoto.value=p;const gen=++originalGeneration;originalLoading.value=true
+ await nextTick()
+ if(gen!==originalGeneration||!lightbox.value)return
+ lightbox.value.showModal()
  try{
   const token=sessionStorage.getItem('erp-next-token')
   const response=await fetch((import.meta.env.VITE_NEXT_API_BASE||'/next-api')+'/files/'+p.file_id+'/download',{headers:token?{Authorization:'Bearer '+token}:{}})
   if(!response.ok)throw Error('原图加载失败')
   const blob=await response.blob();if(gen===originalGeneration)originalPreview.value=URL.createObjectURL(blob)
- }catch(e){if(gen===originalGeneration)error.value=e.message}finally{if(gen===originalGeneration)originalLoading.value=false}
+ }catch(e){if(gen===originalGeneration)originalError.value=e.message}finally{if(gen===originalGeneration)originalLoading.value=false}
 }
 const photoView=ref('cards'),photoMode=ref('append')
 const photoDrafts = ref({})
@@ -210,7 +221,7 @@ async function load() {
 async function selectProject(id) {
   const seq=++contextSeq;contextReady.value=false;contextLoading.value=true;contextError.value=''
   error.value=''; project.value=projects.value.find(x=>x.id===id)||null
-  packageOpen.value=false;workPackage.value=null; closeBatch(); report.value=null
+  packageOpen.value=false;workPackage.value=null; closeBatch(); reportRequest++;report.value=null
   packages.value=[];visits.value=[];batches.value=[];reports.value=[];issues.value=[];deliveries.value=[];selectedBatches.value=[];templateFile.value=null
   if(!project.value){contextLoading.value=false;return}
   try { const rows=await api('/service-workflow/projects/'+id+'/work-packages');if(seq===contextSeq&&project.value?.id===id)packages.value=rows }
@@ -220,7 +231,7 @@ async function selectProject(id) {
 async function selectPackage(id) {
   const seq=++contextSeq;contextReady.value=false;contextLoading.value=true;contextError.value=''
   workPackage.value=packages.value.find(x=>x.id===id)||null
-  closeBatch(); report.value=null; selectedBatches.value=[];templateFile.value=null;showBodyBinding.value=false;inspectionVersions.value=[];inspectionVersion.value='';visits.value=[];batches.value=[];reports.value=[];issues.value=[];deliveries.value=[]
+  closeBatch(); reportRequest++;report.value=null; selectedBatches.value=[];templateFile.value=null;showBodyBinding.value=false;inspectionVersions.value=[];inspectionVersion.value='';visits.value=[];batches.value=[];reports.value=[];issues.value=[];deliveries.value=[]
   if(!workPackage.value){contextLoading.value=false;return}
   try {
     const [v,b,r,i]=await Promise.all([
@@ -274,9 +285,9 @@ async function createBatch() {
   }catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function openBatch(id,changedIds=null) {
+  if(batch.value?.id!==id)closeBatch()
+  const generation=++previewGeneration
   try {
-    if(batch.value?.id!==id)closeBatch()
-    const generation=++previewGeneration
     const result=await api('/service-workflow/photo-batches/'+id)
     if(generation!==previewGeneration)return
     const oldRows=new Map((batch.value?.photos||[]).map(p=>[p.id,p]))
@@ -294,7 +305,7 @@ async function openBatch(id,changedIds=null) {
         }
       }))
     }
-  }catch(e){error.value=e.message}
+  }catch(e){if(generation===previewGeneration)error.value=e.message}
 }
 async function loadPreview(fileId,generation=previewGeneration) {
   const token=sessionStorage.getItem('erp-next-token')
@@ -370,8 +381,9 @@ let reportRequest=0
 async function openReport(id) {
   const generation=++reportRequest,packageId=workPackage.value?.id
   if(report.value?.id!==id){resetTemplateSelection();selectedBatches.value=[];docxSavedSnapshot.value=docxSnapshot();if(can('report:read'))await loadLibrary()}
+  if(generation!==reportRequest)return
   try{const next=await api('/business/reports/'+id);if(generation!==reportRequest||workPackage.value?.id!==packageId)return;report.value=next;const x=report.value.content||{};inspectionVersion.value=x.inspectionProfile?.versionNo||'';reportForm.value={reportNo:report.value.report_no,title:report.value.title,reportType:report.value.report_type,summary:x.summary||'',scope:x.scope||'',methods:x.methods||'',findings:x.findings||'',conclusion:x.conclusion||''};syncReportSelection();const rows=can('delivery:read')?await api('/service-workflow/reports/'+id+'/deliveries'):[];if(generation===reportRequest&&report.value?.id===id)deliveries.value=rows}
-  catch(e){error.value=e.message}
+  catch(e){if(generation===reportRequest)error.value=e.message}
 }
 async function saveReport() {
   if(!report.value||!allowBodyReset())return false;busy.value=true
@@ -458,8 +470,10 @@ async function updateDelivery(delivery,status) {
   try{await api('/service-workflow/deliveries/'+delivery.id+'/status',{method:'POST',body:JSON.stringify({status,trackingNo})});deliveries.value=await api('/service-workflow/reports/'+report.value.id+'/deliveries')}
   catch(e){error.value=e.message}
 }
-function batchLabel(status){return ({collecting:'整理中',submitted:'待审核',reviewed:'已审核',locked:'已用于报告'})[status]||status}
-function reportLabel(status){return ({draft:'草稿',submitted:'待审核',reviewing:'审核中',returned:'已退回',approved:'审核通过',issued:'已签发',archived:'已归档',withdrawn:'已撤回'})[status]||status}
+const deliveryMethods={courier:'快递',hand_delivery:'现场交付',electronic:'电子交付'}
+function deliveryLabel(status){return ({prepared:'待寄出',dispatched:'已寄出',delivered:'已签收',returned:'退回',cancelled:'已取消'})[status]||'未知状态'}
+function batchLabel(status){return ({collecting:'整理中',submitted:'待审核',reviewed:'已审核',locked:'已用于报告'})[status]||'未知状态'}
+function reportLabel(status){return ({draft:'草稿',submitted:'待审核',reviewing:'审核中',returned:'已退回',approved:'审核通过',issued:'已签发',archived:'已归档',withdrawn:'已撤回'})[status]||'未知状态'}
 onMounted(async ()=>{
   await load()
   if(props.destination?.id) {
@@ -475,7 +489,7 @@ onBeforeUnmount(releasePreviews)
 
 <template>
 <section class="service-workflow" :inert="loading" :aria-busy="loading">
-  <div class="sw-head"><div><span class="sw-kicker">TECHNICAL SERVICE · DELIVERY</span><h2>技术服务交付</h2><p>现场执行、问题整改、照片整理、报告审核和交付登记，按项目与服务批次留痕。</p></div><button :disabled="busy||loading" @click="refreshWorkspace">刷新</button></div>
+  <div class="sw-head"><div><span class="sw-kicker">INSPECTION · REPORTING</span><h2>检测资料与报告编制</h2><p>按项目与服务批次整理现场记录、整改资料和照片，编制并审核检测报告。</p></div><button :disabled="busy||loading" @click="refreshWorkspace">刷新</button></div>
   <p v-if="error" class="sw-msg error">{{ error }}</p><p v-if="notice" class="sw-msg success">{{ notice }}</p>
   <div v-if="project&&can('project:read')" class="report-actions"><button class="secondary-button" @click="emit('navigate','business','projects',project.id)">返回项目档案</button></div>
   <div class="sw-selects">
@@ -581,7 +595,7 @@ onBeforeUnmount(releasePreviews)
         <div v-if="photoView==='cards'" class="sw-photo-grid">
           <article v-for="p in visiblePhotos" :key="p.id" class="sw-photo-card" :class="{picked:photoSelection.includes(p.id)}">
             <label v-if="photoEditable" class="photo-select"><input type="checkbox" v-model="photoSelection" :value="p.id" :disabled="busy" @change="bulkConfirm=false" aria-label="选择照片"> 选择</label>
-            <img v-if="previewUrls[p.file_id]" :src="previewUrls[p.file_id]" :alt="p.original_name" loading="lazy" class="photo-zoom" @click="focusPhoto(p)"><div v-else class="sw-photo-placeholder">{{can('file:read')?'加载预览…':'无文件查看权限'}}</div>
+            <img v-if="previewUrls[p.file_id]" :src="previewUrls[p.file_id]" :alt="p.original_name" loading="lazy" class="photo-zoom" role="button" tabindex="0" @click="$event.currentTarget.focus();focusPhoto(p)" @keydown.enter.prevent="focusPhoto(p)" @keydown.space.prevent="focusPhoto(p)"><div v-else class="sw-photo-placeholder">{{can('file:read')?'加载预览…':'无文件查看权限'}}</div>
             <div class="sw-photo-meta"><b :title="p.original_name">{{ p.original_name }}</b>
               <template v-if="photoEditable">
                 <label>所属系统<SearchSelect v-model="photoDrafts[p.id].systemCode" @change="photoDrafts[p.id].confirmed=false" empty-label="请选择一级系统" aria-label="选择系统" preserve-type placeholder="请选择一级系统" :options="systems.map(s=>({id:s,name:s}))"/></label>
@@ -595,13 +609,13 @@ onBeforeUnmount(releasePreviews)
           </article>
         </div>
         <div v-else class="sw-photo-table-wrap"><table class="sw-photo-table"><thead><tr><th v-if="photoEditable">选择</th><th>预览</th><th>文件名</th><th>一级系统</th><th>拍摄日期</th><th>人工确认</th><th>操作</th></tr></thead><tbody>
-          <tr v-for="p in visiblePhotos" :key="p.id"><td v-if="photoEditable"><input type="checkbox" v-model="photoSelection" :value="p.id" :disabled="busy" @change="bulkConfirm=false" aria-label="选择照片"></td><td><img v-if="previewUrls[p.file_id]" :src="previewUrls[p.file_id]" :alt="p.original_name" loading="lazy" class="photo-zoom" @click="focusPhoto(p)"></td><td>{{p.original_name}}</td>
+          <tr v-for="p in visiblePhotos" :key="p.id"><td v-if="photoEditable"><input type="checkbox" v-model="photoSelection" :value="p.id" :disabled="busy" @change="bulkConfirm=false" aria-label="选择照片"></td><td><img v-if="previewUrls[p.file_id]" :src="previewUrls[p.file_id]" :alt="p.original_name" loading="lazy" class="photo-zoom" role="button" tabindex="0" @click="$event.currentTarget.focus();focusPhoto(p)" @keydown.enter.prevent="focusPhoto(p)" @keydown.space.prevent="focusPhoto(p)"></td><td>{{p.original_name}}</td>
           <td v-if="photoEditable"><SearchSelect v-model="photoDrafts[p.id].systemCode" @change="photoDrafts[p.id].confirmed=false" empty-label="未分类" aria-label="选择系统" preserve-type placeholder="未分类" :options="systems.map(x=>({id:x,name:x}))"/></td><td v-else>{{p.system_code||'未分类'}}</td>
           <td v-if="photoEditable"><input v-model="photoDrafts[p.id].takenOn" @change="photoDrafts[p.id].confirmed=false" type="date"></td><td v-else>{{p.taken_on||'—'}}</td>
           <td v-if="photoEditable"><input v-model="photoDrafts[p.id].confirmed" type="checkbox"></td><td v-else>{{p.confirmation_status==='confirmed'?'已确认':'未确认'}}</td>
           <td v-if="photoEditable"><button  :disabled="busy" @click="movePhoto(p,-1)">↑</button> <button  :disabled="busy" @click="movePhoto(p,1)">↓</button> <button  :disabled="busy" @click="savePhoto(p)">保存</button> <button  :disabled="busy" @click="removePhoto(p)">移除</button></td><td v-else>—</td></tr>
         </tbody></table></div>
-        <div v-if="focusedPhoto" class="photo-lightbox" role="dialog" aria-modal="true" aria-label="照片预览" @click.self="closeOriginal()" @keydown.esc="closeOriginal()"><div><button autofocus @click="closeOriginal()">关闭预览</button><p>{{focusedPhoto.original_name}} · {{focusedPhoto.system_code||'未分类'}}</p><p v-if="originalLoading">正在读取原始照片…</p><a v-if="originalPreview" :href="originalPreview" target="_blank" rel="noopener">以原始像素打开</a><img :src="originalPreview||previewUrls[focusedPhoto.file_id]" :alt="focusedPhoto.original_name"></div></div>
+        <dialog ref="lightbox" v-if="focusedPhoto" class="photo-lightbox" aria-label="照片预览" @click.self="closeOriginal()" @cancel.prevent="closeOriginal()"><div><button autofocus @click="closeOriginal()">关闭预览</button><p>{{focusedPhoto.original_name}} · {{focusedPhoto.system_code||'未分类'}}</p><p v-if="originalLoading">正在读取原始照片…</p><p v-if="originalError" role="alert">{{originalError}}</p><a v-if="originalPreview" :href="originalPreview" target="_blank" rel="noopener">以原始像素打开</a><img :src="originalPreview||previewUrls[focusedPhoto.file_id]" :alt="focusedPhoto.original_name"></div></dialog>
         <div v-if="photoEditable" class="sw-bottom-actions"><button class="primary" :disabled="busy||photoRows.some(dirty)" @click="submitBatch">提交照片审核</button><small>{{photoRows.some(dirty)?'请先保存所有单张编辑，再提交审核。':'所有照片必须完成分类、日期和人工确认。'}}</small></div>
         <div v-if="batch.status==='submitted'&&can('report:review')&&Number(batch.created_by)!==props.userId" class="sw-bottom-actions"><button class="primary" @click="reviewBatch">审核通过照片批次</button><button :disabled="busy" @click="returnBatch">退回整理</button></div><details v-if="batch.reviewHistory?.length"><summary>照片审核历史</summary><div v-for="(h,i) in batch.reviewHistory" :key="i">{{h.occurred_at}} · {{h.actor_name}} · {{({ 'report.photo_batch.submitted':'提交','report.photo_batch.reviewed':'通过','report.photo_batch.returned':'退回'})[h.action]}} · {{typeof h.summary_json==='string'?JSON.parse(h.summary_json).summary:h.summary_json?.summary}}</div></details>
       </div>
@@ -675,9 +689,9 @@ onBeforeUnmount(releasePreviews)
 <label class="wide">收件地址<input v-model="deliveryForm.recipientAddress" required></label></div><div v-show="step===2" data-wizard-step="2" class="wizard-fields"><label>快递公司<input v-model="deliveryForm.courierName"></label>
 <label>快递单号<input v-model="deliveryForm.trackingNo"></label>
 <label class="wide">备注<textarea v-model="deliveryForm.notes" rows="2"></textarea></label><button type="submit" :disabled="busy||!deliveryVersion">保存</button></div></form></template></FormDialog>
-          <div class="sw-list"><article v-for="d in deliveries" :key="d.id"><div><b>{{ d.recipient_organization||d.recipient_name }}</b><small>{{ d.courier_name||d.delivery_method }} · {{ d.tracking_no||'无单号' }}</small><small>{{ d.recipient_address }}</small><small>报告 v{{d.version_no}} · {{d.artifact_id?'签发文件 #'+d.artifact_id:'历史文件未固定'}}</small><button v-if="can('file:read')&&d.file_id" @click="downloadFile(d.file_id,d.original_name)">下载交付原件</button><small v-for="ev in d.events||[]" :key="ev.id">{{ev.from_status||'创建'}} → {{ev.to_status}} · {{ev.actor_name}} · {{ev.created_at}}</small></div><div><span class="sw-pill">{{ ({prepared:'待寄出',dispatched:'已寄出',delivered:'已签收',returned:'退回',cancelled:'已取消'})[d.status] }}</span><button v-if="can('delivery:write')&&['prepared','returned'].includes(d.status)" @click="updateDelivery(d,'dispatched')">登记寄出</button><button v-if="can('delivery:write')&&d.status==='dispatched'" @click="updateDelivery(d,'delivered')">登记签收</button><button v-if="can('delivery:write')&&d.status==='dispatched'" @click="updateDelivery(d,'returned')">登记退回</button><button v-if="can('delivery:write')&&['prepared','returned'].includes(d.status)" @click="updateDelivery(d,'cancelled')">取消交付</button></div></article></div>
+          <div class="sw-list"><article v-for="d in deliveries" :key="d.id"><div><b>{{ d.recipient_organization||d.recipient_name }}</b><small>{{ d.courier_name||deliveryMethods[d.delivery_method]||'未知方式' }} · {{ d.tracking_no||'无单号' }}</small><small>{{ d.recipient_address }}</small><small>报告 v{{d.version_no}} · {{d.artifact_id?'签发文件 #'+d.artifact_id:'历史文件未固定'}}</small><button v-if="can('file:read')&&d.file_id" @click="downloadFile(d.file_id,d.original_name)">下载交付原件</button><small v-for="ev in d.events||[]" :key="ev.id">{{ev.from_status?deliveryLabel(ev.from_status):'创建'}} → {{deliveryLabel(ev.to_status)}} · {{ev.actor_name}} · {{ev.created_at}}</small></div><div><span class="sw-pill">{{ deliveryLabel(d.status) }}</span><button v-if="can('delivery:write')&&['prepared','returned'].includes(d.status)" @click="updateDelivery(d,'dispatched')">登记寄出</button><button v-if="can('delivery:write')&&d.status==='dispatched'" @click="updateDelivery(d,'delivered')">登记签收</button><button v-if="can('delivery:write')&&d.status==='dispatched'" @click="updateDelivery(d,'returned')">登记退回</button><button v-if="can('delivery:write')&&['prepared','returned'].includes(d.status)" @click="updateDelivery(d,'cancelled')">取消交付</button></div></article></div>
         </section>
-        <section class="sw-history"><h4>版本历史</h4><div v-for="v in report.versions||[]" :key="v.version_no">v{{ v.version_no }} · {{v.title_snapshot||'历史标题未记录'}} · {{ v.created_at }} <button @click="viewVersion(v.version_no)">查看快照</button></div><div v-if="historyVersion" class="sw-docx"><h4>历史版本 v{{historyVersion.version_no}}</h4><p>{{historyVersion.title_snapshot||'历史标题未记录'}}</p><pre class="artifact-manifest">{{JSON.stringify(historyVersion.content,null,2)}}</pre><div v-for="f in historyVersion.attachments||[]" :key="f.file_id">{{f.original_name}} <button v-if="can('file:read')" @click="downloadFile(f.file_id,f.original_name)">下载原件</button></div><button @click="historyVersion=null">关闭快照</button></div><h4>生成文件历史</h4><div v-for="a in report.artifacts||[]" :key="a.id">v{{ a.version_no }} / DOCX #{{ a.artifact_revision_no }} · {{ a.original_name }} · {{ a.sha256?.slice(0,16) }} <button v-if="can('file:read')" @click="downloadFile(a.file_id,a.original_name)">下载</button><details v-if="a.generation_manifest"><summary>生成来源记录</summary><pre class="artifact-manifest">{{typeof a.generation_manifest==='string'?JSON.stringify(JSON.parse(a.generation_manifest),null,2):JSON.stringify(a.generation_manifest,null,2)}}</pre></details></div><h4>操作记录</h4><div v-for="e in report.events||[]" :key="e.id">{{ e.from_status||'新建' }} → {{ e.to_status }} · {{ e.actor_name }} · {{ e.created_at }} · {{ e.reason }}</div></section>
+        <section class="sw-history"><h4>版本历史</h4><div v-for="v in report.versions||[]" :key="v.version_no">v{{ v.version_no }} · {{v.title_snapshot||'历史标题未记录'}} · {{ v.created_at }} <button @click="viewVersion(v.version_no)">查看快照</button></div><div v-if="historyVersion" class="sw-docx"><h4>历史版本 v{{historyVersion.version_no}}</h4><p>{{historyVersion.title_snapshot||'历史标题未记录'}}</p><pre class="artifact-manifest">{{JSON.stringify(historyVersion.content,null,2)}}</pre><div v-for="f in historyVersion.attachments||[]" :key="f.file_id">{{f.original_name}} <button v-if="can('file:read')" @click="downloadFile(f.file_id,f.original_name)">下载原件</button></div><button @click="historyVersion=null">关闭快照</button></div><h4>生成文件历史</h4><div v-for="a in report.artifacts||[]" :key="a.id">v{{ a.version_no }} / DOCX #{{ a.artifact_revision_no }} · {{ a.original_name }} · {{ a.sha256?.slice(0,16) }} <button v-if="can('file:read')" @click="downloadFile(a.file_id,a.original_name)">下载</button><details v-if="a.generation_manifest"><summary>生成来源记录</summary><pre class="artifact-manifest">{{typeof a.generation_manifest==='string'?JSON.stringify(JSON.parse(a.generation_manifest),null,2):JSON.stringify(a.generation_manifest,null,2)}}</pre></details></div><h4>操作记录</h4><div v-for="e in report.events||[]" :key="e.id">{{ e.from_status?reportLabel(e.from_status):'新建' }} → {{ reportLabel(e.to_status) }} · {{ e.actor_name }} · {{ e.created_at }} · {{ e.reason }}</div></section>
       </div>
     </div>
   </template>
@@ -686,7 +700,23 @@ onBeforeUnmount(releasePreviews)
 
 <style scoped>
 .service-workflow{display:grid;gap:16px;color:var(--erp-fg-24344b)}.sw-head{display:flex;justify-content:space-between;align-items:flex-start}.sw-head h2{margin:4px 0;font-size:23px}.sw-head p{margin:0;color:var(--erp-fg-7b899b);font-size:12px}.sw-kicker{font-size:10px;letter-spacing:.14em;color:var(--erp-fg-5579bb);font-weight:700}.sw-head button,.sw-tabs button,.sw-list button,.sw-bottom-actions button,.sw-row-actions button,.sw-issue-actions button,.back{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);color:var(--erp-fg-52647b);border-radius:8px;padding:8px 12px;font-size:12px;cursor:pointer}.sw-selects{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:15px;background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:12px}.sw-selects label,.sw-form label{display:grid;gap:6px;color:var(--erp-fg-64748b);font-size:11px}.sw-selects select,.sw-form input,.sw-form select,.sw-form textarea,.sw-photo-meta select,.sw-photo-meta input{width:100%;min-width:0;border:1px solid var(--erp-border-dfe6ef);border-radius:8px;padding:9px;background:var(--erp-bg-fff);color:var(--erp-fg-34465e);font:inherit;font-size:12px}.sw-form select[multiple]{min-height:76px}.sw-tabs{display:flex;gap:8px;border-bottom:1px solid var(--erp-border-e6ebf2);padding-bottom:10px}.sw-tabs button.active{background:var(--erp-bg-edf3ff);border-color:var(--erp-border-c8d7fa);color:var(--erp-fg-315bb3)}.sw-panel{background:var(--erp-bg-fff);border:1px solid var(--erp-border-e6ebf2);border-radius:13px;padding:18px;display:grid;gap:16px}.sw-panel-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.sw-panel-title h3{font-size:16px;margin:4px 0;color:var(--erp-fg-293d59)}.sw-panel-title span,.sw-panel-title small{font-size:11px;color:var(--erp-fg-8290a3)}.sw-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.sw-form .wide{grid-column:1/-1}.sw-form .primary,.primary{background:var(--erp-bg-315fca);color:#fff;border:1px solid var(--erp-border-315fca);border-radius:8px;padding:10px 14px;font-size:12px;cursor:pointer}.sw-list{display:grid;gap:8px}.sw-list article{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:12px;border:1px solid var(--erp-border-edf0f5);border-radius:10px}.sw-list article>div:first-child{display:grid;gap:4px;min-width:0}.sw-list b{font-size:12px}.sw-list small,.sw-list p{font-size:11px;color:var(--erp-fg-8290a3);margin:0;overflow-wrap:anywhere}.sw-list article>div:last-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sw-pill{white-space:nowrap;background:var(--erp-bg-f0f4fa);color:var(--erp-fg-5e6f86);border-radius:20px;padding:5px 9px;font-size:10px}.sw-issue-actions{display:grid;justify-items:end;gap:6px}.sw-resolution{color:var(--erp-fg-367c58)!important}.sw-two{display:grid;grid-template-columns:minmax(260px,.9fr) minmax(0,1.1fr);gap:18px}.sw-empty{padding:35px 15px;text-align:center;border:1px dashed var(--erp-border-d6deea);border-radius:10px;color:var(--erp-fg-8290a3);font-size:12px}.sw-empty.small{padding:18px}.sw-msg{padding:10px 13px;border-radius:8px;font-size:12px}.sw-msg.error{background:var(--erp-bg-fff0ed);color:var(--erp-fg-a33)}.sw-msg.success{background:var(--erp-bg-eaf7ef);color:var(--erp-fg-287449)}.sw-upload-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.sw-upload{display:inline-flex;align-items:center;background:var(--erp-bg-315fca);color:#fff;border-radius:8px;padding:10px 14px;font-size:12px;cursor:pointer}.sw-upload-row small,.sw-bottom-actions small{font-size:11px;color:var(--erp-fg-8290a3)}.sw-photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px}.sw-photo-card{border:1px solid var(--erp-border-e4eaf2);border-radius:10px;overflow:hidden;background:var(--erp-bg-fff)}.sw-photo-table-wrap{overflow:auto;border:1px solid var(--erp-border-e6ebf2);border-radius:10px}.sw-photo-table{width:100%;border-collapse:collapse;background:var(--erp-bg-fff)}.sw-photo-table th,.sw-photo-table td{padding:8px;border-bottom:1px solid var(--erp-border-edf0f5);text-align:left;font-size:11px;white-space:nowrap}.sw-photo-table img{width:88px;height:62px;object-fit:contain;background:var(--erp-bg-f1f4f8)}.sw-photo-table select,.sw-photo-table input:not([type=checkbox]){border:1px solid var(--erp-border-dfe6ef);border-radius:6px;padding:6px;font:inherit;font-size:11px;max-width:210px}.sw-photo-table button{border:1px solid var(--erp-border-dfe6ef);background:var(--erp-bg-fff);border-radius:6px;padding:6px 8px;font-size:10px;color:var(--erp-fg-56677d)}.sw-photo-card>img,.sw-photo-placeholder{width:100%;height:150px;object-fit:contain;background:var(--erp-bg-f1f4f8)}.sw-photo-placeholder{display:grid;place-items:center;color:var(--erp-fg-8794a6);font-size:12px}.sw-photo-meta{display:grid;gap:8px;padding:10px}.sw-photo-meta b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sw-photo-meta label{display:grid;gap:4px;color:var(--erp-fg-7c899a);font-size:10px}.sw-photo-meta .confirm{display:flex;align-items:center;gap:6px}.sw-photo-meta .confirm input{width:auto}.sw-row-actions{display:flex;justify-content:space-between}.sw-row-actions .danger,.sw-bottom-actions .danger{color:var(--erp-fg-b54e4e)}.sw-bottom-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sw-docx{display:grid;gap:12px;padding:16px;border:1px solid var(--erp-border-e3eaf4);border-radius:10px;background:var(--erp-bg-f9fbfe)}.sw-docx h4,.sw-history h4{font-size:13px;margin:0;color:var(--erp-fg-405675)}.sw-batch-checks{display:flex;gap:12px;flex-wrap:wrap}.sw-batch-checks label{font-size:11px;color:var(--erp-fg-607189)}.sw-mode{display:flex;gap:8px;align-items:flex-start;font-size:11px;color:var(--erp-fg-607189)}.sw-mode input{margin-top:2px}.sw-disclaimer{font-size:11px;line-height:1.7;color:var(--erp-fg-987044);background:var(--erp-bg-fff8ed);border:1px solid var(--erp-border-f1e1c8);padding:9px 11px;border-radius:8px}.sw-visit-links{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.sw-visit-links select{max-width:210px;border:1px solid var(--erp-border-dfe6ef);border-radius:7px;padding:6px;font-size:11px;color:var(--erp-fg-56677d)}.sw-visit-links button:disabled{opacity:.45;cursor:not-allowed}.sw-history{display:grid;gap:8px;padding:14px;border-top:1px solid var(--erp-border-edf0f5);font-size:11px;color:var(--erp-fg-7b899a)}.sw-history h4{margin-top:8px}.back{padding:4px 8px;margin-bottom:6px}@media(max-width:767.98px){.service-workflow,.sw-panel,.sw-list{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.sw-two{grid-template-columns:minmax(0,1fr)}.sw-selects{grid-template-columns:minmax(0,1fr)}.sw-form{grid-template-columns:minmax(0,1fr)}.sw-form .wide{grid-column:auto}.sw-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex-wrap:nowrap;min-width:0;max-width:100%}.sw-tabs::-webkit-scrollbar{display:none}.sw-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}.sw-head{flex-direction:column;gap:10px}.sw-head button{width:100%}.sw-list article{align-items:flex-start;flex-direction:column;min-width:0;max-width:100%}.sw-issue-actions{display:flex;justify-items:start;flex-wrap:wrap}.sw-bottom-actions button,.sw-panel-title button{min-height:44px}}
-.photo-filters{display:flex;flex-wrap:wrap;gap:6px}.photo-filters button{background:var(--erp-bg-fff);border:1px solid var(--erp-border-dfe6ef);border-radius:7px;padding:7px 10px;font-size:12px}.photo-filters button.active{background:var(--erp-bg-ecf2ff);border-color:var(--erp-border-86a3e8);color:var(--erp-fg-315fca)}.sw-photo-card.picked{outline:2px solid var(--erp-border-5680cf)}.photo-select{display:flex;align-items:center;gap:5px;padding:7px;font-size:12px}.photo-zoom{cursor:zoom-in}.photo-lightbox{position:fixed;inset:0;z-index:100;background:#152033d9;display:grid;place-items:center;padding:20px}.photo-lightbox>div{background:var(--erp-bg-fff);padding:14px;border-radius:10px;max-width:95vw;max-height:95vh}.photo-lightbox img{display:block;max-width:90vw;max-height:75vh;object-fit:contain}
+.photo-filters{display:flex;flex-wrap:wrap;gap:6px}.photo-filters button{background:var(--erp-bg-fff);border:1px solid var(--erp-border-dfe6ef);border-radius:7px;padding:7px 10px;font-size:12px}.photo-filters button.active{background:var(--erp-bg-ecf2ff);border-color:var(--erp-border-86a3e8);color:var(--erp-fg-315fca)}.sw-photo-card.picked{outline:2px solid var(--erp-border-5680cf)}.photo-select{display:flex;align-items:center;gap:5px;padding:7px;font-size:12px}.photo-zoom{cursor:zoom-in}.photo-lightbox{padding:0;border:0;border-radius:16px;color:var(--erp-text);background:var(--erp-surface);overflow:auto;overflow-wrap:anywhere}
+.photo-lightbox::backdrop{background:var(--erp-text);opacity:.45}
+.photo-lightbox a{color:var(--erp-accent)}
+.photo-zoom:focus-visible{outline:2px solid var(--erp-focus);outline-offset:2px}
+.service-workflow :where(button,select,input:not([type=checkbox],[type=radio],[type=file]),textarea){color:var(--erp-text);background-color:var(--erp-surface)}
+@media(max-width:767.98px){
+ .service-workflow :is(button,select,input:not([type=checkbox],[type=radio],[type=file]),textarea,.sw-upload,.photo-select,.confirm,.sw-mode,.sw-batch-checks label,.photo-zoom,.photo-lightbox a){min-height:44px;min-width:44px}
+ .sw-batch-checks label,.photo-lightbox a{display:inline-flex;align-items:center}
+ .sw-photo-table input[type=checkbox]{margin:0;width:44px;height:44px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .service-workflow button{transition:background-color 100ms,border-color 100ms}
+ .sw-tabs button{transition:background-color 160ms,border-color 160ms}
+ .photo-lightbox[open]{animation:preview-in 200ms ease-out}
+}
+@keyframes preview-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.photo-lightbox>div{background:var(--erp-bg-fff);padding:14px;border-radius:10px;max-width:95vw;max-height:95vh}.photo-lightbox img{display:block;max-width:90vw;max-height:75vh;object-fit:contain}
 .artifact-manifest{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;font-size:11px}
 .sw-pill[data-severity],.sw-pill[data-status]{display:inline-block;font-size:.75rem;padding:3px 8px;color:var(--erp-muted);background:var(--erp-subtle)}
 .sw-pill[data-severity="medium"],.sw-pill[data-status="open"]{color:var(--erp-warning);background:var(--erp-warning-soft)}

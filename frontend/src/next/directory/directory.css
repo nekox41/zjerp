@@ -19,7 +19,7 @@
 .archive-more summary::-webkit-details-marker{display:none}
 .archive-more summary::after {content:'▾';margin-left:6px}
 .archive-more[open] summary::after{transform:rotate(180deg)}
-.archive-more-menu {position:absolute;top:calc(100% + 4px);right:0;z-index:5;display:grid;gap:6px;padding:8px;background:var(--erp-surface);border:1px solid var(--erp-border);border-radius:var(--erp-radius-card);box-shadow:0 8px 22px #101a3024;min-width:190px;max-width:calc(100vw - 32px)}
+.archive-more-menu {position:absolute;top:calc(100% + 4px);right:0;z-index:5;display:grid;gap:6px;padding:8px;background:var(--erp-surface);border:1px solid var(--erp-border);border-radius:var(--erp-radius-card);box-shadow:0 8px 22px color-mix(in srgb,var(--erp-text) 14%,transparent);min-width:190px;max-width:calc(100vw - 32px)}
 .archive-more-menu button {justify-content:flex-start;text-align:left;white-space:normal}
 :root[data-erp-theme] .archive-directory :is(.archive-name,.archive-card-name) {padding:0;border:0;border-radius:4px;color:var(--erp-accent);background:transparent;text-align:left;font:inherit;font-weight:650;line-height:1.4;overflow-wrap:anywhere;min-width:0;max-width:100%;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
 :root[data-erp-theme] .archive-directory :is(.archive-name,.archive-card-name):hover {text-decoration-color:currentColor;transform:none}
@@ -31,7 +31,7 @@
 .archive-directory .archive-card-record .m-card-kv b {font-size:13px}
 .archive-directory .archive-card-record .m-card-grid {background:transparent;padding:0;border-radius:0}
 .archive-directory .archive-card-record .m-card-actions {padding-top:6px}
-dialog.erp-dialog:has(.archive-detail-content) .archive-detail-content {min-width:0}
+dialog.erp-dialog:has(.archive-detail-content) .archive-detail-content {min-width:0;font-variant-numeric:tabular-nums}
 .archive-detail-content :is(.employee-fields,.partner-fields,.contract-fields) {grid-template-columns:repeat(2,minmax(0,1fr))}
 .archive-detail-content :is(dd,.employee-document span,.partner-contract-main,.contract-project-row span) {overflow-wrap:anywhere;min-width:0}
 .archive-detail-content :is(.employee-detail,.partner-detail,.contract-detail,.customer-detail){padding:var(--erp-space-4)}
@@ -65,7 +65,7 @@ dialog.erp-dialog:has(.archive-detail-content) .archive-detail-content {min-widt
  .archive-filters {flex:1;min-width:0;overflow-x:auto;flex-wrap:nowrap}
  .archive-secondary {flex:none;align-items:flex-start}
  dialog.erp-dialog:has(.archive-detail-content) .erp-dialog-layout {align-items:stretch}
- :root[data-erp-theme] dialog.erp-dialog:has(.archive-detail-content) .erp-dialog-panel{max-height:100dvh;height:100dvh;border-radius:0}
+ :root[data-erp-theme] dialog.erp-dialog:has(.archive-detail-content) .erp-dialog-panel{max-height:100%;height:100%;border-radius:0}
  dialog.erp-dialog:has(.archive-detail-content) .erp-sheet-handle{display:none}
  .archive-directory .archive-card-record {padding:10px;gap:6px}
  .archive-directory .archive-card-record .m-card-grid {gap:4px 8px}
@@ -114,3 +114,14 @@ dialog.erp-dialog:has(.archive-detail-content) .archive-detail-content {min-widt
 .archive-customer-fields dt {color:var(--erp-muted);font-size:var(--erp-type-meta);margin-bottom:5px}
 .archive-customer-fields dd {margin:0;overflow-wrap:anywhere;font-size:var(--erp-type-body);white-space:pre-wrap}
 @media(max-width:767.98px){.archive-customer-fields{grid-template-columns:1fr;gap:12px}}
+
+dialog.erp-dialog.side:has(.archive-detail-content) {
+  --erp-motion-exit:var(--erp-motion-menu);
+}
+@media(max-width:767.98px) {
+  :root[data-erp-theme] .archive-directory :is(button,summary,select,.archive-search input),
+  :root[data-erp-theme] dialog.erp-dialog:has(.archive-detail-content) :is(button,select,input:not([type=hidden],[type=radio],[type=checkbox],[type=file])) {
+    min-height:44px;
+    min-width:44px;
+  }
+}

@@ -1,0 +1,124 @@
+name: ERP Next CI Tests
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: erp-next-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend Tests (PostgreSQL 17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: runner
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: backend/erp-next/pom.xml
+      - name: Ensure PostgreSQL test role matches runner user
+        run: |
+          CURRENT_USER="$(whoami)"
+          echo "Runner user: $CURRENT_USER"
+          if [ "$CURRENT_USER" != "runner" ]; then
+            PGUSER=runner psql -h 127.0.0.1 -p 5432 -d postgres -v ON_ERROR_STOP=1 -v testuser="$CURRENT_USER" <<'SQL'
+          SELECT format('CREATE ROLE %I SUPERUSER LOGIN', :'testuser')
+          WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'testuser')
+          \gexec
+          SQL
+          fi
+      - name: Run Maven tests against PostgreSQL 17
+        env:
+          ERP_TEST_PG_PORT: "5432"
+        run: mvn -B -ntp -f backend/erp-next/pom.xml test
+      - name: Upload Surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-surefire-reports
+          path: backend/erp-next/target/surefire-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend-tests:
+    name: Frontend Build, Unit & Playwright Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies & build production bundle
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:prod
+      - name: Run Node unit tests
+        working-directory: frontend
+        run: node --test tests/*.test.js tests/*.test.mjs
+      - name: Setup Playwright & Chrome
+        run: |
+          mkdir -p /tmp/pw
+          npm install --no-save --prefix /tmp/pw playwright
+          if [ -x /usr/bin/google-chrome ]; then
+            echo "CHROMIUM_PATH=/usr/bin/google-chrome" >> "$GITHUB_ENV"
+            /usr/bin/google-chrome --version
+          else
+            /tmp/pw/node_modules/.bin/playwright install chrome --with-deps
+            echo "CHROMIUM_PATH=$(command -v google-chrome || command -v google-chrome-stable)" >> "$GITHUB_ENV"
+          fi
+      - name: Run all Playwright browser regression suites
+        working-directory: frontend
+        env:
+          NODE_PATH: /tmp/pw/node_modules
+        run: |
+          set -e
+          count=0
+          for suite in tests/*-browser.cjs; do
+            echo "=== Running $suite ==="
+            node "$suite"
+            count=$((count + 1))
+          done
+          echo "All $count Playwright browser suites passed."
+
+  static-checks:
+    name: Script & Patch Hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release scripts
+        run: |
+          bash -n scripts/release-preview/deploy.sh scripts/erp-next-package-preview.sh
+          python3 -m py_compile scripts/release-preview/preview-deploy.py

@@ -1,7 +1,7 @@
 <script setup>
 import ModalDialog from './ModalDialog.vue'
 import SearchSelect from './SearchSelect.vue'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { stripPrefix, printedPhone, validPhone } from './maintenance-card.js'
 import { api } from './api'
 
@@ -26,15 +26,32 @@ const search = ref('')
 const visibleContacts = computed(()=>props.contacts.filter(c=>(c.name+' '+c.phone).includes(search.value.trim())))
 const activeContacts = computed(() => props.contacts.filter(c => c.active))
 
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+watch([activeContacts, () => props.modelValue], ([rows], [previous]) => {
+ const selected = activeContacts.value.find(c => String(c.id) === String(selectedContactId.value))
+ if (selected ? stripPrefix(selected.phone) !== stripPrefix(props.modelValue) : rows !== previous) selectedContactId.value = ''
+})
+function closeManager() {
+ managing.value = false
+ search.value = ''
+ resetContactForm()
+}
+function handleEnter(event) {
+ if (event.isComposing || event.keyCode === 229 || event.target.type === 'checkbox') return
+ event.preventDefault()
+ if (!event.repeat) void saveContact()
+}
 function pickContact() {
+ if (props.disabled) return
  const found = activeContacts.value.find(c => String(c.id) === String(selectedContactId.value))
- if (found) emit('update:modelValue', found.phone)
+ if (found) emit('update:modelValue', stripPrefix(found.phone))
 }
 
 function useManagerPhone() {
  if (!props.managerPhone || props.disabled) return
  selectedContactId.value = ''
- emit('update:modelValue', props.managerPhone)
+ emit('update:modelValue', stripPrefix(props.managerPhone))
 }
 
 function resetContactForm() {
@@ -48,7 +65,7 @@ function editContact(c) {
 }
 
 async function saveContact() {
- if (saving.value) return
+ if (saving.value || props.disabled || !props.canWrite) return
  const name = contactForm.value.name.trim()
  const phone = contactForm.value.phone.trim()
  if (!name || !validPhone(phone)) {
@@ -62,17 +79,18 @@ async function saveContact() {
    method: contactForm.value.id ? 'PUT' : 'POST',
    body: JSON.stringify({ name, phone, active: !!contactForm.value.active })
   })
+  if (disposed) return
   resetContactForm()
   emit('contacts-changed')
   if (saved?.active && saved?.phone) {
    selectedContactId.value = String(saved.id)
-   emit('update:modelValue', saved.phone)
-   managing.value = false
+   emit('update:modelValue', stripPrefix(saved.phone))
+   closeManager()
   }
  } catch (e) {
-  contactError.value = e.message
+  if (!disposed) contactError.value = '联系人保存失败。'+e.message
  } finally {
-  saving.value = false
+  if (!disposed) saving.value = false
  }
 }
 </script>
@@ -113,14 +131,14 @@ async function saveContact() {
   </label>
 
   <small role="status" v-if="modelValue">{{ validPhone(modelValue) ? (original?'登记电话：'+stripPrefix(modelValue):'将打印：'+printedPhone(modelValue)) : '请输入有效的手机号、座机或分机，如 0371-12345678 转 123' }}</small>
-  <ModalDialog v-if="managing && canWrite" side title="管理当地联系人" :busy="saving" @close="managing=false">
+  <ModalDialog v-if="managing && canWrite" side title="管理当地联系人" :busy="saving" @close="closeManager">
   <div class="phone-contact-drawer">
    <div class="phone-contact-head">
     <b>当地联系人资源库</b>
     <small>新增后会自动填入当前联系电话</small>
    </div>
    <p v-if="contactError" class="phone-contact-err" role="alert">{{ contactError }}</p>
-   <div class="phone-contact-form">
+   <div class="phone-contact-form" @keydown.enter.stop="handleEnter">
     <label>联系人姓名<input v-model="contactForm.name" maxlength="100" placeholder="联系人姓名" :disabled="saving"></label>
     <label>联系电话<input type="tel" v-model="contactForm.phone" maxlength="50" placeholder="联系电话" :disabled="saving"></label>
     <label v-if="contactForm.id" class="phone-contact-active">
@@ -137,7 +155,7 @@ async function saveContact() {
      <button type="button" class="secondary-button phone-mini-btn" :disabled="saving" @click="editContact(c)">编辑</button>
     </div>
    </div>
-   <small v-else>暂无匹配的联系人</small>
+   <small v-else>{{search?'未找到联系人，请调整姓名或电话。':'暂无联系人，可在上方新增。'}}</small>
   </div>
   </ModalDialog>
  </div>
@@ -173,9 +191,11 @@ async function saveContact() {
 .phone-mini-btn{padding:4px 9px;font-size:11px;border-radius:7px}
 .phone-contact-drawer{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
 .phone-contact-form label{min-width:0;max-width:100%}
-.phone-mini-btn{flex-shrink:0}
+.phone-mini-btn{flex-shrink:0;min-height:32px}
+.phone-picker,.phone-contact-drawer,.phone-picker input,.phone-contact-drawer input{font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:no-preference){.phone-contact-item{transition:border-color var(--erp-motion-fast)}.phone-contact-item:focus-within{border-color:var(--erp-accent)}}
 @media(max-width:767.98px){
- .phone-contact-drawer button,.phone-contact-active{min-height:44px}
+ .phone-contact-drawer input:not([type=checkbox]),.phone-source-row input,.phone-contact-drawer button,.phone-contact-active{min-height:44px}
  .phone-source-row,.phone-input-wrap{flex-direction:column;align-items:stretch}
  .phone-source-row .phone-quick-btn{max-width:100%}
  .phone-prefix{border-right:0;border-bottom:1px solid var(--erp-border)}

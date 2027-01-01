@@ -13,34 +13,53 @@ const sizePreset = ref('mini') // 'mini' (36x20mm) | 'standard' (46x24mm)
 const copies = reactive({})
 const svgMap = ref({})
 
+const generating = ref(false)
+const printing = ref(false)
+const error = ref('')
+const retry = ref(0)
 watch(
-  () => props.items,
-  async (list) => {
+  [() => props.items, retry],
+  async ([list], previous, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
+    generating.value = true
+    svgMap.value = {}
+    error.value = ''
     const nextSvg = {}
-    for (const item of list) {
-      if (!copies[item.id]) {
-        copies[item.id] = 1
-      }
-      const url = item.qrUrl || `${window.location.origin}/e/${item.qrToken}`
-      nextSvg[item.id] = await QRCode.toString(url, {
-        type: 'svg',
-        errorCorrectionLevel: 'M',
-        margin: 2,
-        color: {
-          dark: '#000000',
-          light: '#ffffff'
+    try {
+      if (!list.length) throw new Error()
+      for (const item of list) {
+        copies[item.id] ??= 1
+        if (!item.qrUrl?.trim() && !item.qrToken?.trim()) {
+          error.value = '设备 ' + item.equipmentCode + ' 缺少二维码地址，请核对设备资料'
+          return
         }
-      })
+        const url = item.qrUrl?.trim() || window.location.origin + '/e/' + item.qrToken.trim()
+        nextSvg[item.id] = await QRCode.toString(url, {
+          type: 'svg', errorCorrectionLevel: 'M', margin: 2
+        })
+        if (!active) return
+      }
+      svgMap.value = nextSvg
+    } catch {
+      if (active) error.value = list.length ? '二维码生成失败，请重试' : '请先选择设备'
+    } finally {
+      if (active) generating.value = false
     }
-    svgMap.value = nextSvg
   },
-  { immediate: true }
+  { immediate: true, deep: true }
 )
+
+function normalizeCount(value) {
+  return Math.max(1, Math.min(20, Math.trunc(Number(value)) || 1))
+}
+const ready = computed(() => !generating.value && props.items.length > 0 &&
+  props.items.every(item => !!svgMap.value[item.id]))
 
 const stickers = computed(() => {
   const result = []
   for (const item of props.items) {
-    const count = Math.max(1, Math.min(20, Number(copies[item.id]) || 1))
+    const count = normalizeCount(copies[item.id])
     for (let i = 0; i < count; i++) {
       result.push({
         key: `${item.id}-${i}`,
@@ -61,11 +80,21 @@ function setAllCopies(val) {
 }
 
 function triggerPrint() {
+  if (!ready.value || printing.value) return
+  printing.value = true
+  error.value = ''
   document.body.classList.add('eq-printing-active')
-  window.print()
+  try {
+    window.print()
+  } catch {
+    error.value = '无法启动打印，请检查浏览器打印权限后重试'
+  } finally {
+    handleAfterPrint()
+  }
 }
 
 function handleAfterPrint() {
+  printing.value = false
   document.body.classList.remove('eq-printing-active')
 }
 
@@ -77,7 +106,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ModalDialog title="打印二维码标签（A4 裁切）" wide @close="emit('close')">
+  <ModalDialog title="打印二维码标签（A4 裁切）" wide :busy="printing" @close="emit('close')">
     <div class="eq-print-modal-body">
       <div class="eq-print-tip" role="note">
         <span>⚠</span>
@@ -122,7 +151,7 @@ onBeforeUnmount(() => {
           </span>
           <label class="eq-copy-input">
             份数
-            <input v-model.number="copies[item.id]" type="number" min="1" max="20">
+            <input v-model.number="copies[item.id]" type="number" min="1" max="20" @change="copies[item.id] = normalizeCount($event.target.value)">
           </label>
         </div>
       </div>
@@ -145,8 +174,10 @@ onBeforeUnmount(() => {
 
     <template #footer>
       <footer class="eq-modal-footer">
-        <button type="button" class="secondary-button" @click="emit('close')">关闭</button>
-        <button type="button" class="primary-button" @click="triggerPrint">🖨 打印 A4 标签（{{ stickers.length }} 张）</button>
+        <span v-if="error" role="alert">{{ error }} <button v-if="!ready" type="button" @click="retry++">重试</button></span>
+        <span v-else-if="generating" role="status">正在生成二维码…</span>
+        <button type="button" class="secondary-button" :disabled="printing" @click="emit('close')">关闭</button>
+        <button type="button" class="primary-button" :disabled="!ready || printing" @click="triggerPrint">🖨 打印 A4 标签（{{ stickers.length }} 张）</button>
       </footer>
     </template>
   </ModalDialog>
@@ -168,6 +199,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .eq-print-modal-body {
+  font-variant-numeric: tabular-nums;
+  grid-template-columns: minmax(0, 1fr);
   padding: 18px 24px;
   display: grid;
   gap: 16px;
@@ -179,9 +212,9 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px 14px;
   border-radius: 10px;
-  background: var(--erp-bg-fff8ed);
-  border: 1px solid var(--erp-border-f1e1c8);
-  color: var(--erp-fg-987044);
+  background: var(--erp-warning-soft);
+  border: 1px solid var(--erp-warning);
+  color: var(--erp-warning);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -245,7 +278,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--erp-bg-f8f9fb);
+  background: var(--erp-subtle);
   border: 1px solid var(--erp-border);
 }
 
@@ -294,7 +327,8 @@ onBeforeUnmount(() => {
 }
 
 .eq-preview-paper {
-  background: #ffffff;
+  color-scheme: light;
+  background: Canvas;
   border: 1px solid var(--erp-border);
   border-radius: 12px;
   padding: 16px;
@@ -303,7 +337,12 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 
+.eq-modal-footer [role=alert] { color: var(--erp-danger); flex-basis: 100%; }
+.eq-copy-label { min-width: 0; overflow-wrap: anywhere; flex-wrap: wrap; }
+.eq-copy-input { flex-shrink: 0; }
+.eq-copy-input input { background: var(--erp-surface); color: var(--erp-text); border-color: var(--erp-control-border); font-variant-numeric: tabular-nums; }
 .eq-modal-footer {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -313,7 +352,8 @@ onBeforeUnmount(() => {
   background: var(--erp-surface);
 }
 
-@media (max-width: 767.98px) {
+@media (max-width: 768px) {
+  .eq-print-modal-body :is(input,button), .eq-modal-footer button { min-height: 44px; min-width: 44px; }
   .eq-print-modal-body {
     padding: 16px;
   }
@@ -343,6 +383,7 @@ onBeforeUnmount(() => {
 
 <style>
 .eq-print-sheet {
+  color-scheme: light;
   display: none;
 }
 
@@ -351,7 +392,7 @@ onBeforeUnmount(() => {
   gap: 2mm;
   align-content: start;
   justify-content: start;
-  background: #ffffff;
+  background: Canvas;
 }
 
 .eq-sticker-grid.mini {
@@ -366,9 +407,9 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  background: #ffffff;
-  color: #000000;
-  border: 0.25mm dashed #cbd5e1;
+  background: Canvas;
+  color: CanvasText;
+  border: 0.25mm dashed color-mix(in srgb, CanvasText 25%, Canvas);
   overflow: hidden;
   break-inside: avoid;
   page-break-inside: avoid;
@@ -392,7 +433,7 @@ onBeforeUnmount(() => {
 
 .eq-sticker-qr {
   flex: 0 0 auto;
-  background: #ffffff;
+  background: Canvas;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -421,10 +462,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   justify-content: center;
   gap: 0.8mm;
-  color: #000000;
+  color: CanvasText;
 }
 
 .eq-sticker-code {
+  font-variant-numeric: tabular-nums;
   font-weight: 800;
   line-height: 1.1;
   letter-spacing: -0.02em;
@@ -467,14 +509,15 @@ onBeforeUnmount(() => {
   }
 
   body.eq-printing-active {
+    color-scheme: light;
     margin: 0 !important;
     padding: 0 !important;
-    background: #ffffff !important;
+    background: Canvas !important;
   }
 
   body.eq-printing-active > .eq-print-sheet {
     display: block !important;
-    background: #ffffff !important;
+    background: Canvas !important;
   }
 }
 </style>

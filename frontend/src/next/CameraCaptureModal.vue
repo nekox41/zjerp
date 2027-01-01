@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
 const props = defineProps({
   label: { type: String, required: true },
@@ -18,11 +18,13 @@ const capturing = ref(false)
 const shots = ref([]) // { id, file, url }
 const previewShot = ref(null)
 const confirmCancel = ref(false)
+const switchToSystem = ref(false)
 
 let stream = null
 let startingToken = 0
 let shotSeq = 0
 let flashTimer = null
+let flashFrame = null
 let cleaned = false
 let previousFocus = null
 
@@ -31,14 +33,27 @@ const atLimit = computed(() => shots.value.length >= limit.value)
 const canCapture = computed(() => status.value === 'live' && !capturing.value && !atLimit.value)
 const countText = computed(() => `已拍 ${shots.value.length} / ${limit.value} 张`)
 
+const overlayOpen = computed(() => !!previewShot.value || confirmCancel.value)
+let returnFocus
+watch(overlayOpen, async open => {
+  if (open) returnFocus = document.activeElement
+  await nextTick()
+  if (cleaned) return
+  if (open) dialog.value?.querySelector('.ccm-preview button, .ccm-confirm button')?.focus()
+  else if (returnFocus?.isConnected) returnFocus.focus()
+  else dialog.value?.querySelector('.ccm-icon-btn')?.focus()
+})
+
+function stopTracks(media) {
+  for (const track of media.getTracks()) {
+    try { if (track.readyState !== 'ended') track.stop() } catch {}
+  }
+}
+
 function stopStream() {
   startingToken++
   if (stream) {
-    try {
-      for (const track of stream.getTracks()) {
-        if (track.readyState !== 'ended') track.stop()
-      }
-    } catch {}
+    stopTracks(stream)
     stream = null
   }
   if (video.value) {
@@ -56,6 +71,7 @@ function revokeAllUrls() {
 
 function cleanupResources(revoke = true) {
   stopStream()
+  cancelAnimationFrame(flashFrame)
   if (flashTimer) {
     clearTimeout(flashTimer)
     flashTimer = null
@@ -109,19 +125,26 @@ async function startCamera() {
       audio: false
     })
     if (cleaned || token !== startingToken) {
-      for (const track of media.getTracks()) track.stop()
+      stopTracks(media)
       return
     }
     stream = media
-    await nextTick()
-    if (cleaned || token !== startingToken) {
+    const interrupted = () => {
+      if (cleaned || token !== startingToken) return
       stopStream()
-      return
+      status.value = 'error'
+      errorMessage.value = '摄像头连接已中断，请重试。'
     }
-    if (video.value) {
-      video.value.srcObject = media
-      try { await video.value.play() } catch {}
+    for (const track of media.getVideoTracks()) {
+      track.addEventListener('ended', interrupted, { once: true })
+      if (track.readyState === 'ended') return interrupted()
     }
+    await nextTick()
+    if (cleaned || token !== startingToken) return
+    if (!video.value) return interrupted()
+    video.value.srcObject = media
+    await video.value.play()
+    if (cleaned || token !== startingToken) return
     status.value = 'live'
   } catch (err) {
     if (cleaned || token !== startingToken) return
@@ -141,9 +164,10 @@ function triggerFlash() {
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
   flash.value = false
   if (flashTimer) clearTimeout(flashTimer)
-  requestAnimationFrame(() => {
+  cancelAnimationFrame(flashFrame)
+  flashFrame = requestAnimationFrame(() => {
     flash.value = true
-    flashTimer = setTimeout(() => { flash.value = false }, 140)
+    flashTimer = setTimeout(() => { flash.value = false }, 100)
   })
 }
 
@@ -171,6 +195,7 @@ async function takePhoto() {
   const vh = video.value.videoHeight
   if (!vw || !vh) return
 
+  errorMessage.value = ''
   capturing.value = true
   try {
     const maxEdge = 2048
@@ -181,7 +206,7 @@ async function takePhoto() {
     canvas.width = tw
     canvas.height = th
     const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    if (!ctx) throw new Error('无法生成照片，请重试。')
     ctx.drawImage(video.value, 0, 0, tw, th)
     const blob = await canvasToJpegBlob(canvas)
     if (cleaned || atLimit.value) return
@@ -193,6 +218,7 @@ async function takePhoto() {
     shots.value = [...shots.value, { id: `${Date.now()}-${shotSeq}`, file, url }]
     triggerFlash()
   } catch (err) {
+    if (cleaned || status.value !== 'live') return
     errorMessage.value = err?.message || '拍照失败，请重试。'
   } finally {
     capturing.value = false
@@ -217,6 +243,7 @@ function finish() {
 }
 
 function requestClose() {
+  switchToSystem.value = false
   if (previewShot.value) {
     previewShot.value = null
     return
@@ -240,6 +267,11 @@ function forceClose() {
 }
 
 function useSystemCamera() {
+  if (shots.value.length && !confirmCancel.value) {
+    switchToSystem.value = true
+    confirmCancel.value = true
+    return
+  }
   // Emit synchronously inside the click handler so iOS Safari keeps user activation for <input type="file">.
   cleaned = true
   cleanupResources(true)
@@ -280,10 +312,11 @@ onBeforeUnmount(() => {
       ref="dialog"
       class="ccm-dialog"
       :aria-label="'拍摄' + label"
+      @keydown.esc.stop.prevent="requestClose"
       @cancel.self.prevent="requestClose"
     >
       <div class="ccm-shell">
-        <header class="ccm-topbar">
+        <header class="ccm-topbar" :inert="overlayOpen">
           <button type="button" class="ccm-icon-btn" aria-label="取消拍摄" @click="requestClose">
             <span aria-hidden="true">取消</span>
           </button>
@@ -306,7 +339,7 @@ onBeforeUnmount(() => {
           </button>
         </header>
 
-        <main class="ccm-stage">
+        <main class="ccm-stage" :inert="overlayOpen">
           <video
             v-show="status !== 'error'"
             ref="video"
@@ -329,16 +362,17 @@ onBeforeUnmount(() => {
             <div class="ccm-error-actions">
               <button type="button" class="ccm-btn ccm-btn--primary" @click="startCamera">重试打开相机</button>
               <button type="button" class="ccm-btn ccm-btn--secondary" @click="useSystemCamera">改用系统相机拍照</button>
-              <button type="button" class="ccm-btn ccm-btn--ghost" @click="forceClose">关闭</button>
+              <button type="button" class="ccm-btn ccm-btn--ghost" @click="requestClose">关闭</button>
             </div>
           </div>
 
-          <div v-if="atLimit && status === 'live'" class="ccm-limit-banner" role="status">
+          <div v-if="errorMessage && status === 'live'" class="ccm-limit-banner" role="alert">{{ errorMessage }}</div>
+          <div v-else-if="atLimit && status === 'live'" class="ccm-limit-banner" role="status">
             已达本次拍摄上限（{{ limit }} 张），可删除照片后继续拍摄或点击完成。
           </div>
         </main>
 
-        <footer class="ccm-footer">
+        <footer class="ccm-footer" :inert="overlayOpen">
           <div v-if="shots.length" class="ccm-strip" aria-label="已拍摄照片">
             <div v-for="(shot, i) in shots" :key="shot.id" class="ccm-thumb-wrap">
               <button
@@ -364,6 +398,7 @@ onBeforeUnmount(() => {
                 v-if="status === 'live'"
                 type="button"
                 class="ccm-fallback-link"
+                :disabled="capturing"
                 @click="useSystemCamera"
               >系统相机</button>
             </div>
@@ -382,7 +417,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="ccm-done-btn"
-                :disabled="!shots.length"
+                :disabled="!shots.length || capturing"
                 @click="finish"
               >完成（{{ shots.length }}）</button>
             </div>
@@ -407,7 +442,7 @@ onBeforeUnmount(() => {
             <p>照片仅保存在当前页面内存中，退出后不会保留且不会写入手机相册。</p>
             <div class="ccm-confirm-actions">
               <button type="button" class="ccm-btn ccm-btn--secondary" @click="confirmCancel = false">继续拍摄</button>
-              <button type="button" class="ccm-btn ccm-btn--danger" @click="forceClose">确认放弃</button>
+              <button type="button" class="ccm-btn ccm-btn--danger" @click="switchToSystem ? useSystemCamera() : forceClose()">{{ switchToSystem ? '放弃并切换' : '确认放弃' }}</button>
             </div>
           </div>
         </div>
@@ -418,6 +453,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ccm-dialog {
+  font-variant-numeric: tabular-nums;
   margin: 0;
   padding: 0;
   border: 0;
@@ -427,8 +463,8 @@ onBeforeUnmount(() => {
   height: 100dvh;
   max-height: 100vh;
   max-height: 100dvh;
-  background: #0b1018;
-  color: #f4f7fb;
+  background: var(--erp-surface);
+  color: var(--erp-text);
   overflow: hidden;
   inset: 0;
 }
@@ -453,8 +489,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: calc(10px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 10px calc(12px + env(safe-area-inset-left, 0px));
-  background: #0b1018;
-  border-bottom: 1px solid #222c3c;
+  background: var(--erp-surface);
+  border-bottom: 1px solid var(--erp-border);
   flex-shrink: 0;
   z-index: 2;
 }
@@ -474,7 +510,7 @@ onBeforeUnmount(() => {
 }
 .ccm-count {
   font-size: 0.78rem;
-  color: #b7c6db;
+  color: var(--erp-muted);
   font-variant-numeric: tabular-nums;
 }
 .ccm-icon-btn {
@@ -484,10 +520,10 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid #35445a;
+  border: 1px solid var(--erp-control-border);
   border-radius: 10px;
-  background: #172030;
-  color: #f4f7fb;
+  background: var(--erp-subtle);
+  color: var(--erp-text);
   font-size: 0.9rem;
   cursor: pointer;
 }
@@ -502,7 +538,7 @@ onBeforeUnmount(() => {
 .ccm-fallback-link:focus-visible,
 .ccm-thumb:focus-visible,
 .ccm-thumb-del:focus-visible {
-  outline: 2px solid #a6bfff;
+  outline: 2px solid var(--erp-focus);
   outline-offset: 2px;
 }
 .ccm-icon-btn svg {
@@ -535,7 +571,7 @@ onBeforeUnmount(() => {
   background: #ffffff;
   opacity: 0;
   pointer-events: none;
-  animation: ccm-flash 140ms ease-out;
+  animation: ccm-flash var(--erp-motion-fast) ease-out;
 }
 @keyframes ccm-flash {
   0% { opacity: 0.65; }
@@ -551,14 +587,14 @@ onBeforeUnmount(() => {
   gap: 16px;
   padding: 24px;
   text-align: center;
-  background: #0b1018;
-  color: #f4f7fb;
+  background: var(--erp-surface);
+  color: var(--erp-text);
 }
 .ccm-spinner {
   width: 30px;
   height: 30px;
-  border: 3px solid #334357;
-  border-top-color: #a6bfff;
+  border: 3px solid var(--erp-border);
+  border-top-color: var(--erp-accent);
   border-radius: 50%;
   animation: ccm-spin 0.8s linear infinite;
 }
@@ -570,7 +606,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 0.95rem;
   line-height: 1.6;
-  color: #f4f7fb;
+  color: var(--erp-text);
 }
 .ccm-error-actions {
   display: grid;
@@ -584,43 +620,44 @@ onBeforeUnmount(() => {
   right: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: #402e23;
-  border: 1px solid #f6be8d;
-  color: #ffe3c8;
+  background: var(--erp-warning-soft);
+  border: 1px solid var(--erp-warning);
+  color: var(--erp-warning);
   font-size: 0.85rem;
   line-height: 1.45;
   text-align: center;
 }
 .ccm-footer {
+  grid-template-columns: minmax(0, 1fr);
   flex-shrink: 0;
   display: grid;
   gap: 12px;
   padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
-  background: #0b1018;
-  border-top: 1px solid #222c3c;
+  background: var(--erp-surface);
+  border-top: 1px solid var(--erp-border);
 }
 .ccm-strip {
   display: flex;
   align-items: center;
   gap: 10px;
   overflow-x: auto;
-  padding: 4px 2px;
+  padding: 4px;
   scrollbar-width: thin;
 }
 .ccm-thumb-wrap {
-  position: relative;
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
-  width: 60px;
   height: 60px;
 }
 .ccm-thumb {
   width: 60px;
   height: 60px;
   padding: 0;
-  border: 1.5px solid #4f627d;
+  border: 1.5px solid var(--erp-control-border);
   border-radius: 10px;
   overflow: hidden;
-  background: #172030;
+  background: var(--erp-subtle);
   cursor: pointer;
 }
 .ccm-thumb img {
@@ -630,15 +667,12 @@ onBeforeUnmount(() => {
   display: block;
 }
 .ccm-thumb-del {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  width: 24px;
-  height: 24px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
-  border: 1px solid #0b1018;
-  background: #b52d32;
-  color: #ffffff;
+  border: 1px solid var(--erp-danger);
+  background: var(--erp-danger-soft);
+  color: var(--erp-danger);
   font-size: 15px;
   line-height: 1;
   display: grid;
@@ -646,11 +680,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   padding: 0;
 }
-.ccm-thumb-del::after {
-  content: '';
-  position: absolute;
-  inset: -10px;
-}
+
 .ccm-controls {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -668,10 +698,10 @@ onBeforeUnmount(() => {
 .ccm-fallback-link {
   min-height: 44px;
   padding: 0 10px;
-  border: 1px solid #35445a;
+  border: 1px solid var(--erp-control-border);
   border-radius: 10px;
   background: transparent;
-  color: #dce6f5;
+  color: var(--erp-text);
   font-size: 0.85rem;
   white-space: nowrap;
   cursor: pointer;
@@ -680,13 +710,13 @@ onBeforeUnmount(() => {
   width: 72px;
   height: 72px;
   border-radius: 999px;
-  border: 4px solid #f4f7fb;
+  border: 4px solid var(--erp-text);
   background: transparent;
   padding: 5px;
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: transform 100ms ease;
+  transition: transform var(--erp-motion-fast) ease;
 }
 .ccm-shutter:active:not(:disabled) {
   transform: scale(0.94);
@@ -695,7 +725,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border-radius: 999px;
-  background: #f4f7fb;
+  background: var(--erp-text);
   display: block;
 }
 .ccm-shutter:disabled {
@@ -708,8 +738,8 @@ onBeforeUnmount(() => {
   padding: 0 14px;
   border: 0;
   border-radius: 10px;
-  background: #a6bfff;
-  color: #15243a;
+  background: var(--erp-accent);
+  color: var(--erp-on-accent);
   font-size: 0.9rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -717,8 +747,8 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .ccm-done-btn:disabled {
-  background: #233044;
-  color: #8b9cb5;
+  background: var(--erp-subtle);
+  color: var(--erp-muted);
   cursor: not-allowed;
 }
 .ccm-btn {
@@ -731,24 +761,25 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .ccm-btn--primary {
-  background: #a6bfff;
-  color: #15243a;
+  background: var(--erp-accent);
+  color: var(--erp-on-accent);
 }
 .ccm-btn--secondary {
-  background: #1d293b;
-  border-color: #4b5e79;
-  color: #f4f7fb;
+  background: var(--erp-subtle);
+  border-color: var(--erp-control-border);
+  color: var(--erp-text);
 }
 .ccm-btn--ghost {
   background: transparent;
-  border-color: #35445a;
-  color: #dce6f5;
+  border-color: var(--erp-control-border);
+  color: var(--erp-text);
 }
 .ccm-btn--danger {
-  background: #b52d32;
-  color: #ffffff;
+  background: var(--erp-danger-soft);
+  color: var(--erp-danger);
 }
 .ccm-preview {
+  --erp-focus: #fff;
   position: absolute;
   inset: 0;
   z-index: 5;
@@ -777,15 +808,16 @@ onBeforeUnmount(() => {
   background: #05080dd9;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
 }
 .ccm-confirm-card {
   width: min(100%, 340px);
   padding: 20px;
   border-radius: 16px;
-  border: 1px solid #3c4d66;
-  background: #182233;
-  color: #e4edf8;
+  border: 1px solid var(--erp-border);
+  background: var(--erp-surface);
+  color: var(--erp-text);
   display: grid;
   gap: 12px;
 }
@@ -797,7 +829,7 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 0.88rem;
   line-height: 1.55;
-  color: #c4d1e2;
+  color: var(--erp-muted);
 }
 .ccm-confirm-actions {
   display: grid;
@@ -805,11 +837,21 @@ onBeforeUnmount(() => {
   gap: 10px;
   margin-top: 4px;
 }
+.ccm-overlay {
+  overflow-y: auto;
+  justify-content: safe center;
+}
+.ccm-confirm-actions button { padding-inline: 6px; }
+@media (max-width: 360px) {
+  .ccm-controls { gap: 6px; }
+  .ccm-done-btn { padding-inline: 6px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ccm-flash,
   .ccm-spinner {
     animation: none;
   }
+  .ccm-shutter:active:not(:disabled) { transform: none; }
   .ccm-shutter {
     transition: none;
   }

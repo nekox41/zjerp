@@ -4,8 +4,10 @@ import { api, fetchPdf } from './api'
 
 import { splitJob } from './split-job.js'
 const job = splitJob()
+const unmountController = new AbortController()
 function invalidate() {
   job.invalidate()
+  showDetails.value = false
   result.value = null
   notice.value = error.value = downloadingKind.value = ''
   busy.value = false
@@ -74,12 +76,17 @@ function clearPreview() {
 }
 
 async function processFile(file = selectedFile.value) {
-  if (!file) return
+  if (!file || (busy.value && file === selectedFile.value)) return
   invalidate()
   const request = job.snapshot()
   if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
     selectedFile.value = null
     error.value = '请选择有效的 .pdf 文件'
+    return
+  }
+  if (!file.size || file.size > 100 * 1024 * 1024) {
+    selectedFile.value = null
+    error.value = file.size ? 'PDF 文件不能超过 100 MB，请拆分后重试' : 'PDF 文件为空，请重新选择'
     return
   }
   selectedFile.value = file
@@ -91,13 +98,18 @@ async function processFile(file = selectedFile.value) {
     const fd = new FormData()
     fd.append('file', file)
     fd.append('sensitivity', sensitivity.value)
-    const res = await api('/tools/pdf-color-split', { method: 'POST', body: fd })
+    const res = await api('/tools/pdf-color-split', { method: 'POST', body: fd, signal: unmountController.signal })
     if (!request.current()) return
-    result.value = res
+    if (!res?.jobId || !Number.isInteger(res.totalPages) || res.totalPages < 1 ||
+        ![res.bwPageCount, res.colorPageCount].every(n => Number.isInteger(n) && n >= 0) ||
+        res.bwPageCount + res.colorPageCount !== res.totalPages) {
+      throw new Error('分色结果不完整，请重新分色')
+    }
+    result.value = { ...res, hasBw: res.hasBw ?? res.bwPageCount > 0, hasColor: res.hasColor ?? res.colorPageCount > 0 }
     notice.value = `分色完成：共 ${res.totalPages} 页，黑白页 ${res.bwPageCount} 页，彩色页 ${res.colorPageCount} 页（耗时 ${res.durationMs} ms）`
   } catch (e) {
     if (request.current()) result.value = null
-    if (request.current()) error.value = e.message
+    if (request.current()) error.value = /[一-龥]/.test(e.message) ? e.message : 'PDF 请求失败，请检查网络或重新分色'
   } finally {
     if (request.current()) busy.value = false
   }
@@ -121,8 +133,9 @@ async function downloadPart(kind) {
   downloadingKind.value = kind
   error.value = ''
   try {
-    const blob = await fetchPdf(request.path + '?download=true')
+    const blob = await fetchPdf(request.path + '?download=true', { signal: unmountController.signal })
     if (!request.current()) return
+    if (!blob.size) throw new Error('下载文件为空，请重新分色')
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -132,7 +145,7 @@ async function downloadPart(kind) {
     a.remove()
     URL.revokeObjectURL(url)
   } catch (e) {
-    if (request.current()) error.value = e.message
+    if (request.current()) error.value = /[一-龥]/.test(e.message) ? e.message : 'PDF 请求失败，请检查网络或重新分色'
   } finally {
     if (request.current()) downloadingKind.value = ''
   }
@@ -144,13 +157,14 @@ async function previewPart(kind) {
   downloadingKind.value = kind + '_preview'
   error.value = ''
   try {
-    const blob = await fetchPdf(request.path)
+    const blob = await fetchPdf(request.path, { signal: unmountController.signal })
     if (!request.current()) return
+    if (!blob.size) throw new Error('预览文件为空，请重新分色')
     clearPreview()
     previewUrl.value = URL.createObjectURL(blob)
     previewTitle.value = request.name
   } catch (e) {
-    if (request.current()) error.value = e.message
+    if (request.current()) error.value = /[一-龥]/.test(e.message) ? e.message : 'PDF 请求失败，请检查网络或重新分色'
   } finally {
     if (request.current()) downloadingKind.value = ''
   }
@@ -175,7 +189,7 @@ function resetAll() {
   clearPreview()
 }
 
-onBeforeUnmount(invalidate)
+onBeforeUnmount(() => { invalidate(); unmountController.abort() })
 </script>
 
 <template>
@@ -185,7 +199,7 @@ onBeforeUnmount(invalidate)
         <h2>PDF 分色打印</h2>
         <p>上传一个 PDF 文件，自动逐页识别黑白与彩色内容，按原有页序拆分为纯黑白 PDF 与含彩色 PDF，保留原始矢量文字和清晰度，便于分机打印。</p>
       </div>
-      <button v-if="selectedFile" type="button" class="secondary-button" @click="resetAll">清除重选</button>
+      <button v-if="selectedFile" type="button" class="secondary-button" @click="resetAll">{{ busy || downloadingKind ? '取消并清除' : '清除重选' }}</button>
     </div>
 
     <p v-if="error" role="alert" class="message error">{{ error }}</p>
@@ -193,7 +207,7 @@ onBeforeUnmount(invalidate)
 
     <section class="panel upload-card">
       <div
-        class="pdf-dropzone"
+        class="pdf-dropzone" :aria-busy="busy"
         :class="{ dragging, busy }"
         tabindex="0"
         role="button"
@@ -205,7 +219,7 @@ onBeforeUnmount(invalidate)
         @dragleave.prevent="dragging = false"
         @drop.prevent="onDrop"
       >
-        <input ref="fileInput" type="file" accept=".pdf,application/pdf" hidden @change="onPick">
+        <input ref="fileInput" type="file" accept=".pdf,application/pdf" hidden @click.stop @change="onPick">
         <div class="drop-badge">PDF</div>
         <div class="drop-copy">
           <strong v-if="busy">正在逐页分析色彩并拆分 PDF，请稍候…</strong>
@@ -259,7 +273,7 @@ onBeforeUnmount(invalidate)
         <article class="panel output-card bw-card">
           <div class="output-head">
             <div>
-              <span class="eyebrow">MONOCHROME · 黑白打印队列</span>
+              <span class="eyebrow">黑白打印队列</span>
               <h3>黑白内容 PDF</h3>
             </div>
             <span class="page-pill">{{ result.bwPageCount }} 页</span>
@@ -283,7 +297,7 @@ onBeforeUnmount(invalidate)
         <article class="panel output-card color-card">
           <div class="output-head">
             <div>
-              <span class="eyebrow">FULL COLOR · 彩色打印队列</span>
+              <span class="eyebrow">彩色打印队列</span>
               <h3>彩色内容 PDF</h3>
             </div>
             <span class="page-pill color">{{ result.colorPageCount }} 页</span>
@@ -357,7 +371,7 @@ onBeforeUnmount(invalidate)
 </template>
 
 <style scoped>
-.color-split-page { display: grid; gap: 18px; }
+.color-split-page { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; display: grid; gap: 18px; }
 .color-split-page h2, .color-split-page h3, .color-split-page p { margin: 0; }
 .color-split-page .message { margin: 0; }
 .upload-card { display: grid; gap: 16px; }
@@ -442,7 +456,7 @@ onBeforeUnmount(invalidate)
 
 .split-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
   gap: 16px;
 }
 .output-card { display: grid; gap: 12px; align-content: start; }
@@ -473,7 +487,7 @@ onBeforeUnmount(invalidate)
 
 .preview-panel { display: grid; gap: 12px; }
 .preview-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.preview-panel iframe { width: 100%; height: 640px; border: 1px solid var(--erp-border); border-radius: 10px; background: #fff; }
+.preview-panel iframe { width: 100%; height: 640px; border: 1px solid var(--erp-border); border-radius: 10px; background: var(--erp-surface); }
 
 .details-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .details-head h3 { font-size: 15px; margin-bottom: 4px; }
@@ -505,7 +519,7 @@ onBeforeUnmount(invalidate)
   .summary-strip > :first-child { grid-column: 1 / -1; }
   .split-cards { grid-template-columns: 1fr; gap: 12px; }
   .output-actions { width: 100%; }
-  .output-actions button, .output-actions a { flex: 1 1 0; justify-content: center; min-height: 44px; text-align: center; text-decoration: none; display: inline-flex; align-items: center; }
+  .output-actions button, .output-actions a { flex: 1 1 110px; justify-content: center; min-height: 44px; text-align: center; text-decoration: none; display: inline-flex; align-items: center; }
   .preview-panel iframe { height: 340px; }
   .details-head button { width: 100%; min-height: 44px; justify-content: center; }
 }

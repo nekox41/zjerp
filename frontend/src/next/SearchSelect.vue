@@ -49,8 +49,9 @@ async function lookup(){
  }
 }
 watch([()=>props.remote,selectedKeys],lookup,{immediate:true})
-async function remoteSearch(append=false){
+async function remoteSearch(append=false,advance=false){
  if(!props.remote)return
+ const lastIndex=highlighted.value
  const seq=++requestSeq,next=append?remotePage+1:1
  remoteLoading.value=true;remoteError.value=''
  if(!append){remoteRows.value=[];remoteMore.value=false;remotePage=0;highlighted.value=-1}
@@ -58,6 +59,7 @@ async function remoteSearch(append=false){
   const result=await props.remote.search(query.value,next)
   if(seq!==requestSeq)return
   remoteRows.value=append?[...new Map([...remoteRows.value,...result.items].map(x=>[keyOf(x.id),x])).values()]:result.items
+  if(advance&&highlighted.value===lastIndex&&filtered.value.length>lastIndex+1)highlighted.value++
   remotePage=next;remoteMore.value=result.more
  }catch(e){if(seq===requestSeq)remoteError.value=e.message||'候选加载失败'}
  finally{if(seq===requestSeq)remoteLoading.value=false}
@@ -67,7 +69,7 @@ watch([query,opened,mobileOpened,()=>props.remote],()=>{
  if(!props.remote||!(opened.value||mobileOpened.value)){remoteLoading.value=false;return}
  remoteRows.value=[];remoteMore.value=false;remoteError.value='';remoteLoading.value=true
  timer=setTimeout(()=>remoteSearch(),160)
-})
+},{flush:'sync'})
 
 const display=computed(()=>props.freeText?props.modelValue:selection.value.map(item=>item.name).join('、')||(props.remote?[...selectedKeys.value].filter(x=>/^[1-9][0-9]*$/.test(x)).map(x=>'#'+x).join('、'):''))
 const normalize=text=>String(text??'').normalize('NFKC').toLowerCase().replace(/\s/g,'')
@@ -85,6 +87,9 @@ watch([control,selection,display,()=>props.required],()=>{
  control.value?.setCustomValidity(props.required&&!String(display.value??'').trim()?'请从列表中选择一项':'')
 },{immediate:true})
 const highlighted=ref(-1)
+watch(highlighted,index=>{
+ if(index>=0)document.getElementById(optionId(index))?.scrollIntoView({block:'nearest'})
+},{flush:'post'})
 watch(query,()=>{highlighted.value=-1})
 watch(filtered,items=>{if(highlighted.value>=items.length)highlighted.value=-1})
 function syncViewport(){
@@ -106,12 +111,23 @@ function stopViewport(){
  window.visualViewport?.removeEventListener('resize',syncViewport)
  window.visualViewport?.removeEventListener('scroll',syncViewport)
 }
+let composing=false
+function endComposition(event){
+ composing=false
+ if(!isMobile.value&&opened.value&&query.value!==event.target.value){
+  open(event.target.value)
+  if(props.freeText)commit(query.value)
+ }
+}
 function close(){
+ composing=false
  opened.value=false
  highlighted.value=-1
  query.value=''
 }
 function closeMobile(restore=true){
+ composing=false
+ highlighted.value=-1
  const wasOpen=mobileOpened.value
  if(mobileDialog.value?.open)mobileDialog.value.close()
  mobileOpened.value=false
@@ -192,7 +208,7 @@ function open(value){
  positionList()
 }
 function onKeydown(event){
- if(event.isComposing||event.keyCode===229)return
+ if(composing||event.isComposing||event.keyCode===229){event.stopPropagation();return}
  if(isMobile.value&&!mobileOpened.value){
   if(['Enter',' ','ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();void openMobileDrawer()}
   return
@@ -202,10 +218,9 @@ function onKeydown(event){
   event.preventDefault()
   if(!opened.value&&!mobileOpened.value)open('')
   const size=filtered.value.length
-  if(event.key==='ArrowDown'&&remoteMore.value&&!remoteLoading.value&&highlighted.value===size-1){void remoteSearch(true);return}
+  if(event.key==='ArrowDown'&&remoteMore.value&&!remoteLoading.value&&highlighted.value===size-1){void remoteSearch(true,true);return}
   if(!size)return
   highlighted.value=event.key==='ArrowDown'?(highlighted.value+1)%size:(highlighted.value<=0?size-1:highlighted.value-1)
-  nextTick(()=>(mobileOpened.value?mobileDialog.value:list.value)?.querySelector('.highlighted')?.scrollIntoView({block:'nearest'}))
   return
  }
  if(event.key==='Escape'&&opened.value){
@@ -267,8 +282,8 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
     :disabled="disabled"
     autocomplete="off"
     @focus="onControlFocus"
-    @input="if(!isMobile&&!$event.isComposing){open($event.target.value);if(freeText)commit($event.target.value)}"
-    @keydown="onKeydown"
+    @input="if(!isMobile&&!composing&&!$event.isComposing&&(!opened||query!==$event.target.value)){open($event.target.value);if(freeText)commit($event.target.value)}"
+    @compositionstart="composing=true" @compositionend="endComposition" @keydown="onKeydown"
     @blur="!isMobile&&close()"
    >
    <button v-if="allowEmpty&&display&&!disabled" type="button" class="search-select-clear" aria-label="清除选择" @mousedown.prevent @click.stop="clear">×</button>
@@ -300,7 +315,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
         :aria-label="ariaLabel+'搜索框'"
         role="combobox" aria-autocomplete="list" aria-expanded="true" :aria-controls="uid+'-mobile-list'"
         :aria-activedescendant="highlighted>=0&&highlighted<filtered.length?optionId(highlighted):undefined"
-        @keydown="onKeydown"
+        @compositionstart="composing=true" @compositionend="endComposition" @keydown="onKeydown"
         autocomplete="off"
        >
        <button v-if="query" type="button" class="ss-mobile-query-clear" aria-label="清空搜索词" @click="query=''">清空</button>
@@ -355,7 +370,7 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
 .search-select.disabled{opacity:.65}
 @media(max-width:767.98px){
  .search-select-control{min-height:46px}
- .search-select-clear{min-width:36px;min-height:36px;display:grid;place-items:center}
+ .search-select-clear{min-width:44px;min-height:44px;display:grid;place-items:center}
 }
 </style>
 <style>
@@ -380,5 +395,6 @@ onBeforeUnmount(()=>{clearTimeout(timer);requestSeq++;lookupSeq++;stopViewport()
 .ss-mobile-option.highlighted,.ss-mobile-option[aria-selected=true]{background:var(--erp-accent-soft);color:var(--erp-accent);font-weight:700}
 .ss-mobile-option-empty{color:var(--erp-muted);border:1px dashed var(--erp-border);margin-bottom:4px}
 .ss-mobile-no-results{margin:0;padding:24px 12px;text-align:center;color:var(--erp-muted);font-size:14px}
+@media(prefers-reduced-motion:reduce){.ss-mobile-sheet{animation:none}}
 @keyframes ss-sheet-up{from{opacity:.7;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 </style>

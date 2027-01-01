@@ -36,7 +36,17 @@ public class ServiceWorkflowController {
     private long actor(Authentication a){return ((CurrentUser)a.getPrincipal()).id();}
     private String req(Map<String,Object>b,String key){Object v=b.get(key);if(v==null||v.toString().isBlank())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,key+" 不能为空");return v.toString().trim();}
     private Map<String,Object> one(String sql,Object...args){List<Map<String,Object>> rows=jdbc.queryForList(sql,args);if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"记录不存在");return rows.get(0);}
-    private Long opt(Map<String,Object>b,String key){Object v=b.get(key);return v==null||v.toString().isBlank()?null:Long.valueOf(v.toString());}
+    private Long opt(Map<String,Object>b,String key){Object v=b.get(key);return v==null||v.toString().isBlank()?null:ServiceInput.id(v);}
+    private Integer sortOrder(Object value){
+        if(value==null||value.toString().isBlank())return null;
+        try{return Integer.valueOf(value.toString().trim());}
+        catch(NumberFormatException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"照片排序号无效");}
+    }
+    private List<Long> ids(Object value){
+        if(value==null)return List.of();
+        if(!(value instanceof List<?> list))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请提供编号列表");
+        return list.stream().map(ServiceInput::id).toList();
+    }
     private String json(Object v){try{return mapper.writeValueAsString(v);}catch(Exception e){throw new IllegalStateException(e);}}
     private String sha(byte[] bytes){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}catch(Exception e){throw new IllegalStateException(e);}}
     private void photoReviewEvent(long who,String action,long id,String summary){
@@ -66,14 +76,14 @@ public class ServiceWorkflowController {
         if(!Set.of("inspection","rectification_review","supplement","maintenance","other").contains(type))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效现场服务类型");
         Integer visitNo=jdbc.queryForObject("SELECT COALESCE(MAX(visit_no),0)+1 FROM erp_service_visit WHERE work_package_id=?",Integer.class,id);
         jdbc.update("INSERT INTO erp_service_visit(work_package_id,visit_no,visit_date,visit_type,title,summary,result_summary,status,created_by) VALUES(?,?,?,?,?,?,?,'completed',?)",
-            id,visitNo,date,type,title,b.get("summary"),b.get("resultSummary"),actor(a));
+            id,visitNo,ServiceInput.date(date),type,title,b.get("summary"),b.get("resultSummary"),actor(a));
         long visitId=jdbc.queryForObject("SELECT lastval()",Long.class);
         Object staff=b.get("staff");
         if(!(staff instanceof List<?> list)||list.isEmpty()||list.size()>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请选择实际到场人员");
         Set<Long> assignedStaff=new HashSet<>();
         for(Object item:list){
             if(!(item instanceof Map<?,?> m))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"现场人员记录无效");
-            long employee=Long.parseLong(Objects.toString(m.get("employeeId")));
+            long employee=ServiceInput.id(m.get("employeeId"));
             String role=Objects.toString(m.get("role"),"field_operator");
             if(!assignedStaff.add(employee))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"现场人员重复");
             one("SELECT id FROM erp_employee WHERE id=? AND status='active'",employee);
@@ -86,7 +96,7 @@ public class ServiceWorkflowController {
     @PostMapping("/visits/{id}/issues") @PreAuthorize("hasAuthority('service:visit:write')") @Transactional
     public Map<String,Object> linkIssue(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         one("SELECT id FROM erp_service_visit WHERE id=?",id);
-        long issueId=Long.parseLong(req(b,"issueId"));
+        long issueId=ServiceInput.id(req(b,"issueId"));
         Map<String,Object> issue=one("SELECT i.id,i.project_id FROM erp_project_issue i WHERE i.id=?",issueId);
         Long visitProject=jdbc.queryForObject("SELECT w.project_id FROM erp_service_visit v JOIN erp_service_work_package w ON w.id=v.work_package_id WHERE v.id=?",Long.class,id);
         if(visitProject==null||((Number)issue.get("project_id")).longValue()!=visitProject)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"只能关联同一项目的问题清单");
@@ -114,7 +124,7 @@ public class ServiceWorkflowController {
         one("SELECT id FROM erp_service_work_package WHERE id=?",id);
         Long visitId=opt(b,"visitId"); if(visitId!=null)one("SELECT id FROM erp_service_visit WHERE id=? AND work_package_id=?",visitId,id);
         String title=req(b,"title"),date=req(b,"visitDate");
-        jdbc.update("INSERT INTO erp_report_photo_batch(work_package_id,visit_id,title,visit_date,created_by) VALUES(?,?,?,?,?)",id,visitId,title,date,actor(a));
+        jdbc.update("INSERT INTO erp_report_photo_batch(work_package_id,visit_id,title,visit_date,created_by) VALUES(?,?,?,?,?)",id,visitId,title,ServiceInput.date(date),actor(a));
         long batchId=jdbc.queryForObject("SELECT lastval()",Long.class);
         
         return batchDetail(batchId);
@@ -131,16 +141,16 @@ public class ServiceWorkflowController {
     public Map<String,Object> addPhoto(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         Map<String,Object> batch=one("SELECT * FROM erp_report_photo_batch WHERE id=? FOR UPDATE",id);
         if(!"collecting".equals(batch.get("status")))throw new ResponseStatusException(HttpStatus.CONFLICT,"照片批次已提交审核，不能继续添加");
-        long fileId=Long.parseLong(req(b,"fileId"));
+        long fileId=ServiceInput.id(req(b,"fileId"));
         Map<String,Object> file=one("SELECT id,uploaded_by,media_type,byte_size FROM erp_file_object WHERE id=?",fileId);
         if(!(file.get("uploaded_by") instanceof Number owner)||owner.longValue()!=actor(a))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"只能添加自己上传的照片");
-        if(!Set.of("image/jpeg","image/png").contains(file.get("media_type").toString()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"仅支持 JPG/PNG 照片");
+        if(!Set.of("image/jpeg","image/png").contains(Objects.toString(file.get("media_type"),"")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"仅支持 JPG/PNG 照片");
         Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM erp_report_photo WHERE batch_id=?",Integer.class,id);
         if(count!=null&&count>=500)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"单批最多 500 张照片");
         Long totalBytes=jdbc.queryForObject("SELECT COALESCE(SUM(f.byte_size),0) FROM erp_report_photo p JOIN erp_file_object f ON f.id=p.file_id WHERE p.batch_id=?",Long.class,id);
         if(totalBytes!=null&&totalBytes+((Number)file.get("byte_size")).longValue()>220L*1024*1024)throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"单批照片总量不能超过 220MB");
         Integer order=jdbc.queryForObject("SELECT COALESCE(MAX(sort_order),-1)+1 FROM erp_report_photo WHERE batch_id=?",Integer.class,id);
-        jdbc.update("INSERT INTO erp_report_photo(batch_id,file_id,taken_on,caption,sort_order) VALUES(?,?,?,?,?)",id,fileId,b.get("takenOn"),b.get("caption"),order);
+        jdbc.update("INSERT INTO erp_report_photo(batch_id,file_id,taken_on,caption,sort_order) VALUES(?,?,?,?,?)",id,fileId,ServiceInput.date(b.get("takenOn")),b.get("caption"),order);
         long photoId=jdbc.queryForObject("SELECT lastval()",Long.class);
         
         return one("SELECT p.*,f.original_name,f.media_type,f.byte_size file_size FROM erp_report_photo p JOIN erp_file_object f ON f.id=p.file_id WHERE p.id=?",photoId);
@@ -180,13 +190,13 @@ public class ServiceWorkflowController {
         if(system!=null&&system.isBlank())system=null;
         if(system!=null&&!allPhotoSystems().contains(system))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效消防系统分类");
         String confirmation=b.get("confirmed")==null?null:(Boolean.parseBoolean(b.get("confirmed").toString())?"confirmed":"pending");
-        Object takenOn=b.containsKey("takenOn")?b.get("takenOn"):p.get("taken_on");
+        Object takenOn=b.containsKey("takenOn")?ServiceInput.date(b.get("takenOn")):p.get("taken_on");
         if(takenOn!=null&&takenOn.toString().isBlank())takenOn=null;
         if(confirmation==null&&(!Objects.equals(system,p.get("system_code"))||!Objects.equals(Objects.toString(takenOn,""),Objects.toString(p.get("taken_on"),""))))confirmation="pending";
         if("confirmed".equals(confirmation)&&(system==null||takenOn==null))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"确认前须完成系统分类及拍摄日期");
         jdbc.update("UPDATE erp_report_photo SET system_code=?,taken_on=?,caption=?,sort_order=COALESCE(?,sort_order),confirmation_status=COALESCE(?,confirmation_status),confirmed_by=CASE WHEN ?='confirmed' THEN ? WHEN ?='pending' THEN NULL ELSE confirmed_by END,confirmed_at=CASE WHEN ?='confirmed' THEN CURRENT_TIMESTAMP(3) WHEN ?='pending' THEN NULL ELSE confirmed_at END WHERE id=?",
             system,takenOn,b.containsKey("caption")?b.get("caption"):p.get("caption"),
-            opt(b,"sortOrder"),confirmation,confirmation,actor(a),confirmation,confirmation,confirmation,id);
+            sortOrder(b.get("sortOrder")),confirmation,confirmation,actor(a),confirmation,confirmation,confirmation,id);
         
         return one("SELECT * FROM erp_report_photo WHERE id=?",id);
     }
@@ -243,7 +253,7 @@ public class ServiceWorkflowController {
             if(a.getAuthorities().stream().noneMatch(x->x.getAuthority().equals("report:read")))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"无权使用模板库");
             var lib=one("SELECT file_id FROM erp_inspection_template WHERE id=? AND template_kind='base' AND active=TRUE",libraryId);
             templateId=((Number)lib.get("file_id")).longValue();
-        }else templateId=Long.parseLong(req(b,"templateFileId"));
+        }else templateId=ServiceInput.id(req(b,"templateFileId"));
         var template=one("SELECT * FROM erp_file_object WHERE id=?",templateId);
         if(libraryId==null&&(!(template.get("uploaded_by") instanceof Number owner)||owner.longValue()!=actor(a))){
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"请先上传自己有权使用的 DOCX 模板");
@@ -263,7 +273,7 @@ public class ServiceWorkflowController {
     private record TemplatePlan(byte[] bytes,String sha256,List<Map<String,Object>> revisions,Set<String> systems){}
     private TemplatePlan prepareTemplate(Map<String,Object>b,Map<String,Object> template)throws Exception{
         byte[] bytes=templateBytes(template);Long baseId=opt(b,"baseTemplateId");
-        List<Long> ids=b.get("sectionTemplateIds")==null?List.of():mapper.convertValue(b.get("sectionTemplateIds"),new TypeReference<List<Long>>(){});
+        List<Long> ids=ids(b.get("sectionTemplateIds"));
         if(ids==null||ids.size()>40||ids.stream().anyMatch(x->x==null||x<=0)||new HashSet<>(ids).size()!=ids.size())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"章节模板选择无效");
         if(baseId==null){
             if(!ids.isEmpty())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"系统章节需搭配基础模板库使用");
@@ -378,7 +388,7 @@ public class ServiceWorkflowController {
         if(modular&&!fillBody)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"组合模板须先完成正文预检");
         if(fillBody&&(!Boolean.TRUE.equals(b.get("templateReviewed"))||!Objects.equals(plan.sha256(),b.get("templateSha256"))))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请先检查模板及旧项目资料、证照和签署区域，再确认生成");
-        List<Long> batchIds=b.get("batchIds")==null?List.of():mapper.convertValue(b.get("batchIds"),new TypeReference<List<Long>>(){});
+        List<Long> batchIds=ids(b.get("batchIds"));
         if(batchIds==null||(!fillBody&&batchIds.isEmpty()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"至少选择一个已审核照片批次或正文填充");
         if(batchIds.stream().anyMatch(x->x==null||x<=0))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"无效照片批次");
         if(new HashSet<>(batchIds).size()!=batchIds.size())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"照片批次不能重复选择");
@@ -478,7 +488,9 @@ public class ServiceWorkflowController {
     @PostMapping("/reports/{id}/deliveries") @PreAuthorize("hasAuthority('delivery:write')") @Transactional
     public Map<String,Object> createDelivery(@PathVariable long id,@RequestBody Map<String,Object>b,Authentication a){
         Map<String,Object> report=one("SELECT * FROM erp_service_report WHERE id=? FOR UPDATE",id);
-        int version=b.get("versionNo")==null?((Number)report.get("current_version_no")).intValue():Integer.parseInt(b.get("versionNo").toString());
+        long requested=ServiceInput.id(b.get("versionNo")==null?report.get("current_version_no"):b.get("versionNo"));
+        if(requested>Integer.MAX_VALUE)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"版本号无效");
+        int version=(int)requested;
         var v=one("SELECT submitted_artifact_id,version_issued_at FROM erp_service_report_version WHERE report_id=? AND version_no=?",id,version);
         if(v.get("version_issued_at")==null||v.get("submitted_artifact_id")==null)
             throw new ResponseStatusException(HttpStatus.CONFLICT,"此版本没有可确认的签发文件，不能登记新交付；历史记录仍保留");

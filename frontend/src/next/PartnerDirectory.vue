@@ -17,6 +17,10 @@ const q=ref(''),busy=ref(false),error=ref(''),notice=ref('')
 const {rememberRow,focusResult,rows,total:totalRows,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}=useDirectoryPage('/business/partners',()=>({q:q.value}),{q})
 const detail=ref(null),origin=ref(null),editor=ref(null),form=ref({name:'',contact:'',region:''})
 let detailSeq=0
+watch(loading,active=>{if(active)++detailSeq},{flush:'sync'})
+watch(canEdit,allowed=>{
+ if(!allowed){editor.value=null;form.value=blank();cancelOperation();error.value=''}
+})
 async function show(id,event){
   rememberRow(id)
  if(busy.value||detail.value||editor.value)return
@@ -24,7 +28,7 @@ async function show(id,event){
  const rect=event?.currentTarget?.getBoundingClientRect()||null
  try{
   error.value='';const record=await api('/business/partners/'+id)
-  if(seq!==detailSeq||record.id!==id||busy.value||editor.value)return
+  if(seq!==detailSeq||String(record.id)!==String(id)||busy.value||editor.value)return
   origin.value=rect;detail.value=record
  }catch(e){if(seq===detailSeq)error.value=e.message}
 }
@@ -34,14 +38,16 @@ function closeDetail(){
 }
 function blank(){return {name:'',contact:'',region:''}}
 function edit(record=null){
+ if(!canEdit.value||busy.value||editor.value)return
  ++detailSeq
  error.value='';notice.value='';form.value=blank()
  if(record)form.value={name:record.name||'',contact:record.contact||'',region:record.region||''}
  editor.value={id:record?.id||null}
 }
-function close(){if(!busy.value){editor.value=null;form.value=blank()}}
+function close(){if(!busy.value){error.value='';editor.value=null;form.value=blank()}}
 async function save(){
- if(busy.value)return
+ if(busy.value||!canEdit.value||!editor.value)return false
+ if(!form.value.name.trim()){error.value='请填写中间人姓名';return false}
  busy.value=true;error.value=''
  try{
   const id=editor.value.id
@@ -57,7 +63,14 @@ const operation=ref(''),operationSource=ref(null),targetQuery=ref(''),targets=re
 const opError=ref(''),searching=ref(false)
 const target=computed(()=>targets.value.find(r=>r.id===targetId.value))
 let searchSeq=0
+const queryChanged=ref(false)
+watch(targetQuery,()=>{
+ ++searchSeq;targets.value=[];targetId.value=null;searching.value=false;opError.value='';queryChanged.value=true
+},{flush:'sync'})
+watch(canMerge,allowed=>{if(!allowed&&operation.value==='merge')cancelOperation()})
 async function searchTargets(){
+ if(busy.value||!canMerge.value||operation.value!=='merge')return
+ queryChanged.value=false
  const seq=++searchSeq;searching.value=true;opError.value='';targetId.value=null;targets.value=[]
  try{
   const result=await api('/business/partners?q='+encodeURIComponent(targetQuery.value))
@@ -66,7 +79,7 @@ async function searchTargets(){
  finally{if(seq===searchSeq)searching.value=false}
 }
 function openOperation(kind){
- if(!detail.value||busy.value)return
+ if(!detail.value||busy.value||!canEdit.value||(kind==='merge'&&!canMerge.value))return
  ++detailSeq;operationSource.value={...detail.value};operation.value=kind;opError.value='';notice.value='';targetQuery.value='';targetId.value=null
  if(kind==='merge')void searchTargets()
 }
@@ -78,7 +91,7 @@ async function applyOperation(){
  if(busy.value||!detail.value||!operation.value||!operationSource.value)return
  if(detail.value.id!==operationSource.value.id){opError.value='来源档案已改变，请取消后重新操作。';return}
  const merge=operation.value==='merge'
- if(merge&&!target.value)return
+ if(!canEdit.value||(merge?(!canMerge.value||!target.value||searching.value):deleteBlock.value))return
  const source=operationSource.value, name=source.name,kept=target.value?.name,keptId=merge?target.value?.id:null
  busy.value=true;opError.value=''
  try{
@@ -98,19 +111,19 @@ onBeforeUnmount(()=>{++detailSeq;++searchSeq;setMobileTopbarAction?.(null)})
 onMounted(load)
 </script>
 <template>
-<DirectoryShell class="partner-page" title="中间人列表" :total="hasLoaded&&!loading&&!listError?totalRows:null" unit="人" description="业务介绍人及合作方档案；输入 #档案ID 可精确查找。">
+<DirectoryShell class="partner-page" title="中间人列表" :total="hasLoaded&&!loading&&!listError?totalRows:null" unit="人" description="业务介绍人及合作方档案；输入 #档案编号 可精确查找。">
  <template #search>
-  <input v-model="q" aria-label="搜索中间人" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="load(true)">
+  <input v-model="q" aria-label="搜索中间人" placeholder="姓名、联系方式、地区或 #编号" @keyup.enter="load(true)">
   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
  </template>
- <template #create v-if="canEdit"><button type="button" class="primary-button" @click="edit()">＋ 新建中间人</button></template>
+ <template #create v-if="canEdit"><button type="button" class="primary-button" :disabled="busy" @click="edit()">＋ 新建中间人</button></template>
  <template #filters v-if="filtered"><button type="button" class="secondary-button" @click="q='';load(true)">清除筛选</button></template>
  <template #secondary><button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button></template>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="partner-table"><thead><tr><th>姓名</th><th>联系方式</th><th>地区</th><th>关联合同</th><th class="partner-col-action">操作</th></tr></thead>
   <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':detail?.id===r.id}">
    <td><div class="partner-name"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><button type="button" class="archive-name" :data-route-row="r.id" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button><small>#{{r.id}}</small></div></div></td>
-   <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count||0}} 份</td>
+   <td class="partner-ellipsis" :title="r.contact||''">{{r.contact||'—'}}</td><td class="partner-ellipsis" :title="r.region||''">{{r.region||'—'}}</td><td>{{r.contract_count??'—'}} 份</td>
    <td class="partner-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button></td>
   </tr></tbody></table>
  <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="中间人" @retry="retry" @clear="q='';load(true)"/></div>
@@ -119,7 +132,7 @@ onMounted(load)
    <article v-for="r in rows" :key="'mp-'+r.id" class="m-card archive-card-record">
     <div class="m-card-head">
      <div class="m-card-title-wrap"><span class="partner-avatar">{{r.name.slice(0,1)}}</span><div class="partner-identity"><h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.name" @click="show(r.id,$event)">{{r.name}}</button></h4><small>#{{r.id}}</small></div></div>
-     <span class="mobile-hub-badge">{{r.contract_count||0}} 份合同</span>
+     <span class="mobile-hub-badge">{{r.contract_count??'—'}} 份合同</span>
     </div>
     <div class="m-card-grid">
      <div class="m-card-kv"><span>联系方式</span><b>{{r.contact||'—'}}</b></div>
@@ -156,14 +169,15 @@ onMounted(load)
  <div class="partner-detail operation">
   <p>来源：<strong>{{operationSource.name}}（#{{operationSource.id}}）</strong>。关联 {{operationSource.contracts?.length||0}} 份合同、{{operationSource.projectCount||0}} 个项目。</p>
   <template v-if="operation==='merge'">
-   <label>查找保留档案<input v-model="targetQuery" :disabled="busy" placeholder="姓名、联系方式、地区或 #ID" @keyup.enter="searchTargets"></label>
+   <label>查找保留档案<input v-model="targetQuery" :disabled="busy" placeholder="姓名、联系方式、地区或 #编号" @keyup.enter="searchTargets"></label>
    <button type="button" class="secondary-button" :disabled="busy" @click="searchTargets">查找目标</button>
-   <p>每次最多查询 500 条，可能还有更多；输入 #档案ID（如 #505）可精确定位。</p>
+   <p>每次最多查询 500 条，可能还有更多；输入 #档案编号（如 #505）可精确定位。</p>
    <label>要保留的中间人<select v-model="targetId" :disabled="searching||busy">
     <option :value="null" disabled>{{searching?'查询中…':'请选择目标档案'}}</option>
     <option v-for="r in targets" :key="r.id" :value="r.id">{{r.name}}（#{{r.id}}）· {{r.contact||'无联系方式'}} · {{r.region||'无地区'}}</option>
    </select></label>
-   <p v-if="!searching&&!targets.length">没有匹配的其他档案，可以换个关键词查找。</p>
+   <p v-if="queryChanged">请点击“查找目标”更新候选档案。</p>
+   <p v-else-if="!searching&&!opError&&!targets.length">没有匹配的其他档案，可以换个关键词查找。</p>
    <p>合同分成、备注和项目关联将转给目标档案，来源档案随后删除。保留目标的姓名、联系方式和地区，仅用来源资料补齐空白。两人已关联同一合同时不会合并。</p>
    <div v-if="target" class="archive-merge-compare">
     <section><b>来源（将移除）</b><p>{{operationSource.name}} · #{{operationSource.id}}</p><p>{{operationSource.contact||'无联系方式'}} · {{operationSource.region||'无地区'}}</p></section>
@@ -186,12 +200,14 @@ onMounted(load)
    <label>姓名<input v-model.trim="form.name" required maxlength="240" autocomplete="off"></label>
    <label>联系方式<input v-model.trim="form.contact" maxlength="240" placeholder="电话、手机、微信或邮箱"></label>
    <label>地区<input v-model.trim="form.region" maxlength="160" placeholder="例如：杭州市 · 浙江省"></label>
-   <button type="submit" class="primary-button">保存</button>
+   <button type="submit" :disabled="busy" class="primary-button">保存</button>
   </div>
  </form></template>
 </FormDialog>
 </template>
 <style scoped>
+.partner-page,.partner-detail,input,select{font-variant-numeric:tabular-nums}
+@media(max-width:767.98px){button,input,select{min-height:44px}}
 .partner-identity{min-width:0;display:grid;gap:3px}.partner-identity small{font-size:12px;color:var(--erp-muted);overflow-wrap:anywhere}
 .manage-actions{display:flex;flex-wrap:wrap;gap:10px}.destructive{color:var(--erp-danger)}.operation{display:grid;gap:12px}.operation p{margin:0;overflow-wrap:anywhere}.operation label{display:grid;gap:6px;min-width:0}.operation input,.operation select{max-width:100%;min-width:0;box-sizing:border-box}.operation>button{justify-self:start}
 

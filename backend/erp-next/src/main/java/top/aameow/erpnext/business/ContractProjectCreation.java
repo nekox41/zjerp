@@ -2,7 +2,7 @@ package top.aameow.erpnext.business;
 import org.springframework.http.HttpStatus;import org.springframework.jdbc.core.JdbcTemplate;import org.springframework.web.server.ResponseStatusException;import java.util.*;
 final class ContractProjectCreation {
  private ContractProjectCreation() {}
- static void requireType(String t){if(!Set.of("maintenance","fire_inspection","fire_assessment","fire_evaluation","other").contains(t))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目服务类型无效");}
+ static void requireType(String t){if(t==null||!Set.of("maintenance","fire_inspection","fire_assessment","fire_evaluation","other").contains(t))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"项目服务类型无效");}
  private static final String CONTRACT_GRAPH = """
   WITH RECURSIVE related(contract_id,project_id) AS (
     SELECT contract_id,project_id FROM erp_contract_project WHERE contract_id=?
@@ -51,9 +51,8 @@ final class ContractProjectCreation {
     j.update("INSERT INTO erp_project_log(project_id,actor_identity_id,log_type,content) VALUES(?,?,'updated',?)",newTechnicalId,actor,"合同追加"+label(t)+"服务编号 "+r.number());
     continue;
    }
-   j.update("INSERT INTO erp_project(project_no,name,contract_id,customer_id,service_type,auto_from_contract,planned_start,planned_end) VALUES(?,?,?,?,?,TRUE,NULL,NULL)",
+   long pid=j.queryForObject("INSERT INTO erp_project(project_no,name,contract_id,customer_id,service_type,auto_from_contract,planned_start,planned_end) VALUES(?,?,?,?,?,TRUE,NULL,NULL) RETURNING id",Long.class,
     r.number(),c.get("title"),cid,c.get("customer_id"),t);
-   long pid=j.queryForObject("SELECT lastval()",Long.class);
    if(!"maintenance".equals(t))newTechnicalId=pid;
    if(c.get("blank_batch")!=null)
     j.update("UPDATE erp_project SET manager_employee_id=?,technical_lead_employee_id=? WHERE id=?",

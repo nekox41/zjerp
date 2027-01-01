@@ -58,11 +58,33 @@ final class ProjectServiceNumbers {
     }
     static void add(JdbcTemplate db,long pid,Long cid,long actor,BusinessNumberPool.Reservation r){
         db.update("INSERT INTO erp_project_service_number(project_id,service_type,project_no) VALUES(?,?,?)",pid,r.serviceType(),r.number());
-        BusinessNumberPool.consume(db,r.id().toString(),actor,cid,pid);
+        consume(db,pid,cid,actor,r);
+    }
+    static void consume(JdbcTemplate db,long pid,Long cid,long actor,BusinessNumberPool.Reservation r){
+        if(r.id()==null) BusinessNumberPool.claimManualProjectNumber(db,r.number(),r.serviceType(),cid,pid,actor);
+        else BusinessNumberPool.consume(db,r.id().toString(),actor,cid,pid);
     }
     static Map<String,BusinessNumberPool.Reservation> lockNumbers(JdbcTemplate db,Map<String,Object> body,List<String> types,long actor){
         var result=new LinkedHashMap<String,BusinessNumberPool.Reservation>();
-        if(!body.containsKey("numberReservationIds")){
+        String single=Objects.toString(body.get("manualProjectNo"),"").strip();
+        Object raw=body.get("manualProjectNos");
+        if(!single.isEmpty() || raw!=null){
+            if(!single.isEmpty()){
+                if(types.size()!=1 || raw!=null) throw bad("单个项目编号仅适用于单服务");
+                raw=Map.of(types.get(0),single);
+            }
+            if(!(raw instanceof Map<?,?> numbers) || !numbers.keySet().equals(new HashSet<>(types)))
+                throw bad("线下编号必须与所选服务一一对应");
+            var used=new HashSet<String>();
+            for(String type:new TreeSet<>(types)){
+                if(!(numbers.get(type) instanceof String input)) throw bad("项目编号无效");
+                Object id=body.get("numberReservationIds") instanceof Map<?,?> ids?ids.get(type):body.get("numberReservationId");
+                if(id!=null && !id.toString().isBlank()) BusinessNumberPool.release(db,id.toString(),actor);
+                String no=BusinessNumberPool.prepareManual(db,input,"project",null,null);
+                if(!used.add(no)) throw bad("项目服务编号不能重复");
+                result.put(type,new BusinessNumberPool.Reservation(null,no,type,"project",null,0,0));
+            }
+        }else if(!body.containsKey("numberReservationIds")){
             if(types.size()!=1 || body.get("numberReservationId")==null) throw bad("每种服务均需预留项目编号");
             String type=types.get(0);
             result.put(type,BusinessNumberPool.lock(db,body.get("numberReservationId").toString(),type,"project",actor));

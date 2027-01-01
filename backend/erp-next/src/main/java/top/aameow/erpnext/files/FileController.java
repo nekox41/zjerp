@@ -23,15 +23,21 @@ public class FileController {
     private final JdbcTemplate jdbc;
     private final PrivateFileStorage storage;
     public FileController(JdbcTemplate jdbc,PrivateFileStorage storage){this.jdbc=jdbc;this.storage=storage;}
-    private long actor(Authentication a){return ((CurrentUser)a.getPrincipal()).id();}
+    private long actor(Authentication a){
+        if(a==null||!a.isAuthenticated()||!(a.getPrincipal() instanceof CurrentUser user))
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"请先登录");
+        return user.id();
+    }
     private Map<String,Object> one(long id){
+        if(id<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"文件 ID 必须为正整数");
         List<Map<String,Object>> rows=jdbc.queryForList("SELECT id,original_name,media_type,byte_size file_size,sha256,uploaded_by,created_at,storage_key FROM erp_file_object WHERE id=?",id);
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"文件不存在");
         return rows.get(0);
     }
     private void assertReadable(Map<String,Object> f,Authentication a){
+        long userId=actor(a);
         Object ownerValue=f.get("uploaded_by");
-        if(ownerValue instanceof Number owner && owner.longValue()==actor(a))return;
+        if(ownerValue instanceof Number owner && owner.longValue()==userId)return;
         boolean reportRead=a.getAuthorities().stream().anyMatch(x->x.getAuthority().equals("report:read"));
         if(reportRead){
             Integer linked=jdbc.queryForObject("SELECT COUNT(*) FROM erp_service_report_attachment WHERE file_id=?",Integer.class,f.get("id"));
@@ -69,13 +75,23 @@ public class FileController {
     @PreAuthorize("hasAuthority('file:upload')")
     @org.springframework.transaction.annotation.Transactional
     public Map<String,Object> upload(@RequestPart("file") MultipartFile file,Authentication a){
-        PrivateFileStorage.StoredFile stored=storage.store(file);
+        long userId=actor(a);
+        if(file==null||file.isEmpty())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请选择非空文件");
+        String name=Objects.toString(file.getOriginalFilename(),"").replace('\\','/');
+        String basename=name.substring(name.lastIndexOf('/')+1).trim();
+        if(basename.isBlank()||basename.length()>240||basename.equals(".")||basename.equals(".."))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"文件名无效或超过240个字符");
+        if(file.getContentType()!=null&&file.getContentType().stripLeading().startsWith(";"))
+            throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,"文件类型无效");
+        PrivateFileStorage.StoredFile stored;
+        try{stored=storage.store(file);}
+        catch(java.nio.file.InvalidPathException e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"文件名无效");}
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization(){
             @Override public void afterCompletion(int status){if(status==STATUS_ROLLED_BACK)storage.deleteQuietly(stored.key());}
         });
         try{
             jdbc.update("INSERT INTO erp_file_object(storage_key,original_name,media_type,byte_size,sha256,uploaded_by) VALUES(?,?,?,?,?,?)",
-                stored.key(),stored.originalName(),stored.mediaType(),stored.size(),stored.sha256(),actor(a));
+                stored.key(),stored.originalName(),stored.mediaType(),stored.size(),stored.sha256(),userId);
             long id=jdbc.queryForObject("SELECT lastval()",Long.class);
             Map<String,Object> result=one(id);result.remove("storage_key");return result;
         }catch(RuntimeException e){storage.deleteQuietly(stored.key());throw e;}

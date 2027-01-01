@@ -1,11 +1,12 @@
 <script setup>
 import SearchSelect from './SearchSelect.vue'
-import { computed,onMounted,onBeforeUnmount,ref } from 'vue'
+import { computed,watch,onBeforeUnmount,ref } from 'vue'
 import { api } from './api'
 import {registerFormGuard} from './form-draft.mjs'
+function message(e,fallback){return /[一-龥]/.test(e?.message)?e.message:fallback}
 const props=defineProps({workPackageId:{type:Number,required:true},projectName:{type:String,default:''},permissions:{type:Array,default:()=>[]}})
 const canWrite=computed(()=>props.permissions.includes('report:write'))
-const endpoint='/service-workflow/work-packages/'+props.workPackageId+'/inspection-profile'
+const endpoint=()=>'/service-workflow/work-packages/'+props.workPackageId+'/inspection-profile'
 const systems=ref(['火灾自动报警系统','消防给水系统','消火栓系统','自动喷水灭火系统','防烟排烟系统','消防应急照明和疏散指示系统','防火分隔设施','电气火灾监控系统','消防电源监控系统','火灾警报和消防应急广播系统','消防专用电话系统','消防电梯','消防供配电设施','建筑灭火器'])
 const general=[['projectName','工程名称'],['address','工程地址'],['projectCategory','工程类别'],['constructionUnit','建设单位'],['constructionQualification','建设单位资质'],['designUnit','设计单位'],['designQualification','设计单位资质'],['contractor','施工单位'],['contractorQualification','施工单位资质'],['supervisionUnit','监理单位'],['supervisionQualification','监理单位资质'],['totalArea','建筑总面积（注明单位）'],['commissioningUnit','委托单位'],['contact','委托联系人'],['phone','联系电话'],['commissionedOn','委托时间'],['inspectionDates','检测日期/范围'],['reportNo','报告编号'],['reportDate','报告日期'],['inspectionCategory','检测类别'],['overview','检测概况'],['introduction','工程简介'],['scope','检测范围'],['designDate','设计日期'],['designReviewDate','设计审查日期'],['completionDate','竣工日期'],['acceptanceDate','消防验收日期'],['renovationDate','最近改扩建日期'],['inspectionDate','本次检测日期'],['applicabilityNotes','年代及适用性说明'],['basis','检测依据（旧版文字或选用后自动生成）']]
 const sections=[
@@ -20,30 +21,57 @@ const section=computed(()=>sections.find(s=>s.key===active.value))
 const editing=computed(()=>canWrite.value&&!historical.value&&!busy.value)
 const dirty=computed(()=>profile.value&&JSON.stringify(profile.value)!==saved.value)
 const removeGuard=registerFormGuard(()=>({dirty:!!dirty.value,busy:busy.value}))
-onBeforeUnmount(removeGuard)
+let epoch=0
+onBeforeUnmount(()=>{epoch++;removeGuard()})
 function normalize(content={}){return {general:{...Object.fromEntries(general.map(([key])=>[key,''])),projectName:props.projectName,...content.general},buildings:content.buildings||[],facilities:content.facilities||[],records:content.records||[],instruments:content.instruments||[],summaries:content.summaries||[],conclusion:{text:'',...content.conclusion}}}
-async function load(force=false){
- if(!force&&dirty.value&&!confirm('放弃未保存的修改？'))return
- busy.value=true;error.value='';try{const [r,h]=await Promise.all([api(endpoint),api(endpoint+'/versions')]);profile.value=normalize(r.content);version.value=r.versionNo;history.value=h;historical.value=null;saved.value=JSON.stringify(profile.value)}catch(e){error.value=e.message}finally{busy.value=false}
+async function load(v=null){
+ if(busy.value||(dirty.value&&!confirm('放弃未保存的修改？')))return
+ const id=epoch,url=endpoint()
+ busy.value=true;error.value='';notice.value=''
+ try{
+  const [r,h]=v ? [await api(url+'/versions/'+v)] : await Promise.all([api(url),api(url+'/versions')])
+  if(id!==epoch)return
+  profile.value=normalize(r.content)
+  if(!v){version.value=r.versionNo;history.value=h}
+  historical.value=v;recordFilter.value='';saved.value=JSON.stringify(profile.value)
+ }catch(e){if(id===epoch)error.value=message(e,'资料读取失败，请重试。')}
+ finally{if(id===epoch)busy.value=false}
 }
 async function save(){
- if(!editing.value)return
- busy.value=true;error.value='';notice.value='';try{const content=profile.value;const r=await api(endpoint,{method:'PUT',body:JSON.stringify({expectedVersionNo:version.value,content})});profile.value=normalize(r.content);version.value=r.versionNo;saved.value=JSON.stringify(profile.value);notice.value='已保存资料版本 '+version.value;history.value=await api(endpoint+'/versions')}catch(e){error.value=e.message}finally{busy.value=false}
-}
-async function openVersion(v){
- if(dirty.value&&!confirm('放弃未保存的修改？'))return
- busy.value=true;error.value='';try{const r=await api(endpoint+'/versions/'+v);profile.value=normalize(r.content);historical.value=v;saved.value=JSON.stringify(profile.value)}catch(e){error.value=e.message}finally{busy.value=false}
+ if(!editing.value||!dirty.value)return
+ if(JSON.stringify(profile.value).length>2000000){
+  notice.value='';error.value='检测资料超过大小限制，请精简内容后再保存。';return
+ }
+ const id=epoch,url=endpoint()
+ busy.value=true;error.value='';notice.value=''
+ try{
+  const r=await api(url,{method:'PUT',body:JSON.stringify({expectedVersionNo:version.value,content:profile.value})})
+  if(id!==epoch)return
+  profile.value=normalize(r.content);version.value=r.versionNo;saved.value=JSON.stringify(profile.value)
+  notice.value='已保存资料版本 '+version.value
+  const h=await api(url+'/versions')
+  if(id===epoch)history.value=h
+ }catch(e){
+  if(id===epoch)error.value=notice.value?'版本列表更新失败，请刷新当前版本。':message(e,'保存失败，请检查网络后重试。')
+ }finally{if(id===epoch)busy.value=false}
 }
 function addRow(s){const row=Object.fromEntries(s.fields.map(([key])=>[key,'']));if(s.key==='records'&&recordFilter.value)row.system=recordFilter.value;profile.value[s.key].push(row)}
 const visibleRows=computed(()=>section.value&&profile.value?profile.value[section.value.key].map((row,index)=>({row,index})).filter(x=>section.value.key!=='records'||!recordFilter.value||x.row.system===recordFilter.value):[])
-onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')}catch(e){error.value=e.message}await load(true)})
+watch(()=>props.workPackageId,()=>{
+ epoch++;busy.value=false;profile.value=null;history.value=[];version.value=0
+ historical.value=null;active.value='general';recordFilter.value='';saved.value=''
+ load()
+},{immediate:true})
+api('/inspection-templates/systems').then(list=>{
+ if(list?.length)systems.value=list
+}).catch(()=>{/* 沿用内置系统列表 */})
 </script>
 <template>
 <section class="ip-panel">
  <div class="ip-head"><div><h3>消防检测资料档案</h3><p>依据两份真实报告的业务字段录入。资料版本与正式报告版本独立；所有判定由人工填写，不自动签章、不推导结论。</p></div><div><button class="secondary-button" :disabled="busy" @click="load()">刷新当前版本</button> <button v-if="canWrite&&!historical" class="primary-button" :disabled="busy||!dirty" @click="save">保存新版本</button></div></div>
  <p v-if="error" role="alert" class="message error">{{error}}</p><p v-if="notice" role="status" class="message success">{{notice}}</p>
  <template v-if="profile">
- <div class="ip-history"><div class="ip-version-status"><b>{{historical?'历史只读版本 '+historical:'当前版本 '+version}}</b><span v-if="dirty" class="erp-badge erp-badge--warning">有未保存修改</span></div><label>历史版本<SearchSelect :model-value="historical||''" :disabled="busy" @change="$event?openVersion(Number($event)):load()" empty-label="当前" aria-label="当前" preserve-type placeholder="当前" :options="history.map(h=>({id:h.version_no,name:`版本 ${h.version_no} · ${h.created_at}`}))"/></label></div>
+ <div class="ip-history"><div class="ip-version-status"><b>{{historical?'历史只读版本 '+historical:'当前版本 '+version}}</b><span v-if="dirty" class="erp-badge erp-badge--warning">有未保存修改</span></div><label>历史版本<SearchSelect :model-value="historical||''" :disabled="busy" @change="load(Number($event)||null)" empty-label="当前" aria-label="当前" preserve-type placeholder="当前" :options="history.map(h=>({id:h.version_no,name:`版本 ${h.version_no} · ${h.created_at}`}))"/></label></div>
  <nav class="ip-tabs"><button v-for="s in [{key:'general',name:'工程基本信息'},{key:'basis',name:'检测依据'},...sections,{key:'conclusion',name:'最终结论'}]" :key="s.key" :class="{active:active===s.key}" @click="active=s.key">{{s.name}}<template v-if="Array.isArray(profile[s.key])"> · {{profile[s.key].length}}</template></button></nav>
  <fieldset :disabled="!editing">
  <div v-if="active==='general'" class="ip-grid"><label v-for="[key,label] in general" :key="key" :class="{wide:['overview','introduction','scope','basis'].includes(key)}">{{label}}<textarea v-if="['overview','introduction','scope','basis'].includes(key)" v-model="profile.general[key]" rows="3" maxlength="12000"></textarea><input v-else v-model="profile.general[key]" :type="key.endsWith('Date')?'date':'text'" maxlength="12000"></label></div>
@@ -52,7 +80,7 @@ onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')
  <template v-else-if="section">
  <div class="ip-head"><label v-if="active==='records'">筛选消防系统<SearchSelect v-model="recordFilter" empty-label="全部" aria-label="选择系统" preserve-type placeholder="全部" :options="systems.map(s=>({id:s,name:s}))"/></label><button v-if="editing" class="secondary-button" @click="addRow(section)">新增{{section.name}}记录</button></div>
  <p v-if="!visibleRows.length">暂无记录</p>
- <article v-for="{row,index} in visibleRows" :key="index" class="ip-record"><div class="ip-head"><b>#{{index+1}}</b><button v-if="editing" class="secondary-button" @click="profile[section.key].splice(index,1)">移除</button></div><div class="ip-grid"><label v-for="[key,label] in section.fields" :key="key">{{label}}<SearchSelect v-if="key==='system'" v-model="row[key]" empty-label="待填写" aria-label="选择系统" preserve-type placeholder="待填写" :options="systems.map(s=>({id:s,name:s}))"/><input v-else-if="key.endsWith('Date')" type="date" v-model="row[key]"><textarea v-else v-model="row[key]" rows="2" maxlength="12000"></textarea></label></div></article>
+ <article v-for="{row,index} in visibleRows" :key="index" class="ip-record"><div class="ip-head"><b>#{{index+1}}</b><button v-if="editing" class="secondary-button" @click="profile[section.key].splice(index,1)">移除</button></div><div class="ip-grid"><label v-for="[key,label] in section.fields" :key="key">{{label}}<SearchSelect v-if="key==='system'" v-model="row[key]" :disabled="!editing" empty-label="待填写" aria-label="选择系统" preserve-type placeholder="待填写" :options="systems.map(s=>({id:s,name:s}))"/><input v-else-if="key.endsWith('Date')" type="date" v-model="row[key]"><textarea v-else v-model="row[key]" rows="2" maxlength="12000"></textarea></label></div></article>
  </template>
  </fieldset>
  </template>
@@ -69,7 +97,7 @@ onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')
 .ip-tabs button{min-height:var(--erp-control-size);background:var(--erp-surface);border:1px solid var(--erp-control-border);border-radius:8px;padding:8px 12px;color:var(--erp-text);cursor:pointer;font-variant-numeric:tabular-nums}
 .ip-tabs button.active{background:var(--erp-accent-soft);border-color:var(--erp-accent);color:var(--erp-accent);font-weight:600}
 .ip-panel fieldset{border:0;padding:0;margin:0;min-width:0}
-.ip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.ip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
 .ip-grid .wide{grid-column:1/-1}
 .ip-panel label{display:grid;gap:5px;font-size:12px;color:var(--erp-muted)}
 .ip-panel input,.ip-panel textarea,.ip-panel select{min-height:var(--erp-control-size);padding:9px;border:1px solid var(--erp-control-border);border-radius:8px;min-width:0;font:inherit;background:var(--erp-surface);color:var(--erp-text)}
@@ -79,4 +107,13 @@ onMounted(async()=>{try{systems.value=await api('/inspection-templates/systems')
  .ip-tabs button{flex:0 0 auto;white-space:nowrap;min-height:44px}
  .ip-head button{min-height:44px}
 }
+.ip-panel{min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ip-panel :is(input,button,textarea){font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:no-preference){
+ .ip-panel button{transition:border-color var(--erp-motion-fast) ease,background-color var(--erp-motion-menu) ease}
+}
+@media(prefers-reduced-motion:reduce){
+ .ip-panel button{transition:none}
+}
+@media(max-width:767.98px){.ip-panel :is(input,textarea,select,button){min-height:44px}}
 </style>

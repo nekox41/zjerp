@@ -9,8 +9,9 @@ export function useDirectoryPage(path,getQuery,fields={}) {
  const view=useRouteList(path,fields)
  if([10,20,50,100].includes(view.seed.pageSize))pageSize.value=view.seed.pageSize
  if(Number.isSafeInteger(view.seed.page)&&view.seed.page>0)page.value=view.seed.page
- let generation=0, applied=null
+ let generation=0, applied=null, disposed=false, unmountController=new AbortController()
  async function request(query,number){
+  if(disposed)return
   view.capture(new URLSearchParams(query));view.write({page:number,pageSize:pageSize.value})
   const mine=++generation
   applied=new URLSearchParams(query)
@@ -19,7 +20,7 @@ export function useDirectoryPage(path,getQuery,fields={}) {
   const params=new URLSearchParams(applied)
   params.set('page',number);params.set('pageSize',pageSize.value)
   try{
-   const result=await api(path+'/page?'+params)
+   const result=await api(path+'/page?'+params,{signal:unmountController.signal})
    if(mine!==generation)return
    if(!Array.isArray(result?.items)||!Number.isSafeInteger(result.total)||result.total<0||
       !Number.isSafeInteger(result.page)||result.page<1||result.pageSize!==pageSize.value)throw new Error('服务器返回的分页数据无效')
@@ -34,6 +35,6 @@ export function useDirectoryPage(path,getQuery,fields={}) {
  function turn(next){if(next!==page.value)return request(applied??getQuery(),next)}
  function resize(size){if(size!==pageSize.value){pageSize.value=size;return request(applied??getQuery(),1)}}
  function retry(){return request(applied??getQuery(),page.value)}
- onBeforeUnmount(()=>{generation++})
+ onBeforeUnmount(()=>{disposed=true;generation++;unmountController.abort()})
  return {rememberRow:view.setFocus,focusResult:view.focusResult,rows,total,page,pageSize,loading,listError,filtered,hasLoaded,load,turn,resize,retry}
 }

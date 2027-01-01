@@ -51,7 +51,7 @@ button:not(:disabled):active{filter:brightness(.94)}button:focus-visible{outline
 .topbar{box-shadow:0 2px 8px color-mix(in srgb,var(--erp-text) 4%,transparent)}
 :where(tbody tr){transition:background-color var(--erp-motion-fast)}
 @media (hover:hover){
-  :where(tbody tr:hover){background-color:var(--erp-subtle)}
+  tbody tr:where(:hover){background-color:var(--erp-subtle)}
 }
 .message{
   font-size:.875rem;border-radius:var(--erp-radius-control);overflow-wrap:anywhere;
@@ -66,6 +66,8 @@ input,select,textarea{accent-color:var(--erp-accent);color:var(--erp-text);backg
 input::placeholder,textarea::placeholder{color:var(--erp-muted);opacity:1}
 :root[data-erp-theme="dark"] .panel,:root[data-erp-theme="dark"] .stat-card{background:var(--erp-surface)}
 :root[data-erp-theme="dark"] .sidebar .brand{color:var(--erp-text)}
+tbody tr:is(.selected,[aria-selected="true"]){background-color:var(--erp-accent-soft)}
+tbody tr:is(.selected,[aria-selected="true"])>td:first-child{box-shadow:inset 3px 0 var(--erp-accent)}
 :root[data-erp-theme="dark"] .business-record:hover{background:var(--erp-subtle);border-color:var(--erp-accent)}
 :root[data-erp-theme="dark"] .welcome-card{background:linear-gradient(110deg,#203a70,#334e93 65%,#475391)}
 
@@ -178,6 +180,7 @@ input::placeholder,textarea::placeholder{color:var(--erp-muted);opacity:1}
 :root[data-erp-theme] :is(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--erp-focus); outline-offset: 2px;
 }
+:root[data-erp-theme] tbody tr[tabindex]:focus-visible{outline-offset:-2px}
 :root[data-erp-theme] :is(.contract-service-tag, .contract-pending-tag, .erp-badge) {
   display: inline-flex; align-items: center; font-size: var(--erp-type-meta); font-weight: 650;
   border-radius: var(--erp-radius-control); padding: 3px var(--erp-space-2);

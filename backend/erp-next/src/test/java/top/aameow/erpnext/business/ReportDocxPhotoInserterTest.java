@@ -108,4 +108,16 @@ class ReportDocxPhotoInserterTest {
             )));
         }
     }
+    @Test
+    void rejectsCorruptImagesAndInvalidXmlPhotoMetadata() throws Exception {
+        try(XWPFDocument doc=new XWPFDocument()){
+            section(doc,"火灾自动报警系统",1);
+            assertEquals(400,assertThrows(ResponseStatusException.class,()->new ReportDocxPhotoInserter().insert(doc,List.of(
+                new ReportDocxPhotoInserter.Photo("火灾自动报警系统",new byte[]{1,2,3,4},"bad.jpg","2026-08-11","")
+            ))).getStatusCode().value());
+            assertEquals(400,assertThrows(ResponseStatusException.class,()->new ReportDocxPhotoInserter().insert(doc,List.of(
+                new ReportDocxPhotoInserter.Photo("火灾自动报警系统",png(),"ok.png","2026-08-11","bad\u0001caption")
+            ))).getStatusCode().value());
+        }
+    }
 }

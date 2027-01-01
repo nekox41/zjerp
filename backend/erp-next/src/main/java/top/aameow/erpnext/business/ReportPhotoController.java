@@ -10,8 +10,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -52,9 +50,9 @@ public class ReportPhotoController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "一次最多可插入 300 张照片");
         }
         List<String> assigned;
-        try { assigned = mapper.readValue(categories, new TypeReference<List<String>>() {}); }
+        try { assigned = mapper.readerFor(new TypeReference<List<String>>() {}).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(categories); }
         catch (Exception e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "分类数据不是有效的 JSON 数组"); }
-        if (assigned.size() != photos.size()) {
+        if (assigned == null || assigned.size() != photos.size()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "照片与分类数量不一致");
         }
         List<PhotoEntry> entries = new ArrayList<>();
@@ -62,10 +60,10 @@ public class ReportPhotoController {
         for (int i = 0; i < photos.size(); i++) {
             MultipartFile part = photos.get(i);
             String system = assigned.get(i);
-            if (!SYSTEMS.contains(system)) {
+            if (system == null || !SYSTEMS.contains(system)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "存在尚未分类或无效系统的照片");
             }
-            if (part.isEmpty() || part.getSize() > 8L * 1024 * 1024) {
+            if (part == null || part.isEmpty() || part.getSize() > 8L * 1024 * 1024) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "单张照片须小于 8MB");
             }
             total += part.getSize();
@@ -75,15 +73,14 @@ public class ReportPhotoController {
             byte[] bytes = part.getBytes();
             String filename = Optional.ofNullable(part.getOriginalFilename()).orElse("photo-" + (i + 1));
             if (filename.length() > 180) filename = filename.substring(filename.length() - 180);
-            int pictureType = pictureType(bytes);
-            BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
-            if (image == null || image.getWidth() <= 0 || image.getHeight() <= 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "照片内容不是有效的图片");
-            }
-            entries.add(new PhotoEntry(filename, system, bytes, pictureType, image.getWidth(), image.getHeight()));
+            if (InspectionDocxBinder.invalidXml(filename))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "照片文件名含无效字符");
+            var image = ReportDocxPhotoInserter.inspectImage(bytes);
+            entries.add(new PhotoEntry(filename, system, bytes, image.type(), image.width(), image.height()));
         }
 
-        try (XWPFDocument document = new XWPFDocument(template.getInputStream());
+        try (InputStream input = template.getInputStream();
+             XWPFDocument document = new XWPFDocument(input);
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             // Phase one: insert editable grouped photo pages at the end without
             // disturbing the existing inspection tables, declarations or signatures.
@@ -131,17 +128,8 @@ public class ReportPhotoController {
                 .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .body(output.toByteArray());
         } catch (org.apache.poi.openxml4j.exceptions.InvalidFormatException |
-                 org.apache.poi.openxml4j.exceptions.NotOfficeXmlFileException e) {
+                 IOException | RuntimeException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DOCX 文件无效或已损坏", e);
         }
-    }
-
-    private static int pictureType(byte[] bytes) {
-        if (bytes.length > 3 && (bytes[0] & 255) == 255 && (bytes[1] & 255) == 216)
-            return Document.PICTURE_TYPE_JPEG;
-        if (bytes.length > 8 && (bytes[0] & 255) == 137 && bytes[1] == 80 &&
-            bytes[2] == 78 && bytes[3] == 71)
-            return Document.PICTURE_TYPE_PNG;
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "仅支持 JPG 和 PNG 照片");
     }
 }

@@ -7,6 +7,21 @@ import java.util.*;
 
 /** Only source-controlled SQL fragments enter this helper; user filters and limits are bound. */
 record DirectoryQuery(String sql,String order,Object... args) {
+    DirectoryQuery {
+        for(Object arg:args) if(arg instanceof String text) checkText(text);
+    }
+
+    static void checkText(String text){
+        if(text.indexOf('\0')>=0)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"文本包含非法空字符");
+    }
+
+    static String keyword(String q){
+        if(q==null)return "";
+        checkText(q);
+        return q.strip().replace("\\","\\\\").replace("%","\\%").replace("_","\\_");
+    }
+
     List<Map<String,Object>> candidates(JdbcTemplate db) {
         return db.queryForList(sql+" ORDER BY "+order+" LIMIT 500",args);
     }

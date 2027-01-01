@@ -8,7 +8,7 @@ async function run(){
  try{for(const width of [1440,768,390,320])for(const theme of ['light','dark']){
   const ctx=await browser.newContext({viewport:{width,height:900},colorScheme:theme,reducedMotion:'reduce'})
   const page=await ctx.newPage();page.setDefaultTimeout(7000)
-  const permissions=['workspace:read','maintenance:read','maintenance:write','project:read','project:write','contract:read','service:read','service:write','service:visit:read','service:visit:write','report:photo:read','report:photo:write','report:read','report:write','delivery:read','file:upload']
+  const permissions=['workspace:read','maintenance:read','maintenance:write','project:read','project:write','contract:read','service:read','service:write','service:visit:read','service:visit:write','report:photo:read','report:photo:write','report:read','report:write','delivery:read','file:upload','file:read']
   const project={id:1,name:'维保样本',project_no:'WB-1',service_type:'maintenance',planned_start:'2026-01-01',planned_end:'2026-12-31',customer_name:'合成甲方',status:'in_progress',card_generated:true,card_mailed:false,contracts:[{id:1,contract_no:'WB-2026',title:'本期合同'},{id:2,contract_no:'WB-2025',title:'旧合同'}]}
   const cards=[{id:1,code:'CARD-2026',project_name:'维保样本',contract_id:1,starts_on:project.planned_start,ends_on:project.planned_end,sent:false,printed:true,systems:'测试',file_id:10},{id:2,code:'CARD-2025',project_name:'维保样本',contract_id:2,starts_on:'2025-01-01',ends_on:'2025-12-31',sent:true,printed:true,systems:'测试',file_id:11}]
   const tech=[{id:7,name:'单工作包项目',project_no:'JC-7'},{id:8,name:'多个工作包项目',project_no:'PD-8'}],pkg=(id)=>({id,package_no:'WP-'+id,title:'工作包 '+id,assignee_name:'合成工程师',status:'planned'})
@@ -47,6 +47,7 @@ async function run(){
    if(k==='/service-workflow/projects/8/work-packages')return out([pkg(81),pkg(82)])
    if(k.endsWith('/visits')){loadedPackages.push(k);return out([])}
    if(k.endsWith('/photo-batches'))return out([{id:31,title:'合成照片批次',visit_date:'2026-12-01',photo_count:1,status:'collecting'}])
+   if(['/files/51/thumbnail','/files/51/download'].includes(k))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>'})
    if(k==='/service-workflow/photo-batches/31')return out({id:31,title:'合成照片批次',visit_date:'2026-12-01',status:'collecting',photos:[photo]})
    if(k==='/business/work-packages/71/reports')return out([{id:91,title:'合成检测报告',report_no:'R-91',status:'draft',current_version_no:1}])
    if(k==='/business/reports/91'){if(delayReport)await new Promise(resolve=>resumeReport=resolve);return out({id:91,title:'合成检测报告',report_no:'R-91',status:'draft',report_type:'inspection',current_version_no:1,content:{inspectionProfile:{versionNo:1}},artifacts:[],versions:[]})}
@@ -63,9 +64,9 @@ async function run(){
   assert.equal(await page.locator('#mp-section-history').evaluate(el=>el.open),false);await shot(page,width,theme,'maintenance')
   await page.getByRole('button',{name:'年度历史',exact:true}).click()
   await page.getByText('CARD-2025',{exact:false}).first().waitFor()
-  await page.getByRole('button',{name:'项目资料',exact:true}).click()
+  await page.getByRole('tab',{name:/项目资料/}).click()
   await page.getByLabel('项目名称',{exact:true}).waitFor()
-  await page.getByRole('button',{name:'附带资料',exact:true}).click()
+  await page.getByRole('tab',{name:/附带资料/}).click()
   await page.getByRole('heading',{name:'工程师附带资料',exact:true}).waitFor()
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   await page.goto(origin+'/next.html#/business/projects/maintenance/2');await page.reload()
@@ -75,13 +76,21 @@ async function run(){
   assert.equal(writes,0)
   await page.goto(origin+'/next.html#/overview');await page.reload()
   if(width<768)await page.locator('.mobile-tab-btn').filter({hasText:'业务'}).click()
-  const menu=width>=768?page.locator('.sidebar').getByRole('button',{name:'技术服务交付',exact:false}):page.getByRole('button',{name:/技术服务交付/}).first()
+  const menu=width>=768?page.locator('.sidebar').getByRole('button',{name:'检测资料与报告编制',exact:false}):page.getByRole('button',{name:/检测资料与报告编制/}).first()
   await menu.click();await page.getByText('先选择项目',{exact:true}).waitFor()
   // Project context entry via a deep link; a unique package loads only read endpoints.
   await page.goto(origin+'/next.html#/service-workflow/7');await page.reload()
   await page.getByRole('heading',{name:'单工作包项目',exact:true}).waitFor();await shot(page,width,theme,'technical-service')
   await page.getByRole('button',{name:'照片批次',exact:true}).click()
   await page.getByRole('button',{name:'打开',exact:true}).click()
+  const thumbnail=page.getByRole('button',{name:'测试照片.jpg'})
+  await thumbnail.press('Enter')
+  const preview=page.getByRole('dialog',{name:'照片预览'})
+  await preview.waitFor()
+  assert(await preview.getByRole('button',{name:'关闭预览'}).evaluate(el=>el===document.activeElement))
+  await page.keyboard.press('Escape')
+  await preview.waitFor({state:'hidden'})
+  assert(await thumbnail.evaluate(el=>el===document.activeElement))
   const caption=page.getByRole('textbox',{name:'照片说明',exact:true})
   await caption.fill('未保存照片说明')
   page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'新建服务工作',exact:true}).click();assert.equal(await caption.inputValue(),'未保存照片说明');assert.equal(await page.getByRole('dialog',{name:'新建服务工作'}).count(),0)

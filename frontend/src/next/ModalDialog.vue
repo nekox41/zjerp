@@ -5,7 +5,7 @@ const emit=defineEmits(['close'])
 const dialog=ref(null),panel=ref(null),closing=ref(false)
 let previous,timer,finished=false
 const motionMedia=window.matchMedia('(prefers-reduced-motion: reduce)')
-function finishClose(){if(finished||!closing.value)return;finished=true;clearTimeout(timer);emit('close')}
+function finishClose(){if(finished||!closing.value)return;clearTimeout(timer);if(props.busy){closing.value=false;return}finished=true;emit('close')}
 function onPanelAnimationEnd(event){if(event.target===panel.value&&closing.value&&['erp-pop-out','erp-sheet-out','erp-side-out'].includes(event.animationName))finishClose()}
 function onMotionPreference(event){if(event.matches&&closing.value)finishClose()}
 const reduced=()=>motionMedia.matches
@@ -31,11 +31,11 @@ onMounted(async()=>{
  dialog.value.style.setProperty('--pop-y',Math.max(-8,Math.min(8,y-(rect.y+rect.height/2)))+'px')
  dialog.value.classList.add('entered')
 })
-onBeforeUnmount(()=>{motionMedia.removeEventListener('change',onMotionPreference);clearTimeout(timer);if(dialog.value?.open)dialog.value.close();if(previous?.isConnected)previous.focus?.({preventScroll:true})})
+onBeforeUnmount(()=>{motionMedia.removeEventListener('change',onMotionPreference);clearTimeout(timer);if(dialog.value?.open)dialog.value.close();if(previous?.isConnected&&previous!==document.activeElement&&!previous.matches(':disabled'))previous.focus?.({preventScroll:true})})
 </script>
 <template>
  <Teleport to="body">
-  <dialog ref="dialog" class="erp-dialog" :class="{wide,closing,side}" :aria-label="title" @cancel.self.prevent="close" @click.self="close">
+  <dialog ref="dialog" class="erp-dialog" :class="{wide,closing,side}" :aria-label="title" :aria-busy="busy" @keydown.esc="if(busy||closing){$event.preventDefault();$event.stopPropagation()}" @cancel.self.prevent="close" @click.self="close">
    <div class="erp-dialog-layout" :inert="closing" :class="{'with-dock':stepped}" @click.self="close">
     <section ref="panel" class="erp-dialog-panel" @animationend="onPanelAnimationEnd">
      <div class="erp-sheet-handle" aria-hidden="true"></div>
@@ -66,7 +66,7 @@ onBeforeUnmount(()=>{motionMedia.removeEventListener('change',onMotionPreference
 .erp-dialog.closing .erp-dialog-panel{animation:erp-pop-out var(--erp-motion-exit) ease-in both}
 .erp-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:22px 26px 16px;border-bottom:1px solid var(--erp-border);position:sticky;top:0;z-index:3;background:var(--erp-surface)}
 .erp-dialog-header h2{font-size:19px;letter-spacing:-.02em;margin:0}.erp-dialog-header p{font-size:13px;color:var(--erp-muted);margin:6px 0 0;line-height:1.6}
-.erp-dialog-close{flex-shrink:0;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:11px;background:var(--erp-subtle);color:var(--erp-muted);font-size:24px;line-height:1;cursor:pointer}.erp-dialog-close:hover{color:var(--erp-text)}
+.erp-dialog-close{flex-shrink:0;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:11px;background:var(--erp-subtle);color:var(--erp-muted);transition:color var(--erp-motion-menu);font-size:24px;line-height:1;cursor:pointer}.erp-dialog-close:hover{color:var(--erp-text)}
 @keyframes erp-pop-in{from{opacity:.7;transform:translate(var(--pop-x),var(--pop-y)) scale(.985)}to{opacity:1;transform:none}}
 @keyframes erp-pop-out{from{opacity:1;transform:none}to{opacity:0;transform:translate(var(--pop-x),var(--pop-y)) scale(.985)}}
 @keyframes erp-sheet-in{from{opacity:.7;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
@@ -82,9 +82,10 @@ onBeforeUnmount(()=>{motionMedia.removeEventListener('change',onMotionPreference
  .erp-dialog.side.closing .erp-dialog-panel{animation:erp-side-out var(--erp-motion-exit) ease-in both}
 }
 @media(max-width:767.98px){
- .erp-dialog{margin:0;padding:0;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;inset:0}
+ .erp-dialog{box-sizing:border-box;margin:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100vh;max-height:100dvh;inset:0}
  .erp-dialog-layout,.erp-dialog-layout.with-dock{width:100%;height:100%;max-height:100%;align-items:flex-end;justify-content:flex-end;gap:0}
  .erp-dialog-panel,.erp-dialog.wide .erp-dialog-panel,.with-dock .erp-dialog-panel{width:100%;max-width:100%;max-height:88vh;max-height:88dvh;border-radius:20px 20px 0 0;border-bottom:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 -12px 40px #101a3038}
+ .erp-dialog-body-wrap:last-child{padding-bottom:env(safe-area-inset-bottom,0px)}
  .erp-sheet-handle{display:block;width:40px;height:4px;border-radius:999px;background:var(--erp-border);margin:10px auto 2px;flex-shrink:0}
  .erp-dialog-header{flex-shrink:0;position:static;padding:12px 16px 14px;align-items:center}
  .erp-dialog-header h2{font-size:17px}
@@ -96,5 +97,5 @@ onBeforeUnmount(()=>{motionMedia.removeEventListener('change',onMotionPreference
  .erp-dialog.entered .erp-dialog-panel{animation:erp-sheet-in var(--erp-motion-enter) var(--erp-motion-ease) both}
  .erp-dialog.closing .erp-dialog-panel{animation:erp-sheet-out var(--erp-motion-exit) ease-in both}
 }
-@media(prefers-reduced-motion:reduce){.erp-dialog.entered .erp-dialog-panel,.erp-dialog::backdrop{animation:none!important;opacity:1}}
+@media(prefers-reduced-motion:reduce){.erp-dialog-close{transition:none}.erp-dialog.entered .erp-dialog-panel,.erp-dialog::backdrop{animation:none!important;opacity:1}}
 </style>

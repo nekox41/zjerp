@@ -21,11 +21,12 @@ async function removeEmployee(record){
  if(!canEdit.value||busy.value||loading.value)return
  const summary=[
   '确认永久删除员工档案「'+record.full_name+'」？',
-  '档案 #'+record.id+' · '+labels[record.employee_type]+' · '+(genders[record.gender]||'性别未填'),
+  '档案 #'+record.id+' · '+(labels[record.employee_type]||'其他')+' · '+(genders[record.gender]||'性别未填'),
   '手机：'+(record.phone||'未填写')+'　证书编号：'+(record.certificate_no||'未填写'),
   '证书和身份证附件将一并删除，无法恢复。请核对同名员工信息。'
  ]
  if(!window.confirm(summary.join('\n\n')))return
+ ++detailSeq
  busy.value=true;error.value='';notice.value=''
  try{
   await api('/business/employees/'+record.id,{method:'DELETE'})
@@ -36,25 +37,36 @@ async function removeEmployee(record){
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
 let detailSeq=0
+watch(loading,active=>{if(active)++detailSeq},{flush:'sync'})
+watch(canEdit,allowed=>{
+ if(!allowed){editor.value=null;form.value=blank();error.value=''}
+})
 onBeforeUnmount(()=>{detailSeq++})
 async function show(id,event){
-  rememberRow(id)
+ if(busy.value||editor.value||detail.value)return
+ rememberRow(id)
  const seq=++detailSeq
  origin.value=event?.currentTarget?.getBoundingClientRect()||null
  try{error.value='';const row=await api('/business/employees/'+id);if(seq===detailSeq&&String(row.id)===String(id))detail.value=row}catch(e){if(seq===detailSeq)error.value=e.message}
 }
 function edit(record=null){
+ if(!canEdit.value||busy.value||editor.value)return
+ ++detailSeq
  error.value='';notice.value=''
  form.value=blank()
  if(record){Object.assign(form.value,{fullName:record.full_name,gender:record.gender||'',age:record.age??'',employeeType:record.employee_type,idNumber:record.id_number||'',phone:record.phone||'',certificateNo:record.certificate_no||'',extraFields:(record.extra_fields||[]).map(x=>({...x})),documents:[...(record.documents||[])]})}
  editor.value={id:record?.id||null}
 }
-function close(){if(!busy.value){editor.value=null;form.value=blank()}}
+function close(){if(!busy.value){error.value='';editor.value=null;form.value=blank()}}
 function addExtra(){if(form.value.extraFields.length<50)form.value.extraFields.push({key:'',value:''})}
 function existing(kind){return form.value.documents.filter(d=>d.document_type===kind)}
 function removeExisting(id){form.value.documents=form.value.documents.filter(d=>d.id!==id)}
 async function save(){
- if(busy.value)return
+ if(busy.value||!canEdit.value||!editor.value)return false
+ const {fullName,phone,age}=form.value
+ if(!fullName.trim()){error.value='请填写员工姓名';return false}
+ if(phone&&(!/^\+?[\d\s()-]+$/.test(phone)||phone.replace(/\D/g,'').length<6)){error.value='请填写有效的手机号码';return false}
+ if(age!==''&&(!Number.isInteger(age)||age<0||age>120)){error.value='年龄应为 0 至 120 之间的整数';return false}
  busy.value=true;error.value=''
  try{
   const f=form.value,keys=new Set()
@@ -77,15 +89,17 @@ async function save(){
   editor.value=null;form.value=blank();await load();notice.value=id?'档案已更新':'员工已创建'
  }catch(e){error.value=e.message}finally{busy.value=false}
 }
+function closeDetail(){++detailSeq;detail.value=null;error.value=''}
 async function download(doc){
- try{error.value='';await downloadEmployeeDocument(detail.value.id,doc.id,doc.original_name)}catch(e){error.value=e.message}
+ const seq=detailSeq
+ try{error.value='';await downloadEmployeeDocument(detail.value.id,doc.id,doc.original_name)}catch(e){if(seq===detailSeq)error.value=e.message}
 }
 watch([canEdit,busy],()=>{
  if(!setMobileTopbarAction)return
  setMobileTopbarAction(canEdit.value?{label:'＋ 新建',disabled:busy.value,onClick:()=>edit()}:null)
 },{immediate:true})
 onBeforeUnmount(()=>setMobileTopbarAction?.(null))
-onMounted(async()=>{await load();if(props.destination?.id)await show(props.destination.id)})
+onMounted(async()=>{const pending=load(),seq=detailSeq;await pending;if(seq===detailSeq&&props.destination?.id)await show(props.destination.id)})
 </script>
 <template>
 <DirectoryShell class="employee-page" title="员工列表" :total="hasLoaded&&!loading&&!listError?totalRows:null" unit="人" description="现场操作员与工程师的制文资料档案。">
@@ -93,7 +107,7 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <input v-model="q" aria-label="搜索员工" placeholder="搜索姓名、手机或证书编号" @keyup.enter="load(true)">
   <button type="button" class="secondary-button" :disabled="loading" @click="load(true)">搜索</button>
  </template>
- <template #create v-if="canEdit"><button type="button" class="primary-button" @click="edit()">＋ 新建员工</button></template>
+ <template #create v-if="canEdit"><button type="button" class="primary-button" :disabled="busy" @click="edit()">＋ 新建员工</button></template>
  <template #filters>
   <select v-model="type" aria-label="员工类型" @change="load(true)"><option value="">全部类型</option><option value="operator">操作员</option><option value="engineer">工程师</option></select>
   <button v-if="filtered" type="button" class="secondary-button" @click="q='';type='';load(true)">清除筛选</button>
@@ -101,14 +115,14 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  <template #secondary><button type="button" class="secondary-button" :disabled="loading" @click="retry">刷新</button></template>
  <p v-if="error&&!editor" class="message error" role="alert">{{error}}</p><p v-if="notice" class="message success" role="status">{{notice}}</p>
  <div class="table-wrap m-desktop-only"><table class="employee-table"><thead><tr><th>姓名</th><th>性别</th><th>年龄</th><th>类型</th><th>手机号码</th><th>证书编号</th><th class="employee-col-action">操作</th></tr></thead>
- <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':detail?.id===r.id}"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><button type="button" class="archive-name" :data-route-row="r.id" :title="r.full_name" @click="show(r.id,$event)">{{r.full_name}}</button></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
+ <tbody><tr v-for="r in rows" :key="r.id" :class="{'archive-record-selected':detail?.id===r.id}"><td><div class="employee-name"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><button type="button" class="archive-name" :data-route-row="r.id" :title="r.full_name" @click="show(r.id,$event)">{{r.full_name}}</button></div></td><td>{{genders[r.gender]||'—'}}</td><td>{{r.age??'—'}}</td><td><span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{(labels[r.employee_type]||'其他')}}</span></td><td>{{r.phone||'—'}}</td><td class="employee-ellipsis" :title="r.certificate_no||''">{{r.certificate_no||'—'}}</td><td class="employee-col-action"><button type="button" class="secondary-button" :data-route-row="r.id" @click="show(r.id,$event)">查看详情</button><button v-if="canEdit" type="button" class="secondary-button employee-delete" :disabled="busy||loading" @click="removeEmployee(r)">删除</button></td></tr></tbody></table>
  <DirectoryEmpty v-if="!rows.length" :loading="loading" :has-loaded="hasLoaded" :error="listError" :filtered="filtered" label="员工" @retry="retry" @clear="q='';type='';load(true)"/></div>
  <div class="m-only">
   <div v-if="rows.length" class="m-card-list">
    <article v-for="r in rows" :key="'me-'+r.id" class="m-card archive-card-record">
     <div class="m-card-head">
      <div class="m-card-title-wrap"><span class="employee-avatar">{{r.full_name.slice(0,1)}}</span><h4 class="m-card-title"><button type="button" class="archive-card-name" :data-route-row="r.id" :title="r.full_name" @click="show(r.id,$event)">{{r.full_name}}</button></h4></div>
-     <span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{labels[r.employee_type]}}</span>
+     <span class="employee-type" :class="{engineer:r.employee_type==='engineer'}">{{(labels[r.employee_type]||'其他')}}</span>
     </div>
     <div class="m-card-grid">
      <div class="m-card-kv"><span>手机号码</span><b>{{r.phone||'—'}}</b></div>
@@ -122,10 +136,10 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
  </div>
  <TablePager :page="page" :page-size="pageSize" :total="totalRows" @update:page="turn" @update:page-size="resize" label="员工列表分页"/>
 </DirectoryShell>
-<DirectoryDetail v-if="detail" :title="detail.full_name+' · 员工档案'" :origin="origin" :busy="busy" @close="detail=null">
+<DirectoryDetail v-if="detail" :title="detail.full_name+' · 员工档案'" :origin="origin" :busy="busy" @close="closeDetail">
  <div class="employee-detail">
  <div class="employee-detail-heading"><h4>基本资料</h4><button v-if="canEdit" type="button" class="secondary-button" @click="edit(detail)">编辑档案</button></div>
- <dl class="employee-fields"><div><dt>姓名</dt><dd>{{detail.full_name}}</dd></div><div><dt>性别</dt><dd>{{genders[detail.gender]||'—'}}</dd></div><div><dt>年龄</dt><dd>{{detail.age??'—'}}</dd></div><div><dt>类型</dt><dd>{{labels[detail.employee_type]}}</dd></div>
+ <dl class="employee-fields"><div><dt>姓名</dt><dd>{{detail.full_name}}</dd></div><div><dt>性别</dt><dd>{{genders[detail.gender]||'—'}}</dd></div><div><dt>年龄</dt><dd>{{detail.age??'—'}}</dd></div><div><dt>类型</dt><dd>{{(labels[detail.employee_type]||'其他')}}</dd></div>
  <div><dt>身份证号码</dt><dd>{{detail.id_number||'—'}}</dd></div><div><dt>手机号码</dt><dd>{{detail.phone||'—'}}</dd></div><div><dt>证书编号</dt><dd>{{detail.certificate_no||'—'}}</dd></div></dl>
   <div v-for="[kind,title] in [['certificate','证书附件'],['identity','身份证附件']]" :key="kind" class="employee-docs"><h4>{{title}}</h4><p v-if="!detail.documents?.some(d=>d.document_type===kind)" class="muted">暂无附件</p><div v-for="doc in detail.documents?.filter(d=>d.document_type===kind)" :key="doc.id" class="employee-document"><span>{{doc.original_name}}</span><button type="button" class="secondary-button" @click="download(doc)">下载原件</button></div></div>
   <h4>其他资料</h4><dl v-if="detail.extra_fields?.length" class="employee-fields"><div v-for="x in detail.extra_fields" :key="x.key"><dt>{{x.key}}</dt><dd>{{x.value||'—'}}</dd></div></dl><p v-else class="muted">暂无自定义资料</p>
@@ -154,12 +168,14 @@ onMounted(async()=>{await load();if(props.destination?.id)await show(props.desti
   <p class="muted">按文件制作需要添加额外资料，例如学历、专业、证书有效期。无需填写时可以直接保存。</p>
   <div v-for="(x,i) in form.extraFields" :key="i" class="employee-extra"><label>名称<input v-model.trim="x.key" required maxlength="80" placeholder="例如：学历"></label><label>内容<input v-model="x.value" maxlength="4000" placeholder="例如：本科"></label><button type="button" class="secondary-button" @click="form.extraFields.splice(i,1)">删除</button></div>
   <button type="button" class="secondary-button wide" :disabled="form.extraFields.length>=50" @click="addExtra">＋ 添加自定义资料</button>
-  <button type="submit" class="primary-button">保存</button>
+  <button type="submit" :disabled="busy" class="primary-button">保存</button>
  </div>
  </form></template>
 </FormDialog>
 </template>
 <style scoped>
+.employee-page,.employee-detail,input,select{font-variant-numeric:tabular-nums}
+@media(max-width:767.98px){button,input,select{min-height:44px}}
 .employee-delete.secondary-button{margin-left:6px;color:var(--erp-danger)}
 .employee-delete.secondary-button:hover{border-color:currentColor}
 .employee-page{min-height:calc(100dvh - 142px);padding:24px;display:flex;flex-direction:column;gap:22px}.employee-toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.employee-toolbar h3{font-size:19px;margin:0 0 6px}.employee-toolbar p{font-size:13px;color:var(--erp-muted);margin:0}.employee-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.employee-actions input,.employee-actions select{border:1px solid var(--erp-border);padding:11px 13px;border-radius:10px}.employee-actions input{min-width:210px}

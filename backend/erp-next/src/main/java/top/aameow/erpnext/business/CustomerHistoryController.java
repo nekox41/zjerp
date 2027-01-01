@@ -31,7 +31,6 @@ public class CustomerHistoryController {
     @GetMapping("/history/{kind}") @PreAuthorize("hasAuthority('customer:read')")
     public Map<String,Object> history(@PathVariable long customerId,@PathVariable String kind,
         @RequestParam(defaultValue="50") int limit,@RequestParam(defaultValue="0") int offset,Authentication a){
-        one("SELECT id FROM erp_customer WHERE id=?",customerId);
         if(limit<1||limit>200||offset<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"分页参数无效");
         String permission,sql;
         switch(kind){
@@ -65,7 +64,7 @@ public class CustomerHistoryController {
                     SELECT v.id,v.visit_date,v.notes,p.id project_id,p.name project_name,c.contract_no,
                         (SELECT string_agg(e.full_name, '、' ORDER BY e.full_name) FROM erp_maintenance_visit_staff s JOIN erp_employee e ON e.id=s.employee_id WHERE s.visit_id=v.id) staff_names
                     FROM erp_maintenance_visit v JOIN erp_project p ON p.id=v.project_id
-                    LEFT JOIN erp_contract c ON c.id=v.contract_id WHERE p.customer_id=?
+                    LEFT JOIN erp_contract c ON c.id=v.contract_id AND c.customer_id=p.customer_id WHERE p.customer_id=?
                     ORDER BY v.visit_date DESC,v.id DESC
                     """;
             }
@@ -100,6 +99,7 @@ public class CustomerHistoryController {
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"未知业务记录类型");
         }
         require(a,permission);
+        one("SELECT id FROM erp_customer WHERE id=?",customerId);
         List<Map<String,Object>> rows=jdbc.queryForList(sql+" LIMIT ? OFFSET ?",customerId,limit+1,offset);
         boolean more=rows.size()>limit;
         return Map.of("rows",more?rows.subList(0,limit):rows,"offset",offset,"limit",limit,"hasMore",more);
@@ -146,8 +146,8 @@ public class CustomerHistoryController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请选择项目并填写维修标题与内容");
         if(b.resultSummary()!=null&&b.resultSummary().length()>10000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"维修结果过长");
         try{LocalDate.parse(b.repairDate());}catch(Exception ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"维修日期无效");}
-        one("SELECT id FROM erp_project WHERE id=? AND customer_id=?",b.projectId(),customerId);
-        if(b.employeeIds()==null||b.employeeIds().isEmpty()||b.employeeIds().size()>100||b.employeeIds().contains(null))
+        one("SELECT id FROM erp_project WHERE id=? AND customer_id=? FOR SHARE",b.projectId(),customerId);
+        if(b.employeeIds()==null||b.employeeIds().isEmpty()||b.employeeIds().size()>100||b.employeeIds().stream().anyMatch(Objects::isNull))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请选择维修人员");
         for(Long emp:new LinkedHashSet<>(b.employeeIds()))one("SELECT id FROM erp_employee WHERE id=?",emp);
         return b.projectId();

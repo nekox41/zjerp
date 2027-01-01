@@ -60,7 +60,11 @@ public class SystemStatusController {
             return upnp.refreshMapping();
         }
         Map<String, Object> current = upnp.getStatus();
-        boolean enabled = body.containsKey("enabled") ? Boolean.parseBoolean(Objects.toString(body.get("enabled"))) : Boolean.TRUE.equals(current.get("enabled"));
+        String flag = Objects.toString(body.getOrDefault("enabled", current.get("enabled"))).strip();
+        if (!"true".equalsIgnoreCase(flag) && !"false".equalsIgnoreCase(flag)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "启用状态必须为布尔值");
+        }
+        boolean enabled = Boolean.parseBoolean(flag);
         int extPort = parsePort(body.get("externalPort"), ((Number) current.get("externalPort")).intValue());
         int intPort = parsePort(body.get("internalPort"), ((Number) current.get("internalPort")).intValue());
         String proto = body.containsKey("protocol") ? Objects.toString(body.get("protocol"), "TCP") : Objects.toString(current.get("protocol"), "TCP");
@@ -113,7 +117,7 @@ public class SystemStatusController {
             db.put("tableCounts", counts);
         } catch (Exception e) {
             db.put("status", "DOWN");
-            db.put("error", e.getMessage());
+            db.put("error", "无法读取数据库状态");
         }
         return db;
     }
@@ -151,7 +155,7 @@ public class SystemStatusController {
             Long storedBytes = jdbc.queryForObject("SELECT COALESCE(SUM(byte_size),0) FROM erp_file_object", Long.class);
             disk.put("archivedFileBytes", storedBytes == null ? 0L : storedBytes);
         } catch (Exception e) {
-            disk.put("error", e.getMessage());
+            disk.put("error", "无法读取存储状态");
         }
         rt.put("storage", disk);
         return rt;
@@ -165,7 +169,7 @@ public class SystemStatusController {
     private static int parsePort(Object raw, int fallback) {
         if (raw == null || raw.toString().isBlank()) return fallback;
         try {
-            return Integer.parseInt(raw.toString().trim());
+            return Integer.parseInt(raw.toString().strip());
         } catch (NumberFormatException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "端口格式无效");
         }
@@ -174,7 +178,9 @@ public class SystemStatusController {
     private static int parseNonNegInt(Object raw, int fallback) {
         if (raw == null || raw.toString().isBlank()) return fallback;
         try {
-            return Math.max(0, Integer.parseInt(raw.toString().trim()));
+            int seconds = Integer.parseInt(raw.toString().strip());
+            if (seconds < 0) throw new NumberFormatException();
+            return seconds;
         } catch (NumberFormatException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租期秒数格式无效");
         }

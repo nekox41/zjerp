@@ -10,10 +10,17 @@ const props=defineProps({
 })
 const emit=defineEmits(['update:page','update:pageSize'])
 
-const totalPages=computed(()=>Math.max(1,Math.ceil(props.total/props.pageSize)))
-const current=computed(()=>Math.min(Math.max(1,props.page),totalPages.value))
-const start=computed(()=>props.total?(current.value-1)*props.pageSize+1:0)
-const end=computed(()=>Math.min(props.total,current.value*props.pageSize))
+const validSize=n=>Number.isSafeInteger(n)&&n>0
+const sizes=computed(()=>[...new Set(props.options.filter(validSize))])
+const size=computed(()=>validSize(props.pageSize)?props.pageSize:(sizes.value[0]??20))
+const count=computed(()=>validSize(props.total)?props.total:0)
+const totalPages=computed(()=>Math.max(1,Math.ceil(count.value/size.value)))
+function clampPage(n){
+ return Number.isFinite(n)?Math.min(Math.max(1,Math.trunc(n)),totalPages.value):1
+}
+const current=computed(()=>clampPage(props.page))
+const start=computed(()=>count.value?(current.value-1)*size.value+1:0)
+const end=computed(()=>Math.min(count.value,current.value*size.value))
 const visiblePages=computed(()=>{
  const total=totalPages.value,cur=current.value
  if(total<=7)return Array.from({length:total},(_,i)=>i+1)
@@ -27,22 +34,23 @@ const visiblePages=computed(()=>{
 })
 
 function go(next){
- const target=Math.min(Math.max(1,next),totalPages.value)
+ const target=clampPage(next)
  if(target!==props.page)emit('update:page',target)
 }
 function changeSize(event){
- const next=Number(event.target.value)||20
+ const next=Number(event.target.value)
+ if(!sizes.value.includes(next)||next===size.value)return
  emit('update:pageSize',next)
  emit('update:page',1)
 }
 </script>
 <template>
- <nav v-if="total>0" class="erp-pager" :aria-label="label">
+ <nav v-if="count>0" class="erp-pager" :aria-label="label">
   <div class="erp-pager-meta">
-   <span>第 {{start}}–{{end}} 条，共 {{total}} 条</span>
+   <span>第 {{start}}–{{end}} 条，共 {{count}} 条</span>
    <label class="erp-pager-size">每页
-    <select :value="pageSize" aria-label="每页显示条数" @change="changeSize">
-     <option v-for="size in options" :key="size" :value="size">{{size}} 条</option>
+    <select :value="size" aria-label="每页显示条数" @change="changeSize">
+     <option v-for="size in sizes" :key="size" :value="size">{{size}} 条</option>
     </select>
    </label>
   </div>
@@ -67,4 +75,8 @@ function changeSize(event){
 .erp-pager-btn:hover:not(.active):enabled{background:var(--erp-accent-soft);color:var(--erp-accent);border-color:var(--erp-accent)}
 .erp-pager-btn.active{background:var(--erp-accent);border-color:var(--erp-accent);color:var(--erp-on-accent)}
 .erp-pager-ellipsis{padding:0 2px;color:var(--erp-muted)}
+.erp-pager-size select{min-height:var(--erp-control-size);font-variant-numeric:tabular-nums}
+@media(max-width:767.98px),(pointer:coarse){
+ .erp-pager-controls button,.erp-pager-size select{min-width:44px;min-height:44px}
+}
 </style>
