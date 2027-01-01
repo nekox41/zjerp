@@ -49,10 +49,10 @@ class InspectionTemplateComposerTest {
             zip.write("<a/>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             zip.closeEntry();
         }
-        assertEquals(400,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(out.toByteArray(),true)).getStatusCode().value());
-        assertEquals(400,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(new byte[]{1,2,3},true)).getStatusCode().value());
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(out.toByteArray(),true)).getStatusCode().value());
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.inspect(new byte[]{1,2,3},true)).getStatusCode().value());
         byte[] base=word(InspectionTemplateComposer.MARKER,false);
         var badSection=new InspectionTemplateComposer.Section("系统\u0001甲",word("检测标准",true));
-        assertEquals(400,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.compose(base,List.of(badSection))).getStatusCode().value());
+        assertEquals(422,assertThrows(ResponseStatusException.class,()->InspectionTemplateComposer.compose(base,List.of(badSection))).getStatusCode().value());
     }
 }
