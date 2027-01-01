@@ -175,10 +175,10 @@ class MigrationAndStorageEdgeCaseTest {
         error(410,()->sql.executeMultipart(null,id,null,true,true,true,true,true,actor(1)));
     }
 
-    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="W3C_TEST_PG_PORT",matches="[0-9]+")
+    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="ERP_TEST_PG_PORT",matches="[0-9]+")
     void postgresActiveAdminOnly(){
-        String url="jdbc:postgresql://127.0.0.1:"+System.getenv("W3C_TEST_PG_PORT")+"/postgres";
-        try(var ds=new SingleConnectionDataSource(url,"w3c","",true)){
+        String url="jdbc:postgresql://127.0.0.1:"+System.getenv("ERP_TEST_PG_PORT")+"/postgres";
+        try(var ds=new SingleConnectionDataSource(url,System.getProperty("user.name"),"",true)){
             var jdbc=new JdbcTemplate(ds);
             jdbc.execute("CREATE TEMP TABLE erp_identity AS SELECT 1 AS id, 'active' AS status");
             jdbc.execute("CREATE TEMP TABLE erp_role AS SELECT 1 AS id, 'admin' AS code");

@@ -59,7 +59,8 @@ public class EmployeeArchiveController {
         List<String> uses=jdbc.queryForList("""
             WITH target AS (SELECT CAST(? AS bigint) AS id)
             SELECT '客户' FROM target WHERE EXISTS(SELECT FROM erp_customer WHERE owner_employee_id=target.id)
-            UNION ALL SELECT '合同' FROM target WHERE EXISTS(SELECT FROM erp_contract WHERE owner_employee_id=target.id)
+            UNION ALL SELECT '合同' FROM target WHERE EXISTS(
+                SELECT FROM erp_contract WHERE owner_employee_id=target.id OR blank_manager_id=target.id OR blank_technical_id=target.id)
             UNION ALL SELECT '项目负责人或技术负责人' FROM target WHERE EXISTS(
                 SELECT FROM erp_project WHERE manager_employee_id=target.id OR technical_lead_employee_id=target.id)
             UNION ALL SELECT '项目成员' FROM target WHERE EXISTS(SELECT FROM erp_project_member WHERE employee_id=target.id)

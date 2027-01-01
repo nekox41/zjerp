@@ -59,5 +59,8 @@ class MaintenanceCardRendererTest {
     @Test void rejectsOverflowAndUnsupportedGlyphs(){
         assertThrows(ResponseStatusException.class,()->renderer.render(card("非常长的项目名称".repeat(30))));
         assertThrows(ResponseStatusException.class,()->renderer.render(card("项目😀")));
+        assertEquals(400,assertThrows(ResponseStatusException.class,()->renderer.render(null)).getStatusCode().value());
+        var badDate=new MaintenanceCardRenderer.Card("测试项目",MaintenanceCardRenderer.FIXED_COMPANY,"张三","13800138000","0000001","2026-02-30 至 2027-02-28","消火栓系统");
+        assertEquals(400,assertThrows(ResponseStatusException.class,()->renderer.render(badDate)).getStatusCode().value());
     }
 }

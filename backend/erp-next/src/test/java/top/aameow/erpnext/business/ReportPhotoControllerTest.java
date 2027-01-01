@@ -58,4 +58,20 @@ class ReportPhotoControllerTest {
         assertThrows(ResponseStatusException.class,
             () -> controller.exportDocx(template(), java.util.List.of(photo()), "[\"\"]"));
     }
+
+    @Test
+    void rejectsTrailingJsonInvalidFilenameAndCorruptPhoto() throws Exception {
+        var controller = new ReportPhotoController(new ObjectMapper());
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+            () -> controller.exportDocx(template(), java.util.List.of(photo()), "[\"火灾自动报警系统\"] extra"))
+            .getStatusCode().value());
+        var badName = new MockMultipartFile("photos", "bad\u0001.png", "image/png", photo().getBytes());
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+            () -> controller.exportDocx(template(), java.util.List.of(badName), "[\"火灾自动报警系统\"]"))
+            .getStatusCode().value());
+        var corrupt = new MockMultipartFile("photos", "corrupt.png", "image/png", new byte[]{(byte)0x89, 0x50, 0x4E, 0x47, 1, 2});
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+            () -> controller.exportDocx(template(), java.util.List.of(corrupt), "[\"火灾自动报警系统\"]"))
+            .getStatusCode().value());
+    }
 }
